@@ -83,6 +83,11 @@ export class Telegram {
     }
   }
 
+  /** The message's buttons taken away; a message that already has none is done, not a failure. */
+  clearMarkup(t: TgTarget, messageId: number): Promise<void> {
+    return this.editMarkup(t, messageId, { inline_keyboard: [] });
+  }
+
   /** Uploads a video (multipart, so no JSON body); Telegram bots may send files up to 50 MB. */
   sendVideo(t: TgTarget, bytes: Uint8Array<ArrayBuffer>, filename: string, caption = ""): Promise<number> {
     return this.upload("sendVideo", "video", new Blob([bytes], { type: "video/mp4" }), filename, t, caption, {

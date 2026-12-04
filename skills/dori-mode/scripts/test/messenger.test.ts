@@ -139,7 +139,7 @@ test("a Telegram keyboard edit that changes nothing is already what was asked, n
     ),
   );
   const tg = new Telegram(http, sleeps().clock, "b");
-  await tg.editMarkup({ chatId: 7 }, 42, { inline_keyboard: [] });
+  await tg.clearMarkup({ chatId: 7 }, 42);
   expect(seen).toHaveLength(1);
   expect(seen[0]?.url.split("/").pop()).toBe("editMessageReplyMarkup");
   expect(JSON.parse(String(seen[0]?.body))).toEqual({
@@ -154,7 +154,7 @@ test("a Telegram keyboard edit that fails for another reason still throws", asyn
     ok({ ok: false, error_code: 400, description: "Bad Request: message to edit not found" }, 400),
   );
   const tg = new Telegram(http, sleeps().clock, "b");
-  const err = await tg.editMarkup({ chatId: 7 }, 42, { inline_keyboard: [] }).catch((e: unknown) => e);
+  const err = await tg.clearMarkup({ chatId: 7 }, 42).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(MessengerError);
   expect((err as MessengerError).status).toBe(400);
 });
