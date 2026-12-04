@@ -93,9 +93,17 @@ test("an answer the pane never posts does not keep every later pass blocked", ()
     };
     const waited: number[] = [];
     let ticks = 0;
+    // The watcher runs forever by design, so the test ends it at the minute-long wait between passes: that wait sits
+    // outside the pass's try/catch, so the throw leaves `runSlackInbound` rather than being logged and retried.
+    const enough = new Error("enough passes");
+    let waits = 0;
     const clock = {
       now: () => ticks,
       sleep: async (ms: number) => {
+        if (ms >= 60_000) {
+          if (++waits > 3) throw enough;
+          return;
+        }
         ticks += Math.max(1, ms);
         waited.push(ms);
         await Bun.sleep(0);
@@ -117,12 +125,10 @@ test("an answer the pane never posts does not keep every later pass blocked", ()
         },
       },
       1,
-    ).catch(() => undefined);
-
-    const deadline = Date.now() + 5_000;
-    while (polls < 2 && Date.now() < deadline) await Bun.sleep(5);
-    await Bun.sleep(50);
-    void running;
+    ).catch((e: unknown) => {
+      if (e !== enough) throw e;
+    });
+    await running;
 
     expect(polls).toBeGreaterThanOrEqual(2);
     // The drain's own waits are one poll interval each; the minute-long sleep is the loop's idle wait between passes.

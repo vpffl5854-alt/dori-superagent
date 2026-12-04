@@ -23,7 +23,13 @@ import { routerOptionsFromEnv, routeTag } from "./router.ts";
 import type { Clock, Runner } from "./run.ts";
 import { runtimesOf } from "./run.ts";
 
-const DRAIN_MS = 20 * 60 * 1000;
+/**
+ * How long one pass waits for the answers it is owed, in poll periods. A loop pass waits a few: its reply loop keeps
+ * running after the pass returns, so there is nothing to wait for. A one-shot pass is the process's whole life, so it
+ * waits longer for the answer before exiting — but finitely, never for the twenty minutes the reply loop itself allows.
+ */
+const LOOP_DRAIN_POLLS = 4;
+const ONE_SHOT_DRAIN_POLLS = 40;
 
 export type SlackInboundDeps = {
   readonly config: DoriConfig;
@@ -35,6 +41,7 @@ export type SlackInboundDeps = {
   readonly rts?: ReturnType<typeof runtimesOf>;
   readonly pollMs?: number;
   readonly log?: (line: string) => void;
+  readonly print?: (line: string) => void;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly die: (message: string) => never;
 };
@@ -91,6 +98,7 @@ const drain = async (deps: SlackInboundDeps, owed: Set<string>, boundMs: number)
 export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): Promise<void> => {
   const { config, clock, die: dieOf, env } = deps;
   const log = deps.log ?? ((line: string) => console.log(line));
+  const print = deps.print ?? ((line: string) => console.log(line));
   const slack = new Slack(deps.http ?? fetchHttp, clock, deps.auth, undefined, deps.ledger);
   const rts = deps.rts ?? runtimesOf({ run: deps.run, clock, config });
   const told = new Set<string>();
@@ -118,25 +126,35 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
 
   let chain: Promise<void> = Promise.resolve();
   const owed = new Set<string>();
-  // The drain waits only while this pass's answers could still be posted: a loop pass a couple of poll periods, a
-  // one-shot pass its full bound. A watcher that spent longer would stop polling.
-  const bound = minutes > 0 ? (deps.pollMs ?? 500) * 2 : DRAIN_MS;
+  const bound = (deps.pollMs ?? 500) * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
   do {
-    for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn })) {
-      log(
-        `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(env))}`,
-      );
-      if (i.source === "unread") continue;
-      chain = chain.then(async () => {
-        const taken = await handOver(deps, replies, i, rts).catch((e) => {
-          note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
-          return undefined;
+    try {
+      for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn })) {
+        const line = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(env))}`;
+        // Only an unread count is printed: a message that is handed over is answered by the reply loop, so printing it
+        // as well would have the lead answer the same thread twice. Handed-over lines go to the room's log file.
+        if (i.source === "unread") {
+          print(line);
+          continue;
+        }
+        log(line);
+        chain = chain.then(async () => {
+          const taken = await handOver(deps, replies, i, rts).catch((e) => {
+            note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
+            return undefined;
+          });
+          if (taken !== undefined) owed.add(taken);
         });
-        if (taken !== undefined) owed.add(taken);
-      });
+      }
+      await chain;
+      await drain(deps, owed, bound);
+    } catch (e) {
+      // A pass that throws must not end the watcher: nobody would notice until someone re-armed the monitor by hand.
+      // The identity check above is the only hard failure; anything after it is logged and the next pass tries again.
+      const why = String((e as Error).message ?? e);
+      warn(`slack inbound pass failed: ${why}`);
+      note(config.stateDir, `slack inbound pass failed: ${why}`, "slack");
     }
-    await chain;
-    await drain(deps, owed, bound);
     if (minutes > 0) await clock.sleep(minutes * 60_000);
   } while (minutes > 0);
   replies.stop();
