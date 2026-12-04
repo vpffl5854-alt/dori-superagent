@@ -22,10 +22,15 @@ const prsSettled = async (d: Deps, prs: readonly RegExpExecArray[]): Promise<boo
   return true;
 };
 
-// A pane still finishing its turn cannot be closed yet. That is a wait for the next pass, not a failure: a failed
+// A pane still finishing its own turn cannot be closed yet. That is a wait for the next pass, not a failure: a failed
 // close is logged as `READY_CLOSE <key> failed: …`, which the incident scanner counted as a fault on every pass until
-// the lane's turn ended (2026-12-04, incident-83abd865).
-export type ReadyCloseEvent = { readonly key: string; readonly action: "closed" | "failed"; readonly detail?: string };
+// the lane's turn ended (2026-12-04, incident-83abd865). A blocked or error pane is not deferred: it never moves on its
+// own, so that close keeps failing until a person looks at it.
+export type ReadyCloseEvent = {
+  readonly key: string;
+  readonly action: "closed" | "deferred" | "failed";
+  readonly detail?: string;
+};
 
 export async function readyClosePass(d: Deps): Promise<ReadyCloseEvent[]> {
   const now = d.now();
@@ -50,8 +55,8 @@ export async function readyClosePass(d: Deps): Promise<ReadyCloseEvent[]> {
       );
       events.push({ key: lane.key, action: "closed" });
     } catch (e) {
-      if (e instanceof PaneBusy) continue;
-      events.push({ key: lane.key, action: "failed", detail: e instanceof Error ? e.message : String(e) });
+      if (e instanceof PaneBusy) events.push({ key: lane.key, action: "deferred", detail: e.message });
+      else events.push({ key: lane.key, action: "failed", detail: e instanceof Error ? e.message : String(e) });
     }
   }
   return events;

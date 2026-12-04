@@ -64,22 +64,48 @@ describe("ready close pass", () => {
     expect(lead.received.at(-1)).toContain("[WATCHDOG] pr-lane PR이 합쳐지거나 닫혀서 자동으로 닫음");
   });
 
-  test("a pane still finishing its own turn is left for the next pass, not reported as a failed close", async () => {
+  test("a pane still finishing its own turn is deferred to the next pass, not reported as a failed close", async () => {
     const { w, d, lead, brief } = setup();
     const lane = await startLane(d, "pr-lane", brief, { group: "w1" });
     await ready(d, "pr-lane", "fixed", ["https://github.com/o/r/pull/7"]);
     w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "MERGED" }) });
     lead.received.length = 0;
-    for (const status of ["working", "blocked"] as const) {
-      w.panes.get(lane.paneId)!.status = status;
-      // A failed close is logged as `READY_CLOSE <key> failed: …`, which the incident scanner counts as a fault.
-      expect(await readyClosePass(d)).toEqual([]);
-      expect(d.store.lane("pr-lane")?.status).toBe("ready");
-      expect(lead.received).toEqual([]);
-    }
+    w.panes.get(lane.paneId)!.status = "working";
+    // A `failed` close is what the incident scanner counted as a fault on every pass; a wait is reported as deferred.
+    expect(await readyClosePass(d)).toEqual([
+      { key: "pr-lane", action: "deferred", detail: "lane pr-lane pane is working; let it finish first" },
+    ]);
+    expect(d.store.lane("pr-lane")?.status).toBe("ready");
+    expect(lead.received).toEqual([]);
     w.panes.get(lane.paneId)!.status = "idle";
     expect(await readyClosePass(d)).toEqual([{ key: "pr-lane", action: "closed" }]);
     expect(d.store.lane("pr-lane")?.status).toBe("done");
+  });
+
+  test("a blocked or error pane is not deferred: it never moves itself, so the close keeps failing for a person", async () => {
+    const { w, d, brief } = setup();
+    await startLane(d, "stuck-lane", brief, { group: "w1" });
+    await ready(d, "stuck-lane", "fixed", ["https://github.com/o/r/pull/7"]);
+    w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "MERGED" }) });
+    for (const status of ["blocked", "error"] as const) {
+      const stuck = { ...d, runtimes: { for: () => ({ probe: async () => ({ status, shellInFront: false }) }) } };
+      expect(await readyClosePass(stuck as unknown as typeof d)).toEqual([
+        { key: "stuck-lane", action: "failed", detail: `lane stuck-lane pane is ${status}; let it finish first` },
+      ]);
+      expect(d.store.lane("stuck-lane")?.status).toBe("ready");
+    }
+  });
+
+  test("a close that fails for another reason is still reported as failed, not swallowed", async () => {
+    const { w, d, brief } = setup();
+    await startLane(d, "broken-lane", brief, { group: "w1" });
+    await ready(d, "broken-lane", "fixed", ["https://github.com/o/r/pull/7"]);
+    w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "MERGED" }) });
+    const broken = { ...d, runtimes: { for: () => ({ probe: () => Promise.reject(new Error("probe blew up")) }) } };
+    expect(await readyClosePass(broken as unknown as typeof d)).toEqual([
+      { key: "broken-lane", action: "failed", detail: "probe blew up" },
+    ]);
+    expect(d.store.lane("broken-lane")?.status).toBe("ready");
   });
 
   test("a report after READY keeps the lane ready, so it can still be closed", async () => {
