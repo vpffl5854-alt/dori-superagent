@@ -21,5 +21,7 @@ export const slackChannel = (slack: Slack): Channel => ({
       sessionPath,
       answerHint: "슬랙으로 올라갑니다",
     }),
-  post: async (t, part) => [(await slack.post(t.room, part, t.thread)).ts],
+  // A question posted as a plain channel message has no thread of its own, so the answer is anchored under it by its
+  // id — as Discord replies to the asking message — instead of starting a new top-level post.
+  post: async (t, part) => [(await slack.post(t.room, part, t.thread ?? t.messageId)).ts],
 });

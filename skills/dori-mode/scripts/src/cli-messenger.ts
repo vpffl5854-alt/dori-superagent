@@ -30,7 +30,7 @@ import { adaptDiscord } from "./messenger/unified.ts";
 import { transcribe, TranscriptionError } from "./messenger/voice.ts";
 import { routerOptionsFromEnv, routeTag } from "./router.ts";
 import { realClock, run } from "./run.ts";
-import { runSlackInbound } from "./cli-slack.ts";
+import { runSlackInbound, slackInboundLog } from "./cli-slack.ts";
 import { runTelegramInbound } from "./cli-telegram.ts";
 
 /** Messenger errors are one line, never a stack. */
@@ -192,6 +192,7 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
       clock: realClock,
       run,
       ledger: new ThreadLedger(`${config.stateDir}/slack-threads.json`),
+      log: slackInboundLog(config),
       env: process.env,
       die,
     },

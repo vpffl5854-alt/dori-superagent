@@ -137,7 +137,12 @@ test("슬랙: a threaded question reaches the pane, and the answer lands in that
       {
         config: config(stateDir),
         auth: { token: "t" },
-        clock: { now: () => Date.now(), sleep: async () => {} },
+        clock: {
+          now: () => Date.now(),
+          sleep: async (ms) => {
+            await Bun.sleep(Math.min(ms, 5));
+          },
+        },
         run: noRunner,
         http,
         ledger: new ThreadLedger(join(stateDir, "slack-threads.json")),

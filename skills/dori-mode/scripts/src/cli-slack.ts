@@ -1,9 +1,12 @@
 /**
  * `dori inbound slack`: the poll, and what happens to what it returns. Hand-overs run one at a time, because `handOff`
  * types into a single pane and the pending list is read-modify-written; two at once can lose a message from that list
- * or land in the pane's draft. Slack's poll reports only that a message exists, so each is offered to the shared reply
- * loop and its answer is posted back into the channel (and thread) it came from.
+ * or land in the pane's draft. A message the reply loop will answer is logged to the room's file (as Discord does), not
+ * printed as `INBOUND`, so the documented monitor does not also wake the lead for a question it will answer anyway.
  */
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { DoriConfig } from "./config.ts";
 import { forPane } from "./messenger/channel.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
@@ -29,18 +32,15 @@ export type SlackInboundDeps = {
   readonly run: Runner;
   readonly http?: Http;
   readonly ledger: ThreadLedger;
-  /** The pane's runtime; the real registry unless a test names its own. */
   readonly rts?: ReturnType<typeof runtimesOf>;
   readonly pollMs?: number;
+  readonly log?: (line: string) => void;
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** Reports a configuration problem the way the CLI does: one line, then exit. */
   readonly die: (message: string) => never;
 };
 
-/** The id an answer is filed under: the reply's ts, or a stable stand-in for a line that carries none. */
 const idOf = (i: Inbound): string => i.ts || `${i.channel}:${i.threadTs ?? "-"}`;
 
-/** One message offered to the pane; the id it was filed under, so a one-shot pass waits only for its own answers. */
 const handOver = async (
   deps: SlackInboundDeps,
   replies: ReturnType<typeof startReplyLoop>,
@@ -71,18 +71,26 @@ const handOver = async (
   return messageId;
 };
 
-/** Waits for the answers this pass is owed, by the message ids it enqueued, or until the wait runs out. */
-const drain = async (stateDir: string, pollMs: number, owed: ReadonlySet<string>): Promise<void> => {
-  const started = Date.now();
-  const path = pendingPath(stateDir, "slack");
-  while (Date.now() - started < DRAIN_MS) {
-    if (!readPending(path).some((p) => owed.has(p.messageId))) return;
-    await Bun.sleep(pollMs);
+/**
+ * `owed` is cleared before the wait: an id left unanswered by one pass would otherwise be pending forever, and every
+ * later pass would block for the whole bound — a watcher that never polls again. Only this pass's ids are waited on, so
+ * a stale entry from an earlier run is not its to answer either.
+ */
+const drain = async (deps: SlackInboundDeps, owed: Set<string>, boundMs: number): Promise<void> => {
+  if (owed.size === 0) return;
+  const started = deps.clock.now();
+  const path = pendingPath(deps.config.stateDir, "slack");
+  const mine = new Set(owed);
+  owed.clear();
+  while (deps.clock.now() - started < boundMs) {
+    if (!readPending(path).some((p) => mine.has(p.messageId))) return;
+    await deps.clock.sleep(deps.pollMs ?? 500);
   }
 };
 
 export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): Promise<void> => {
   const { config, clock, die: dieOf, env } = deps;
+  const log = deps.log ?? ((line: string) => console.log(line));
   const slack = new Slack(deps.http ?? fetchHttp, clock, deps.auth, undefined, deps.ledger);
   const rts = deps.rts ?? runtimesOf({ run: deps.run, clock, config });
   const told = new Set<string>();
@@ -90,8 +98,14 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
     if (!told.has(message)) console.log(`WARN ${message}`.slice(0, 300));
     told.add(message);
   };
-  const self = await slackIdentity(slack, warn).catch(() => undefined);
-  if (self === undefined) return dieOf("slack identity could not be read (auth.test failed)");
+  let self: Awaited<ReturnType<typeof slackIdentity>>;
+  try {
+    self = await slackIdentity(slack, warn);
+  } catch (e) {
+    const why = String((e as Error).message ?? e);
+    warn(why);
+    return dieOf(`slack identity could not be read: ${why}`);
+  }
   const replies = startReplyLoop({
     channel: slackChannel(slack),
     stateName: "slack",
@@ -104,12 +118,14 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
 
   let chain: Promise<void> = Promise.resolve();
   const owed = new Set<string>();
+  // The drain waits only while this pass's answers could still be posted: a loop pass a couple of poll periods, a
+  // one-shot pass its full bound. A watcher that spent longer would stop polling.
+  const bound = minutes > 0 ? (deps.pollMs ?? 500) * 2 : DRAIN_MS;
   do {
     for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn })) {
-      console.log(
+      log(
         `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(env))}`,
       );
-      // An unread count is not a message: there is no id to answer, only a count to read.
       if (i.source === "unread") continue;
       chain = chain.then(async () => {
         const taken = await handOver(deps, replies, i, rts).catch((e) => {
@@ -120,8 +136,16 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
       });
     }
     await chain;
-    await drain(config.stateDir, deps.pollMs ?? 500, owed);
+    await drain(deps, owed, bound);
     if (minutes > 0) await clock.sleep(minutes * 60_000);
   } while (minutes > 0);
   replies.stop();
 };
+
+export const slackInboundLog =
+  (config: DoriConfig): ((line: string) => void) =>
+  (line: string) => {
+    try {
+      appendFileSync(join(config.stateDir, "..", "logs", "slack-inbound.log"), `${line}\n`);
+    } catch {}
+  };
