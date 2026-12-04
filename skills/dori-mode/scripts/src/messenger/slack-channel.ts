@@ -6,13 +6,16 @@ import type { Channel, RoomMessage } from "./channel.ts";
 import { promptOf, roomWhere } from "./channel.ts";
 import type { Slack } from "./slack.ts";
 
-/** One chat body's cap; matches what the live bridge sends so a long answer arrives whole in parts. */
+/**
+ * One chat body's cap. Slack's documented limit for a message's `text` is 4,000 characters; 3,900 leaves a margin so a
+ * body that is already close does not get rejected after any escaping, and the shared splitter cuts the rest into parts.
+ */
 export const MAX_SLACK_CHARS = 3900;
 
 export const slackChannel = (slack: Slack): Channel => ({
   platform: "slack",
-  // Slack rejects one message body past 40,000 characters; the existing 도리톡 bridge caps a chat body at 3,900, and a
-  // limit here is what makes the shared splitter cut an over-long answer into parts instead of losing it.
+  // Slack rejects a message body past 4,000 characters, so a limit here is what makes the shared splitter cut an
+  // over-long answer into parts instead of losing it; 3,900 keeps a margin under that.
   limit: MAX_SLACK_CHARS,
   prompt: (m: RoomMessage, sessionPath: string) =>
     promptOf({

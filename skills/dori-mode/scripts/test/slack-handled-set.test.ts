@@ -4,7 +4,7 @@
  * These tests exercise the file the way production does — write, reload, and hand over against the same state dir.
  */
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,7 +35,9 @@ test("a corrupt file reads as empty instead of throwing", () =>
   withState((stateDir) => {
     const file = join(stateDir, "slack-handled.json");
     addHandled(file, ["C1:1"]);
-    Bun.write(file, "{not json");
+    // Written synchronously: `Bun.write` returns a promise and the read below is synchronous, so a fire-and-forget write
+    // raced it and could pass without ever reading a corrupt file.
+    writeFileSync(file, "{not json");
     expect(readHandled(file).size).toBe(0);
   }));
 

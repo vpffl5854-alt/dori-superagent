@@ -100,7 +100,7 @@ const drain = async (deps: SlackInboundDeps, owed: Set<string>, boundMs: number)
   owed.clear();
   while (deps.clock.now() - started < boundMs) {
     if (!readPending(path).some((p) => mine.has(p.messageId))) return;
-    await deps.clock.sleep(deps.pollMs ?? 500);
+    await deps.clock.sleep(deps.pollMs ?? 1_500);
   }
 };
 
@@ -123,19 +123,23 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
     warn(why);
     return dieOf(`slack identity could not be read: ${why}`);
   }
+  // The reply loop's own poll period, not a second default: the drain waits in the same beats it does. They had drifted
+  // (500 here, 1_500 in the loop), so "four poll periods" was two seconds in production rather than six. One value is
+  // resolved here and handed to both.
+  const pollMs = deps.pollMs ?? 1_500;
   const replies = startReplyLoop({
     channel: slackChannel(slack),
     stateName: "slack",
     stateDir: config.stateDir,
     config,
     rts,
-    ...(deps.pollMs === undefined ? {} : { pollMs: deps.pollMs }),
+    pollMs,
   });
   console.log("INBOUND_READY slack");
 
   let chain: Promise<void> = Promise.resolve();
   const owed = new Set<string>();
-  const bound = (deps.pollMs ?? 500) * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
+  const bound = pollMs * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
   const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
   const ownerId = deps.ownerId;
   let stopped = false;
@@ -204,20 +208,21 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
 export const slackInboundLog = (config: DoriConfig): ((line: string) => void) => {
   // Handed-over messages reach only this file (the monitor sees unread counts), so a missing directory or a permissions
   // error would make the room silently unobservable. Create the directory once, and say so once if writing still fails.
+  // The two failures are tracked apart: a failed mkdir must not silence the append warning, which is the one that says
+  // the room's only record is actually being lost.
   const file = join(config.stateDir, "..", "logs", "slack-inbound.log");
-  let warned = false;
+  let appendWarned = false;
   try {
     mkdirSync(dirname(file), { recursive: true });
   } catch (e) {
     console.log(`WARN slack-inbound.log directory cannot be created: ${String(e)}`.slice(0, 300));
-    warned = true;
   }
   return (line: string) => {
     try {
       appendFileSync(file, `${line}\n`);
     } catch (e) {
-      if (warned) return;
-      warned = true;
+      if (appendWarned) return;
+      appendWarned = true;
       console.log(`WARN slack-inbound.log cannot be written: ${String(e)}`.slice(0, 300));
     }
   };

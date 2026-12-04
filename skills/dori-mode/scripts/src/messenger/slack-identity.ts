@@ -24,6 +24,30 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
   !(self.selfAppId && (m.app_id === self.selfAppId || m.bot_profile?.app_id === self.selfAppId));
 
 /** auth.test identifies the bot; bots.info optionally adds self-app exclusion. */
+/**
+ * The owner's Slack id, or nothing. A Slack user id is `U…` and a bot id `B…`, both uppercase alphanumerics; whitespace
+ * from a copied `.env` line is trimmed rather than silently dropping every message.
+ *
+ * An unset value is the dangerous case, not the malformed one: with no id the receiver hands every member's message to
+ * an agent that holds tools, so the operator is told once, by name, instead of discovering it from behaviour.
+ */
+export const ownerFrom = (raw: string | undefined): { ownerId?: string } => {
+  const id = raw?.trim() ?? "";
+  if (id === "") {
+    console.log(
+      "WARN DORI_SLACK_OWNER_ID is not set: every member's message in a watched thread is handed to the lead pane",
+    );
+    return {};
+  }
+  if (!/^[UW][A-Z0-9]+$/.test(id)) {
+    console.log(
+      `WARN DORI_SLACK_OWNER_ID=${JSON.stringify(id)} is not a Slack user id (U… / W…): every message is refused`,
+    );
+    return {};
+  }
+  return { ownerId: id };
+};
+
 export const slackIdentity = async (slack: Slack, warn: (message: string) => void): Promise<SlackIdentity> => {
   const auth = await slack.call("auth.test", {});
   const selfUserId = auth["user_id"];

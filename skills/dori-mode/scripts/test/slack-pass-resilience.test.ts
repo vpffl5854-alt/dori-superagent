@@ -104,9 +104,8 @@ test("a poll that throws is logged, and the watcher keeps polling", () =>
     };
     const logged: string[] = [];
     const printed: string[] = [];
-    // The watcher is meant to run forever, so the test ends it: the minute-long wait between passes throws, and that
-    // wait sits outside the pass's try/catch, so it leaves `runSlackInbound` instead of being logged and retried. The
-    // drain's own short waits stay real, so the loop is never a busy spin.
+    // The watcher is meant to run forever, so the test ends it through the `until` hook: the loop races its wait between
+    // passes against that promise, breaks out, and `replies.stop()` runs in the finally.
     let stopWatcher: () => void = () => {};
     const until = new Promise<void>((resolve) => {
       stopWatcher = resolve;

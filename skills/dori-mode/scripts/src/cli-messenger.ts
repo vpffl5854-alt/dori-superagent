@@ -22,6 +22,7 @@ import {
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
+import { ownerFrom } from "./messenger/slack-identity.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { ThreadLedger } from "./messenger/thread-ledger.ts";
@@ -193,7 +194,7 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
       run,
       ledger: new ThreadLedger(`${config.stateDir}/slack-threads.json`),
       log: slackInboundLog(config),
-      ...(process.env["DORI_SLACK_OWNER_ID"] ? { ownerId: process.env["DORI_SLACK_OWNER_ID"] } : {}),
+      ...ownerFrom(process.env["DORI_SLACK_OWNER_ID"]),
       env: process.env,
       die,
     },
