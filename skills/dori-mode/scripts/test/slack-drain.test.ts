@@ -93,15 +93,24 @@ test("an answer the pane never posts does not keep every later pass blocked", ()
     };
     const waited: number[] = [];
     let ticks = 0;
-    // The watcher runs forever by design, so the test ends it at the minute-long wait between passes: that wait sits
-    // outside the pass's try/catch, so the throw leaves `runSlackInbound` rather than being logged and retried.
-    const enough = new Error("enough passes");
+    // The watcher runs forever by design. It is ended through the `until` hook, which the loop races against its
+    // inter-pass wait, so `replies.stop()` runs on the way out and nothing is still polling after the test.
+    let stopWatcher: () => void = () => {};
+    const until = new Promise<void>((resolve) => {
+      stopWatcher = resolve;
+    });
     let waits = 0;
     const clock = {
       now: () => ticks,
       sleep: async (ms: number) => {
         if (ms >= 60_000) {
-          if (++waits > 3) throw enough;
+          // The inter-pass wait: real time here, so the loop cannot spin, and the watcher is stopped once enough passes
+          // have run. Stopping is the test's decision, not an exception escaping the loop.
+          if (++waits > 3) {
+            stopWatcher();
+            return;
+          }
+          await Bun.sleep(2);
           return;
         }
         ticks += Math.max(1, ms);
@@ -119,6 +128,7 @@ test("an answer the pane never posts does not keep every later pass blocked", ()
         ledger: new Ledger(join(stateDir, "slack-threads.json")) as ThreadLedger,
         rts: silentPane,
         pollMs: 2,
+        until,
         env: {},
         die: (m: string) => {
           throw new Error(m);
@@ -126,7 +136,7 @@ test("an answer the pane never posts does not keep every later pass blocked", ()
       },
       1,
     ).catch((e: unknown) => {
-      if (e !== enough) throw e;
+      if (e !== undefined) throw e;
     });
     await running;
 

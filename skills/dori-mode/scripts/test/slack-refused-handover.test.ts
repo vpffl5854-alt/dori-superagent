@@ -94,7 +94,10 @@ test("a hand-over the pane refuses still reaches the lead's monitor instead of d
     };
     const printed: string[] = [];
     const logged: string[] = [];
-    const enough = new Error("enough passes");
+    let stopWatcher: () => void = () => {};
+    const until = new Promise<void>((resolve) => {
+      stopWatcher = resolve;
+    });
     let waits = 0;
     await runSlackInbound(
       {
@@ -104,7 +107,7 @@ test("a hand-over the pane refuses still reaches the lead's monitor instead of d
           now: () => Date.now(),
           sleep: async (ms: number) => {
             if (ms >= 60_000) {
-              if (++waits > 3) throw enough;
+              if (++waits > 3) stopWatcher();
               return;
             }
             await Bun.sleep(Math.min(ms, 2));
@@ -115,6 +118,7 @@ test("a hand-over the pane refuses still reaches the lead's monitor instead of d
         ledger: new ThreadLedger(join(stateDir, "slack-threads.json")),
         rts: paneWithDraft,
         pollMs: 2,
+        until,
         log: (line) => logged.push(line),
         print: (line) => printed.push(line),
         env: {},
@@ -124,7 +128,7 @@ test("a hand-over the pane refuses still reaches the lead's monitor instead of d
       },
       1,
     ).catch((e: unknown) => {
-      if (e !== enough) throw e;
+      if (e !== undefined) throw e;
     });
 
     expect(logged.join("\n")).toContain("100.2");

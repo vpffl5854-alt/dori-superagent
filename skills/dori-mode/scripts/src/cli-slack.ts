@@ -46,6 +46,11 @@ export type SlackInboundDeps = {
   readonly handled?: Set<string>;
   /** The owner's Slack user id: only that person's messages are requests. Others are logged, never answered. */
   readonly ownerId?: string;
+  /**
+   * Ends the watcher from outside, the way a signal would: resolved means stop after the current pass. A test drives
+   * this instead of throwing out of the loop, which left the reply loop running behind the process.
+   */
+  readonly until?: Promise<void>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly die: (message: string) => never;
 };
@@ -133,8 +138,13 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   const bound = (deps.pollMs ?? 500) * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
   const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
   const ownerId = deps.ownerId;
+  let stopped = false;
+  void deps.until?.then(() => {
+    stopped = true;
+  });
   try {
     do {
+      if (stopped) break;
       try {
         for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn, handled })) {
           const line = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(env))}`;
@@ -179,7 +189,10 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
         warn(`slack inbound pass failed: ${why}`);
         note(config.stateDir, `slack inbound pass failed: ${why}`, "slack");
       }
-      if (minutes > 0) await clock.sleep(minutes * 60_000);
+      if (minutes > 0) {
+        // The wait between passes must yield to a stop, or a watcher told to end sits in a minute-long sleep first.
+        await Promise.race([clock.sleep(minutes * 60_000), deps.until ?? new Promise<void>(() => {})]);
+      }
     } while (minutes > 0);
   } finally {
     // The reply loop owns a timer and a pending file: it must be stopped on the way out even when a pass threw out of the

@@ -107,7 +107,10 @@ test("a poll that throws is logged, and the watcher keeps polling", () =>
     // The watcher is meant to run forever, so the test ends it: the minute-long wait between passes throws, and that
     // wait sits outside the pass's try/catch, so it leaves `runSlackInbound` instead of being logged and retried. The
     // drain's own short waits stay real, so the loop is never a busy spin.
-    const enough = new Error("enough passes");
+    let stopWatcher: () => void = () => {};
+    const until = new Promise<void>((resolve) => {
+      stopWatcher = resolve;
+    });
     let waits = 0;
     const running = runSlackInbound(
       {
@@ -117,7 +120,7 @@ test("a poll that throws is logged, and the watcher keeps polling", () =>
           now: () => Date.now(),
           sleep: async (ms: number) => {
             if (ms >= 60_000) {
-              if (++waits > 3) throw enough;
+              if (++waits > 3) stopWatcher();
               return;
             }
             await Bun.sleep(Math.min(ms, 2));
@@ -128,6 +131,7 @@ test("a poll that throws is logged, and the watcher keeps polling", () =>
         ledger: new ThreadLedger(join(stateDir, "slack-threads.json")),
         rts: acceptingPane(delivered),
         pollMs: 2,
+        until,
         log: (line) => logged.push(line),
         print: (line) => printed.push(line),
         env: {},
@@ -137,7 +141,7 @@ test("a poll that throws is logged, and the watcher keeps polling", () =>
       },
       1,
     ).catch((e: unknown) => {
-      if (e !== enough) throw e;
+      if (e !== undefined) throw e;
     });
     await running;
     expect(waits).toBeGreaterThan(1);

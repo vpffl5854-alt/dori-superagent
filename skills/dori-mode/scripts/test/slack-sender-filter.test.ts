@@ -88,7 +88,10 @@ const runWith = async (stateDir: string, reply: Record<string, unknown>, ownerId
   };
   const delivered: string[] = [];
   const logged: string[] = [];
-  const enough = new Error("enough passes");
+  let stopWatcher: () => void = () => {};
+  const until = new Promise<void>((resolve) => {
+    stopWatcher = resolve;
+  });
   let waits = 0;
   await runSlackInbound(
     {
@@ -98,7 +101,7 @@ const runWith = async (stateDir: string, reply: Record<string, unknown>, ownerId
         now: () => Date.now(),
         sleep: async (ms: number) => {
           if (ms >= 60_000) {
-            if (++waits > 2) throw enough;
+            if (++waits > 2) stopWatcher();
             return;
           }
           await Bun.sleep(Math.min(ms, 2));
@@ -109,6 +112,7 @@ const runWith = async (stateDir: string, reply: Record<string, unknown>, ownerId
       ledger: new ThreadLedger(join(stateDir, "slack-threads.json")),
       rts: paneAccepts(delivered),
       pollMs: 2,
+      until,
       ...(ownerId === undefined ? {} : { ownerId }),
       log: (line) => logged.push(line),
       print: () => {},
@@ -119,7 +123,7 @@ const runWith = async (stateDir: string, reply: Record<string, unknown>, ownerId
     },
     1,
   ).catch((e: unknown) => {
-    if (e !== enough) throw e;
+    if (e !== undefined) throw e;
   });
   return { delivered, logged };
 };
