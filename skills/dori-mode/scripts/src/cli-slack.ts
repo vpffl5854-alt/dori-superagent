@@ -4,8 +4,8 @@
  * or land in the pane's draft. A message the reply loop will answer is logged to the room's file (as Discord does), not
  * printed as `INBOUND`, so the documented monitor does not also wake the lead for a question it will answer anyway.
  */
-import { appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import type { DoriConfig } from "./config.ts";
 import { forPane } from "./messenger/channel.ts";
@@ -133,56 +133,79 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   const bound = (deps.pollMs ?? 500) * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
   const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
   const ownerId = deps.ownerId;
-  do {
-    try {
-      for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn, handled })) {
-        const line = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(env))}`;
-        if (i.source === "unread") {
-          print(line);
-          continue;
-        }
-        log(line);
-        // Only the owner's own messages are requests. Another bot's post that is handed over gets answered, that answer is
-        // received again, and two bots answer each other forever (2026-11-17 상디, 2026-12-05). Their words are still
-        // logged, so the lead can read the room without answering it.
-        if (i.bot === true || (ownerId !== undefined && i.user !== ownerId)) continue;
-        chain = chain.then(async () => {
-          const taken = await handOver(deps, replies, i, rts).catch((e) => {
-            note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
-            return undefined;
-          });
-          // A refused hand-over (a draft in the pane, no agent) is an ordinary state, and the poll has already advanced
-          // the ledger: without this the message reaches nobody at all. The line the lead's monitor reads is how it can
-          // still answer with `dori send`.
-          if (taken === undefined) print(line);
-          else {
-            owed.add(taken);
-            // Persisted so the next pass, and a restarted receiver, do not hand the same message over again.
-            if (i.source === "threads-view") {
+  try {
+    do {
+      try {
+        for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn, handled })) {
+          const line = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(env))}`;
+          if (i.source === "unread") {
+            print(line);
+            continue;
+          }
+          log(line);
+          // Only the owner's own messages are requests. Another bot's post that is handed over gets answered, that answer is
+          // received again, and two bots answer each other forever (2026-11-17 상디, 2026-12-05). Their words are still
+          // logged, so the lead can read the room without answering it.
+          if (i.bot === true || (ownerId !== undefined && i.user !== ownerId)) continue;
+          chain = chain.then(async () => {
+            const taken = await handOver(deps, replies, i, rts).catch((e) => {
+              note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
+              return undefined;
+            });
+            // A refused hand-over (a draft in the pane, no agent) is an ordinary state, and the poll has already advanced
+            // the ledger: without this the message would reach nobody at all. The line is printed ONCE and then recorded
+            // like a taken message, for both sources: the lead can still answer it with `dori send`, and the room is not
+            // re-printed every minute until Slack stops calling it unread.
+            if (taken === undefined) {
+              if (!handled.has(`${i.channel}:${i.ts}`)) {
+                print(line);
+                handled.add(`${i.channel}:${i.ts}`);
+                addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
+              }
+            } else {
+              owed.add(taken);
+              // Persisted so the next pass, and a restarted receiver, do not hand the same message over again.
               handled.add(`${i.channel}:${i.ts}`);
               addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
             }
-          }
-        });
+          });
+        }
+        await chain;
+        await drain(deps, owed, bound);
+      } catch (e) {
+        // A pass that throws must not end the watcher: nobody would notice until someone re-armed the monitor by hand.
+        // The identity check above is the only hard failure; anything after it is logged and the next pass tries again.
+        const why = String((e as Error).message ?? e);
+        warn(`slack inbound pass failed: ${why}`);
+        note(config.stateDir, `slack inbound pass failed: ${why}`, "slack");
       }
-      await chain;
-      await drain(deps, owed, bound);
-    } catch (e) {
-      // A pass that throws must not end the watcher: nobody would notice until someone re-armed the monitor by hand.
-      // The identity check above is the only hard failure; anything after it is logged and the next pass tries again.
-      const why = String((e as Error).message ?? e);
-      warn(`slack inbound pass failed: ${why}`);
-      note(config.stateDir, `slack inbound pass failed: ${why}`, "slack");
-    }
-    if (minutes > 0) await clock.sleep(minutes * 60_000);
-  } while (minutes > 0);
-  replies.stop();
+      if (minutes > 0) await clock.sleep(minutes * 60_000);
+    } while (minutes > 0);
+  } finally {
+    // The reply loop owns a timer and a pending file: it must be stopped on the way out even when a pass threw out of the
+    // loop body, or a crashed watcher leaves it polling behind the caller's back.
+    replies.stop();
+  }
 };
 
-export const slackInboundLog =
-  (config: DoriConfig): ((line: string) => void) =>
-  (line: string) => {
+export const slackInboundLog = (config: DoriConfig): ((line: string) => void) => {
+  // Handed-over messages reach only this file (the monitor sees unread counts), so a missing directory or a permissions
+  // error would make the room silently unobservable. Create the directory once, and say so once if writing still fails.
+  const file = join(config.stateDir, "..", "logs", "slack-inbound.log");
+  let warned = false;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+  } catch (e) {
+    console.log(`WARN slack-inbound.log directory cannot be created: ${String(e)}`.slice(0, 300));
+    warned = true;
+  }
+  return (line: string) => {
     try {
-      appendFileSync(join(config.stateDir, "..", "logs", "slack-inbound.log"), `${line}\n`);
-    } catch {}
+      appendFileSync(file, `${line}\n`);
+    } catch (e) {
+      if (warned) return;
+      warned = true;
+      console.log(`WARN slack-inbound.log cannot be written: ${String(e)}`.slice(0, 300));
+    }
   };
+};
