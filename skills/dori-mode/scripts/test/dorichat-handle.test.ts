@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { handle } from "../src/cli-dorichat.ts";
 import type { DoriConfig } from "../src/config.ts";
 import type { DorichatConfig } from "../src/dorichat-bot.ts";
-import type { Telegram } from "../src/messenger/telegram.ts";
+import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
+import { Telegram } from "../src/messenger/telegram.ts";
+import { fakeClock } from "./fakes.ts";
 
 const homes: string[] = [];
 afterEach(() => {
@@ -14,31 +16,29 @@ afterEach(() => {
 
 type Call = { method: string; params: Record<string, unknown> };
 
-const recordingTelegram = (failMarkup?: string) => {
+const ok = (result: unknown): HttpResponse => ({
+  status: 200,
+  headers: {},
+  body: JSON.stringify({ ok: true, result }),
+});
+
+const refused = (description: string): HttpResponse => ({
+  status: 400,
+  headers: {},
+  body: JSON.stringify({ ok: false, error_code: 400, description }),
+});
+
+const NOT_FOUND = "Bad Request: message to edit not found";
+
+const realTelegramRecording = (markup: () => HttpResponse) => {
   const calls: Call[] = [];
-  const tg = {
-    async call(method: string, params: Record<string, unknown>) {
-      calls.push({ method, params });
-      if (method === "editMessageReplyMarkup" && failMarkup) throw new Error(failMarkup);
-      return undefined;
-    },
-    async send(_t: unknown, text: string) {
-      calls.push({ method: "send", params: { text } });
-      return 1;
-    },
-    async editMarkup(t: { chatId: number }, messageId: number, markup: unknown) {
-      return tg.call("editMessageReplyMarkup", { chat_id: t.chatId, message_id: messageId, reply_markup: markup });
-    },
-    async clearMarkup(t: { chatId: number }, messageId: number) {
-      try {
-        await tg.editMarkup(t, messageId, { inline_keyboard: [] });
-      } catch {
-        calls.push({ method: "markup-error", params: { message_id: messageId } });
-      }
-    },
+  const http: Http = async (req: HttpRequest) => {
+    const method = req.url.split("/").pop() ?? "";
+    calls.push({ method, params: JSON.parse(String(req.body ?? "{}")) as Record<string, unknown> });
+    if (method === "sendMessage") return ok({ message_id: 10 + calls.length });
+    return method === "editMessageReplyMarkup" ? markup() : ok(true);
   };
-  const sent = () => calls.filter((c) => c.method === "send");
-  return { tg: tg as unknown as Telegram, calls, sent };
+  return { tg: new Telegram(http, fakeClock(0), "token"), calls, methods: () => calls.map((c) => c.method) };
 };
 
 const world = () => {
@@ -57,41 +57,89 @@ const world = () => {
 
 const cfg = { ownerId: 1, chatId: 1 } as unknown as DorichatConfig;
 
-const fixPress = (key: string, messageId = 55) => ({
+const KEY = "fix-self-20261204";
+
+const buttons = (ids: readonly string[]) => ({
+  inline_keyboard: ids.map((id) => [
+    { text: "진행", callback_data: `bl:go:${id}` },
+    { text: "버리기", callback_data: `bl:drop:${id}` },
+  ]),
+});
+
+const fixPress = (messageId = 55) => ({
   update_id: 1,
   callback_query: {
     id: "cb1",
     from: { id: 1 },
-    data: `fx:drop:${key}`,
+    data: `fx:drop:${KEY}`,
     message: { chat: { id: 1 }, message_id: messageId, reply_markup: { inline_keyboard: [] } },
   },
 });
 
-test("a second press on an already decided fix still answers the owner, even when the buttons cannot be edited", async () => {
+const approvalPress = (action: "go" | "drop", messageId = 66) => ({
+  update_id: 2,
+  callback_query: {
+    id: "cb2",
+    from: { id: 1 },
+    data: `bl:${action}:${KEY}`,
+    message: { chat: { id: 1 }, message_id: messageId, reply_markup: buttons([KEY, "fix-self-20261205"]) },
+  },
+});
+
+const quietly = async (f: () => Promise<unknown>): Promise<{ thrown: unknown; logged: string[] }> => {
+  const logged: string[] = [];
+  const said = console.log;
+  console.log = (line?: unknown) => void logged.push(String(line));
+  const thrown = await f().catch((e: unknown) => e);
+  console.log = said;
+  return { thrown, logged };
+};
+
+const ORDER = ["answerCallbackQuery", "sendMessage", "editMessageReplyMarkup"];
+
+test("a decided fix answers the owner before its buttons are cleared, through the real Telegram client", async () => {
   const { config } = world();
-  const { tg, sent } = recordingTelegram("telegram editMessageReplyMarkup: Bad Request: message to edit not found");
-  const thrown = await handle(config, tg, cfg, fixPress("fix-self-20261204")).catch((e: unknown) => e);
+  const { tg, calls, methods } = realTelegramRecording(() => refused(NOT_FOUND));
+  const { thrown } = await quietly(() => handle(config, tg, cfg, fixPress()));
   expect(thrown).toBeUndefined();
-  expect(sent()).toHaveLength(1);
-  expect(String(sent()[0]?.params["text"])).toContain("fix-self-20261204");
+  expect(methods()).toEqual(ORDER);
+  expect(String(calls[1]?.params["text"])).toContain(KEY);
+  expect(calls[2]?.params).toMatchObject({ chat_id: 1, message_id: 55, reply_markup: { inline_keyboard: [] } });
 });
 
-test("the buttons are cleared with an empty row list", async () => {
+test("a keyboard edit that changed nothing is already what was asked, not a failure to report", async () => {
   const { config } = world();
-  const { tg, calls } = recordingTelegram();
-  await handle(config, tg, cfg, fixPress("fix-self-20261204"));
-  const markup = calls.filter((c) => c.method === "editMessageReplyMarkup");
-  expect(markup).toHaveLength(1);
-  expect(markup[0]?.params).toEqual({ chat_id: 1, message_id: 55, reply_markup: { inline_keyboard: [] } });
-});
-
-test("a button edit Telegram refuses is logged, not thrown at the listener", async () => {
-  const { config } = world();
-  const { tg, calls, sent } = recordingTelegram(
-    "telegram editMessageReplyMarkup: Bad Request: message to edit not found",
+  const { tg, methods } = realTelegramRecording(() =>
+    refused(
+      "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message",
+    ),
   );
-  const thrown = await handle(config, tg, cfg, fixPress("fix-self-20261204")).catch((e: unknown) => e);
+  const { thrown, logged } = await quietly(() => handle(config, tg, cfg, fixPress()));
   expect(thrown).toBeUndefined();
-  expect(calls.some((c) => c.method === "markup-error")).toBe(true);
-  expect(sent()).toHaveLength(1);
+  expect(methods()).toEqual(ORDER);
+  expect(logged.some((l) => l.startsWith("MARKUP_ERROR"))).toBe(false);
+});
+
+for (const action of ["go", "drop"] as const)
+  test(`an approval (${action}) whose keyboard edit is refused still answers, and the answer goes first`, async () => {
+    const { config } = world();
+    const { tg, calls, methods } = realTelegramRecording(() => refused(NOT_FOUND));
+    const { thrown, logged } = await quietly(() => handle(config, tg, cfg, approvalPress(action)));
+    expect(thrown).toBeUndefined();
+    expect(methods()).toEqual(ORDER);
+    expect(String(calls[1]?.params["text"])).toContain(KEY);
+    expect(logged.some((l) => l.startsWith("MARKUP_ERROR 66"))).toBe(true);
+  });
+
+test("the pressed item's row goes and the item's other buttons stay", async () => {
+  const { config } = world();
+  const { tg, calls, methods } = realTelegramRecording(() => ok(true));
+  const { thrown } = await quietly(() => handle(config, tg, cfg, approvalPress("go")));
+  expect(thrown).toBeUndefined();
+  expect(methods()).toEqual(ORDER);
+  expect(calls[2]?.params).toEqual({
+    chat_id: 1,
+    message_id: 66,
+    reply_markup: { inline_keyboard: buttons(["fix-self-20261205"]).inline_keyboard },
+  });
 });

@@ -89,8 +89,13 @@ export class Telegram {
    * and cost the next reply: every refusal here is reported as a line and swallowed, never rethrown.
    */
   async clearMarkup(t: TgTarget, messageId: number): Promise<void> {
+    await this.editMarkupQuietly(t, messageId, { inline_keyboard: [] });
+  }
+
+  /** A keyboard edit made after the owner has their answer: whatever Telegram refuses is one MARKUP_ERROR line. */
+  async editMarkupQuietly(t: TgTarget, messageId: number, markup: InlineKeyboard): Promise<void> {
     try {
-      await this.editMarkup(t, messageId, { inline_keyboard: [] });
+      await this.editMarkup(t, messageId, markup);
     } catch (e) {
       console.log(`MARKUP_ERROR ${messageId} ${String(e).slice(0, 160)}`);
     }

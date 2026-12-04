@@ -144,7 +144,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
     const rows = (cq.message.reply_markup?.inline_keyboard ?? []).filter(
       (r) => !r.some((b) => b.callback_data.endsWith(`:${p.id}`)),
     );
-    await tg.editMarkup({ chatId: cq.message.chat.id }, cq.message.message_id, { inline_keyboard: rows });
+    await tg.editMarkupQuietly({ chatId: cq.message.chat.id }, cq.message.message_id, { inline_keyboard: rows });
     return;
   }
   const m = u.message;
