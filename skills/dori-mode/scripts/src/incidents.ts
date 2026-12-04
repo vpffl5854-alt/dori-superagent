@@ -26,6 +26,10 @@ export const DEFAULT_NOISE = [
   "^SNS_OK|^SNS_HEAL_NOTHING|^SNS_HEAL_TRANSIENT|^SHORTS_(?:JOB|OK|SENT|UPLOADED)|^ER_READY|^HUNT ",
   // A button cleanup Telegram refused after the owner was already answered: decoration, not a fault of its own.
   "^MARKUP_ERROR ",
+  // A READY close the watchdog put off because the lane's pane was still finishing its turn. The lane key sits in this
+  // line and any key may contain a fault word (`fix-rate-limit-error`), so the line is exempted whole — its own `failed`
+  // form stays counted (2026-12-04, incident-83abd865).
+  "^READY_CLOSE \\S+ waiting:",
 ];
 
 /** Lines that are a fault even in a stdout log. */

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ready, report, startLane } from "../src/lanes.ts";
 import { audit } from "../src/loop-audit.ts";
 import { readyCloseLine, readyClosePass } from "../src/ready-close.ts";
-import { scanText } from "../skills/dori-mode/scripts/src/incidents.ts";
+import { scanText, dueIncidents } from "../skills/dori-mode/scripts/src/incidents.ts";
 import { setup } from "./harness-setup.ts";
 
 const HOUR = 3_600_000;
@@ -78,6 +78,11 @@ describe("ready close pass", () => {
     ]);
     expect(d.store.lane("pr-lane")?.status).toBe("ready");
     expect(lead.received).toEqual([]);
+    expect(d.store.lane("pr-lane")?.closeDeferred).toEqual({ since: d.now(), passes: 1 });
+    expect(await readyClosePass(d)).toEqual([
+      { key: "pr-lane", action: "deferred", detail: "lane pr-lane pane is working; let it finish first" },
+    ]);
+    expect(d.store.lane("pr-lane")?.closeDeferred).toEqual({ since: d.now(), passes: 2 });
     w.panes.get(lane.paneId)!.status = "idle";
     expect(await readyClosePass(d)).toEqual([{ key: "pr-lane", action: "closed" }]);
     expect(d.store.lane("pr-lane")?.status).toBe("done");
@@ -110,16 +115,30 @@ describe("ready close pass", () => {
   });
 
   test("a deferral is logged as waiting, so the incident scanner never files it as a fault", () => {
+    const at = "2026-12-04T12:00:00.000Z";
     const line = readyCloseLine({
       key: "pr-lane",
       action: "deferred",
       detail: "lane pr-lane pane is working; let it finish first",
     });
     expect(line).toBe("READY_CLOSE pr-lane waiting: lane pr-lane pane is working; let it finish first");
-    expect(scanText({ offsets: {}, seen: {} }, "watchdog.err.log", line, "2026-12-04T12:00:00.000Z").seen).toEqual({});
+    expect(scanText({ offsets: {}, seen: {} }, "watchdog.err.log", line, at).seen).toEqual({});
+    // A lane key may hold a fault word (`KEY_RE` allows it, and the corpus uses fix-rate-limit-error): FAULT matches
+    // substrings, so the exemption has to cover the whole line rather than rely on the word `waiting`.
+    const faultKey = readyCloseLine({
+      key: "fix-rate-limit-error",
+      action: "deferred",
+      detail: "lane fix-rate-limit-error pane is working; let it finish first",
+    });
+    const repeated = [faultKey, faultKey, faultKey].join("\n");
+    expect(dueIncidents(scanText({ offsets: {}, seen: {} }, "watchdog.err.log", repeated, at), 3)).toEqual([]);
+    // The failed form of the same key is still counted: only the deferral is exempt.
     const failed = readyCloseLine({ key: "stuck", action: "failed", detail: "lane stuck pane is blocked" });
-    const seen = scanText({ offsets: {}, seen: {} }, "watchdog.err.log", failed, "2026-12-04T12:00:00.000Z").seen;
-    expect(Object.keys(seen)).toEqual(["READY_CLOSE stuck failed: lane stuck pane is blocked"]);
+    expect(Object.keys(scanText({ offsets: {}, seen: {} }, "watchdog.err.log", failed, at).seen)).toEqual([
+      "READY_CLOSE stuck failed: lane stuck pane is blocked",
+    ]);
+    const stuck = readyCloseLine({ key: "fix-rate-limit-error", action: "failed", detail: "pane is blocked" });
+    expect(Object.keys(scanText({ offsets: {}, seen: {} }, "watchdog.err.log", stuck, at).seen)).toHaveLength(1);
   });
 
   test("a report after READY keeps the lane ready, so it can still be closed", async () => {
