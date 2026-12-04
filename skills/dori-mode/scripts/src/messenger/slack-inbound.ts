@@ -10,6 +10,8 @@ export type Inbound = {
   readonly threadTs?: string | undefined;
   readonly user?: string | undefined;
   readonly text?: string | undefined;
+  /** Written by another bot or app rather than a person: read and logged, never handed to the pane. */
+  readonly bot?: boolean | undefined;
 };
 
 type Msg = {
@@ -25,6 +27,9 @@ type Msg = {
 };
 type ThreadView = { readonly root_msg?: Msg & { readonly channel?: string }; readonly unread_replies?: readonly Msg[] };
 type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly mention_count?: number };
+
+/** A bot or app wrote it: `bot_id` is set, or the subtype is Slack's own bot message. */
+const isBot = (m: Msg): boolean => m.bot_id !== undefined || m.subtype === "bot_message";
 
 export type InboundOptions = SlackIdentity & {
   readonly threadsViewLimit?: number;
@@ -94,7 +99,15 @@ export const pollSlackInbound = async (
       if (!m.ts || !fromOthers(m)) continue;
       const k = `${channel}:${m.ts}`;
       if (handled.has(k)) continue;
-      add({ source: "threads-view", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
+      add({
+        source: "threads-view",
+        channel,
+        ts: m.ts,
+        threadTs: m.thread_ts,
+        user: m.user,
+        text: m.text,
+        ...(isBot(m) ? { bot: true } : {}),
+      });
       if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
     }
   }
@@ -112,7 +125,15 @@ export const pollSlackInbound = async (
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
       if (fromOthers(m))
-        add({ source: "own-thread", channel: t.channel, ts: m.ts, threadTs: t.rootTs, user: m.user, text: m.text });
+        add({
+          source: "own-thread",
+          channel: t.channel,
+          ts: m.ts,
+          threadTs: t.rootTs,
+          user: m.user,
+          text: m.text,
+          ...(isBot(m) ? { bot: true } : {}),
+        });
     }
     if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
   }

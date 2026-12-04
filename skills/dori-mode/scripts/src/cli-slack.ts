@@ -44,6 +44,8 @@ export type SlackInboundDeps = {
   readonly log?: (line: string) => void;
   readonly print?: (line: string) => void;
   readonly handled?: Set<string>;
+  /** The owner's Slack user id: only that person's messages are requests. Others are logged, never answered. */
+  readonly ownerId?: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly die: (message: string) => never;
 };
@@ -130,6 +132,7 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   const owed = new Set<string>();
   const bound = (deps.pollMs ?? 500) * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
   const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
+  const ownerId = deps.ownerId;
   do {
     try {
       for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn, handled })) {
@@ -139,6 +142,10 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
           continue;
         }
         log(line);
+        // Only the owner's own messages are requests. Another bot's post that is handed over gets answered, that answer is
+        // received again, and two bots answer each other forever (2026-11-17 상디, 2026-12-05). Their words are still
+        // logged, so the lead can read the room without answering it.
+        if (i.bot === true || (ownerId !== undefined && i.user !== ownerId)) continue;
         chain = chain.then(async () => {
           const taken = await handOver(deps, replies, i, rts).catch((e) => {
             note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
