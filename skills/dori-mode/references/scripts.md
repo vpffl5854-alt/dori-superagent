@@ -244,7 +244,7 @@ Keeps the account shown as online until stopped.
 ### `dori inbound slack [--loop MIN]`
 For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds.
 
-Set `DORI_SLACK_OWNER_ID` to the owner's Slack user id (`U…`): that person's messages are handed to the pane, and everyone else's — another bot's post, another member's aside — is held back.
+Set `DORI_SLACK_OWNER_ID` to the owner's Slack user id (`U…`): that person's messages are handed to the pane, and everyone else's — another bot's post, another member's aside — is held back. Without it every person's message is handed over, but a bot's post is still held back: that post is the door two bots answer each other through.
 
 Only the owner's messages are handed to the room's pane (`leadPane`), and the answer is posted back into that channel — inside the thread it came from, or anchored under the message when it had no thread. Handed-over lines go to `<stateDir>/../logs/slack-inbound.log`, not stdout, so a monitor on `^INBOUND` is not woken for a question the reply loop is already answering; only `unread` counts are printed. Without `--loop` the command polls once and waits briefly for that pass's answers; with `--loop` it never returns and each pass drains no longer than its poll period.
 

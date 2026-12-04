@@ -156,3 +156,28 @@ test("the owner's own post is handed to the pane", () =>
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toContain("msg=100.4");
   }));
+
+// An unset owner id is an ordinary first-run state, and it must not open the bot loop: a bot's post is still held back,
+// because that post is the door the loop comes through. A person's post is still taken, so the receiver is usable before
+// the id is configured.
+test("with no owner id set, another bot's post is still never handed over", () =>
+  withState(async (stateDir) => {
+    const { delivered, logged } = await runWith(
+      stateDir,
+      { ts: "100.5", thread_ts: "100.1", user: "U_KUMA", bot_id: "B_KUMA", text: "나도 답할게" },
+      undefined,
+    );
+    expect(logged.join("\n")).toContain("100.5");
+    expect(delivered).toEqual([]);
+  }));
+
+test("with no owner id set, a person's post is still handed over", () =>
+  withState(async (stateDir) => {
+    const { delivered } = await runWith(
+      stateDir,
+      { ts: "100.6", thread_ts: "100.1", user: "U_SOMEONE", text: "빌드 다시 돌려봐" },
+      undefined,
+    );
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toContain("msg=100.6");
+  }));
