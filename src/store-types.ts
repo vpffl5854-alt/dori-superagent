@@ -30,12 +30,10 @@ export type Lane = {
   /** A pane stuck in `blocked` or `error`: when that stall was first seen, and whether the lead has been told. */
   blockedSince?: number;
   blockedAlerted?: boolean;
-  /** A READY close the watchdog kept putting off (the pane stayed mid-turn): since when, and over how many passes. */
-  closeDeferred?: { since: number; passes: number };
   final?: { text: string; evidence: string[]; at: number };
   log: {
     at: number;
-    kind: "start" | "report" | "ready" | "nudge" | "stuck" | "deferred" | "done" | "lost";
+    kind: "start" | "report" | "ready" | "nudge" | "stuck" | "done" | "lost";
     text: string;
   }[];
 };

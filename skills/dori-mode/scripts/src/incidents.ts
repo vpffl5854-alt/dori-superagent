@@ -26,11 +26,14 @@ export const DEFAULT_NOISE = [
   "^SNS_OK|^SNS_HEAL_NOTHING|^SNS_HEAL_TRANSIENT|^SHORTS_(?:JOB|OK|SENT|UPLOADED)|^ER_READY|^HUNT ",
   // A button cleanup Telegram refused after the owner was already answered: decoration, not a fault of its own.
   "^MARKUP_ERROR ",
-  // A READY close the watchdog put off because the lane's pane was still finishing its turn. The lane key sits in this
-  // line and any key may contain a fault word (`fix-rate-limit-error`), so the line is exempted whole — its own `failed`
-  // form stays counted (2026-12-04, incident-83abd865).
-  "^READY_CLOSE \\S+ waiting:",
 ];
+
+/**
+ * Benign shapes a deployment's own `incidents.noise` must never be able to switch off: the list replaces this one, and a
+ * READY close the watchdog put off is normally sitting in a lane key that holds a fault word (`fix-rate-limit-error`).
+ * Exempting only the word `waiting` would also work, so the line is matched whole instead (2026-12-04, incident-83abd865).
+ */
+export const ALWAYS_NOISE = ["^READY_CLOSE \\S+ waiting:"];
 
 /** Lines that are a fault even in a stdout log. */
 const FAULT =
@@ -65,7 +68,7 @@ export const scanText = (
   at: string,
   noise: readonly string[] = DEFAULT_NOISE,
 ): IncidentState => {
-  const quiet = noise.map((n) => new RegExp(n, "i"));
+  const quiet = [...noise, ...ALWAYS_NOISE].map((n) => new RegExp(n, "i"));
   const seen = { ...state.seen };
   for (const line of text.split("\n")) {
     if (!line.trim() || quiet.some((q) => q.test(line)) || !FAULT.test(line)) continue;

@@ -78,14 +78,32 @@ describe("ready close pass", () => {
     ]);
     expect(d.store.lane("pr-lane")?.status).toBe("ready");
     expect(lead.received).toEqual([]);
-    expect(d.store.lane("pr-lane")?.closeDeferred).toEqual({ since: d.now(), passes: 1 });
-    expect(await readyClosePass(d)).toEqual([
-      { key: "pr-lane", action: "deferred", detail: "lane pr-lane pane is working; let it finish first" },
-    ]);
-    expect(d.store.lane("pr-lane")?.closeDeferred).toEqual({ since: d.now(), passes: 2 });
     w.panes.get(lane.paneId)!.status = "idle";
     expect(await readyClosePass(d)).toEqual([{ key: "pr-lane", action: "closed" }]);
     expect(d.store.lane("pr-lane")?.status).toBe("done");
+  });
+
+  test("a write that lands while the close is probing is not rolled back by the deferred pass", async () => {
+    const { w, d, brief } = setup();
+    await startLane(d, "pr-lane", brief, { group: "w1" });
+    await ready(d, "pr-lane", "fixed", ["https://github.com/o/r/pull/7"]);
+    w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "MERGED" }) });
+    // The pass holds a lane snapshot from the top of the loop; this write lands between that read and the probe's answer.
+    const ran = { at: d.now() + 5_000, kind: "report" as const, text: "a note that arrived mid-pass" };
+    const racing = {
+      ...d,
+      runtimes: {
+        for: () => ({
+          probe: async () => {
+            const lane = d.store.lane("pr-lane")!;
+            d.store.saveLane({ ...lane, log: [...lane.log, ran] });
+            return { status: "working", shellInFront: false };
+          },
+        }),
+      },
+    };
+    expect(await readyClosePass(racing as unknown as typeof d)).toHaveLength(1);
+    expect(d.store.lane("pr-lane")?.log.map((e) => e.text)).toContain(ran.text);
   });
 
   test("a blocked or error pane is not deferred: it never moves itself, so the close keeps failing for a person", async () => {
@@ -139,6 +157,23 @@ describe("ready close pass", () => {
     ]);
     const stuck = readyCloseLine({ key: "fix-rate-limit-error", action: "failed", detail: "pane is blocked" });
     expect(Object.keys(scanText({ offsets: {}, seen: {} }, "watchdog.err.log", stuck, at).seen)).toHaveLength(1);
+  });
+
+  test("a deployment's own noise list cannot switch the deferral exemption off", () => {
+    const line = readyCloseLine({
+      key: "fix-rate-limit-error",
+      action: "deferred",
+      detail: "lane fix-rate-limit-error pane is working; let it finish first",
+    });
+    // `incidents.noise` replaces DEFAULT_NOISE, so the exemption has to live outside it.
+    const custom = ["^gateway ready"];
+    const text = [line, line, line].join("\n");
+    expect(
+      dueIncidents(
+        scanText({ offsets: {}, seen: {} }, "watchdog.err.log", text, "2026-12-04T12:00:00.000Z", custom),
+        3,
+      ),
+    ).toEqual([]);
   });
 
   test("a report after READY keeps the lane ready, so it can still be closed", async () => {

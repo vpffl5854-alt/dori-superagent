@@ -59,13 +59,8 @@ export async function readyClosePass(d: Deps): Promise<ReadyCloseEvent[]> {
       );
       events.push({ key: lane.key, action: "closed" });
     } catch (e) {
-      if (e instanceof PaneBusy) {
-        // On the lane record, so a wedged pane still shows after log rotation; one field, not a log line per pass.
-        const { closeDeferred } = lane;
-        lane.closeDeferred = { since: closeDeferred?.since ?? now, passes: (closeDeferred?.passes ?? 0) + 1 };
-        d.store.saveLane(lane);
-        events.push({ key: lane.key, action: "deferred", detail: e.message });
-      } else events.push({ key: lane.key, action: "failed", detail: e instanceof Error ? e.message : String(e) });
+      if (e instanceof PaneBusy) events.push({ key: lane.key, action: "deferred", detail: e.message });
+      else events.push({ key: lane.key, action: "failed", detail: e instanceof Error ? e.message : String(e) });
     }
   }
   return events;
