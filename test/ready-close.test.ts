@@ -64,6 +64,24 @@ describe("ready close pass", () => {
     expect(lead.received.at(-1)).toContain("[WATCHDOG] pr-lane PR이 합쳐지거나 닫혀서 자동으로 닫음");
   });
 
+  test("a pane still finishing its own turn is left for the next pass, not reported as a failed close", async () => {
+    const { w, d, lead, brief } = setup();
+    const lane = await startLane(d, "pr-lane", brief, { group: "w1" });
+    await ready(d, "pr-lane", "fixed", ["https://github.com/o/r/pull/7"]);
+    w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "MERGED" }) });
+    lead.received.length = 0;
+    for (const status of ["working", "blocked"] as const) {
+      w.panes.get(lane.paneId)!.status = status;
+      // A failed close is logged as `READY_CLOSE <key> failed: …`, which the incident scanner counts as a fault.
+      expect(await readyClosePass(d)).toEqual([]);
+      expect(d.store.lane("pr-lane")?.status).toBe("ready");
+      expect(lead.received).toEqual([]);
+    }
+    w.panes.get(lane.paneId)!.status = "idle";
+    expect(await readyClosePass(d)).toEqual([{ key: "pr-lane", action: "closed" }]);
+    expect(d.store.lane("pr-lane")?.status).toBe("done");
+  });
+
   test("a report after READY keeps the lane ready, so it can still be closed", async () => {
     const { d, brief } = setup();
     await startLane(d, "late-note", brief, { group: "w1" });
