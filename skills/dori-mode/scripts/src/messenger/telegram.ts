@@ -83,9 +83,17 @@ export class Telegram {
     }
   }
 
-  /** The message's buttons taken away; a message that already has none is done, not a failure. */
-  clearMarkup(t: TgTarget, messageId: number): Promise<void> {
-    return this.editMarkup(t, messageId, { inline_keyboard: [] });
+  /**
+   * Takes a message's buttons away after its press has been answered. The buttons are cosmetic by then, while a message
+   * the owner deleted, or one Telegram refuses to edit after 48 hours, would otherwise throw into the listener's catch
+   * and cost the next reply: every refusal here is reported as a line and swallowed, never rethrown.
+   */
+  async clearMarkup(t: TgTarget, messageId: number): Promise<void> {
+    try {
+      await this.editMarkup(t, messageId, { inline_keyboard: [] });
+    } catch (e) {
+      console.log(`MARKUP_ERROR ${messageId} ${String(e).slice(0, 160)}`);
+    }
   }
 
   /** Uploads a video (multipart, so no JSON body); Telegram bots may send files up to 50 MB. */
