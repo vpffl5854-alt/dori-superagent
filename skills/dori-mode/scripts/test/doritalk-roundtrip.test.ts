@@ -3,111 +3,75 @@
  * back to that same bot's room by running `doritalk-say --as <bot> "<answer>"` — once, and nowhere else.
  */
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type DoriConfig, defaultConfig } from "../src/config.ts";
-import { thisBootAtMs } from "../src/messenger/session-log.ts";
 import { doritalkChannel } from "../src/messenger/doritalk-channel.ts";
 import { startReplyLoop } from "../src/messenger/reply-loop.ts";
-import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
+import type { Ran, Runner } from "../src/run.ts";
+import { ANSWER, config, laneRuntime, sessionLogIn, withState } from "./channel-fakes.ts";
 
 const BOT = "m_dori";
-const ANSWER = "빌드는 node 22 로 올리면 다시 돈다. 로그의 ESM 경고는 원인이 아니다.";
 const SAY = "/usr/local/bin/doritalk-say";
-const LEAD = "t99";
-const CWD = "/Users/jib/.dori-superagent";
 
-const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
-  const dir = mkdtempSync(join(tmpdir(), "doritalk-roundtrip-"));
-  try {
-    await run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+/**
+ * Waits for a condition the loop reaches on its own. Fixed sleeps race a machine under load; this returns as soon as the
+ * state is there and fails with its own message if it never is.
+ */
+const until = async (what: string, ok: () => boolean, withinMs = 8_000): Promise<void> => {
+  const deadline = Date.now() + withinMs;
+  while (true) {
+    try {
+      if (ok()) return;
+    } catch {
+      // A file the loop has not written yet is simply not the state we are waiting for.
+    }
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(2);
   }
 };
 
-const assistant = (text: string) =>
-  `${JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text }] } })}\n`;
-
-const paneSession = (sessionsDir: string): string => {
-  const id = "01234567-89ab-cdef-0123-456789abcdef";
-  const dir = join(sessionsDir, "--Users-jib-.dori-superagent--");
-  mkdirSync(join(dir, "session-holders", id), { recursive: true });
-  const path = join(dir, `2026-12-04T06-21-20-145Z_${id}.jsonl`);
-  writeFileSync(path, "");
-  writeFileSync(
-    join(dir, "session-holders", id, "4242.json"),
-    JSON.stringify({ pid: 4242, bootAtMs: thisBootAtMs(), cwd: CWD }),
-  );
-  return path;
-};
-
-const config = (stateDir: string): DoriConfig => ({
-  ...defaultConfig(stateDir),
-  stateDir,
-  runtime: "hc",
-  leadPane: `hc:${LEAD}`,
-  sessionsDir: join(stateDir, "sessions"),
-  defaultCwd: CWD,
-});
-
-/** The pane: idle until handed a message, then it writes its answer and goes back to idle. */
-const paneRuntime = (sessionLog: string, delivered: string[]) => {
-  let reads = 0;
-  let started = false;
-  return {
-    for: () => ({
-      list: async () => {
-        if (!started) return [{ ref: { runtime: "hc", id: LEAD }, status: "idle" }];
-        reads += 1;
-        return [{ ref: { runtime: "hc", id: LEAD }, status: reads <= 3 ? "working" : "idle" }];
-      },
-      deliver: async (_ref: unknown, text: string) => {
-        delivered.push(text);
-        writeFileSync(sessionLog, assistant(ANSWER));
-        started = true;
-        reads = 0;
-        return { kind: "delivered" as const };
-      },
-      probe: async () => ({
-        status: "idle" as const,
-        shellInFront: false,
-        foreground: [{ name: "omo", argv: ["omo"], pid: 4242 }],
-        cwd: CWD,
-      }),
-      read: async () => "",
-    }),
-  } as unknown as ChosenRuntimes;
+/** Every send attempt resolves its own promise, so a test can await the attempt instead of sleeping past it. */
+const attempts = () => {
+  const calls: string[][] = [];
+  const waiting: ((argv: readonly string[]) => void)[] = [];
+  const seen = (n: number): Promise<readonly string[]> =>
+    new Promise((resolve) => {
+      if (calls.length > n) return resolve(calls[n] as string[]);
+      waiting.push((argv) => resolve(argv));
+    });
+  const run: Runner = async (argv): Promise<Ran> => {
+    calls.push([...argv]);
+    waiting.shift()?.([...argv]);
+    return { code: 0, out: "도리톡에 올렸어요", err: "" };
+  };
+  return { calls, seen, run };
 };
 
 test("도리톡: a room post reaches the pane, and the answer is posted to that same bot's room, once", () =>
   withState(async (stateDir) => {
-    const sessionLog = paneSession(join(stateDir, "sessions"));
+    const sessionLog = sessionLogIn(stateDir);
     const delivered: string[] = [];
-    const calls: string[][] = [];
-    const run: Runner = async (argv): Promise<Ran> => {
-      calls.push([...argv]);
-      return { code: 0, out: "도리톡에 올렸어요", err: "" };
-    };
+    const { calls, seen, run } = attempts();
     const loop = startReplyLoop({
       channel: doritalkChannel({ say: SAY, run }),
       stateName: "doritalk",
       stateDir,
       config: config(stateDir),
-      rts: paneRuntime(sessionLog, delivered),
+      rts: laneRuntime(sessionLog, delivered),
       pollMs: 5,
     });
     try {
-      const sent = await loop.enqueue(
-        { platform: "doritalk", room: BOT, messageId: "88", author: "지브", text: "빌드 다시 돌려봐" },
-        sessionLog,
+      expect(
+        await loop.enqueue(
+          { platform: "doritalk", room: BOT, messageId: "88", author: "지브", text: "빌드 다시 돌려봐" },
+          sessionLog,
+        ),
+      ).toBe(true);
+      await Promise.race([seen(0), Bun.sleep(8_000).then(() => Promise.reject(new Error("no post attempt")))]);
+      await until("the post to be recorded", () =>
+        readFileSync(join(stateDir, "doritalk-replies.log"), "utf8").includes("posted 1 message(s) for 88"),
       );
-      expect(sent).toBe(true);
-      const deadline = Date.now() + 8_000;
-      while (calls.length === 0 && Date.now() < deadline) await Bun.sleep(10);
-      await Bun.sleep(200);
     } finally {
       loop.stop();
     }
@@ -118,13 +82,18 @@ test("도리톡: a room post reaches the pane, and the answer is posted to that 
     expect(calls).toEqual([[SAY, "--as", BOT, ANSWER]]);
   }));
 
-test("도리톡: a failed post is not swallowed — the answer stays pending and no second post is invented", () =>
+test("도리톡: a failed post is logged and not retried, so the same answer never lands twice", () =>
   withState(async (stateDir) => {
-    const sessionLog = paneSession(join(stateDir, "sessions"));
+    const sessionLog = sessionLogIn(stateDir);
     const delivered: string[] = [];
     const calls: string[][] = [];
+    let attempt: () => void = () => {};
+    const attempted = new Promise<void>((resolve) => {
+      attempt = resolve;
+    });
     const run: Runner = async (argv): Promise<Ran> => {
       calls.push([...argv]);
+      attempt();
       return { code: 1, out: "", err: "hub 500" };
     };
     const loop = startReplyLoop({
@@ -132,7 +101,7 @@ test("도리톡: a failed post is not swallowed — the answer stays pending and
       stateName: "doritalk",
       stateDir,
       config: config(stateDir),
-      rts: paneRuntime(sessionLog, delivered),
+      rts: laneRuntime(sessionLog, delivered),
       pollMs: 5,
     });
     try {
@@ -142,13 +111,19 @@ test("도리톡: a failed post is not swallowed — the answer stays pending and
           sessionLog,
         ),
       ).toBe(true);
-      const deadline = Date.now() + 8_000;
-      while (calls.length === 0 && Date.now() < deadline) await Bun.sleep(10);
-      await Bun.sleep(300);
+      await Promise.race([attempted, Bun.sleep(8_000).then(() => Promise.reject(new Error("no post attempt")))]);
+      await until("the failure to be recorded", () =>
+        readFileSync(join(stateDir, "doritalk-replies.log"), "utf8").includes("post failed for 89"),
+      );
     } finally {
       loop.stop();
     }
-    const noted = await Bun.file(join(stateDir, "doritalk-replies.log")).text();
+
     expect(calls).toHaveLength(1);
-    expect(noted).toContain("post failed for 89");
+    // A failed post is not retried: it may well have landed anyway, so a second attempt would put the answer in the
+    // room twice. The loop records the failure and moves on.
+    const pending = JSON.parse(readFileSync(join(stateDir, "doritalk-reply-pending.json"), "utf8")) as {
+      messageId: string;
+    }[];
+    expect(pending).toEqual([]);
   }));

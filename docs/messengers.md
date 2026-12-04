@@ -10,7 +10,6 @@
 | 텔레그램 | `dori inbound telegram` — `getUpdates` 폴링 (`cli-telegram.ts` → `messenger/telegram-inbound.ts`) | 같은 프로세스 안에서 함께 돈다 |
 | 슬랙 | `dori inbound slack` — 스레드/멘션 폴링 (`cli-slack.ts` → `messenger/slack-inbound.ts`) | 같은 프로세스 안에서 함께 돈다 |
 | 도리톡 | `~/.dori-superagent/doritalk/mac-bridge.ts` — 허브 `/state` 폴링 | `com.dori.doritalk-mac` |
-| 도리톡(답) | `messenger/doritalk-channel.ts` — `doritalk-say --as <봇>` 로 답을 올린다 | 위와 같음 |
 
 수신 쪽은 그대로 둔다. 소켓·폴링·오프셋·재연결은 메신저마다 다르고, 다른 것과 섞으면 한쪽 장애가 다른 쪽을 멈춘다.
 
@@ -56,7 +55,7 @@ type Channel = {
 | `channel-roundtrip.test.ts` | 디코·텔레·슬랙 각각: 방 글 → 판 넘김 → 답이 그 방에 한 번만 |
 | `telegram-roundtrip.test.ts` | 텔레그램 수신 전체(`runTelegramInbound`): 무한 폴링 → 판 → 답이 그 주제로 |
 | `slack-roundtrip.test.ts` | 슬랙 수신 전체(`runSlackInbound`): 폴링 → 판 → 답이 그 스레드로 |
-| `doritalk-roundtrip.test.ts` | 도리톡: 방 글 → 판 → 답이 그 봇 방으로 한 번만, 명령 실패는 pending 에 남김 |
+| `doritalk-roundtrip.test.ts` | 도리톡: 방 글 → 판 → 답이 그 봇 방으로 한 번만, 명령 실패는 기록하고 다시 시도하지 않음 |
 | `channel-isolation.test.ts` | 같은 답 두 번 금지, 메신저 간 섞임 금지 |
 | `pane-session.test.ts` | 판의 세션 고르기: 다른 레인 파일 금지, 부팅 세대, pgid, 재시도 |
 | `discord-pane-miss.test.ts` | 판 못 찾음 note, probe.cwd 우선, list 1회 |
