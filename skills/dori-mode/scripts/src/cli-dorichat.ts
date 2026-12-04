@@ -105,12 +105,7 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
     if (mp?.action === "solved") {
       markSolved(config, mp.id);
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "다시 볼게요" });
-      if (cq.message)
-        await tg.call("editMessageReplyMarkup", {
-          chat_id: cq.message.chat.id,
-          message_id: cq.message.message_id,
-          reply_markup: { inline_keyboard: [] },
-        });
+      if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return void console.log(`DORICHAT_MAC solved ${mp.id}`);
     }
     if (mp) {
@@ -138,7 +133,6 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
     await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: pressAnswer(p, ok) });
     console.log(`DORICHAT_PRESS ${p.action} ${p.id} ok=${ok}`);
     if (!ok || !cq.message) return;
-    // The decided item's row goes away, so the same yes cannot be given twice.
     // The decided item's row goes away, so the same yes cannot be given twice. A press whose row is already gone
     // (a second tap on the same message) leaves the keyboard as it is, and Telegram's "not modified" is not echoed.
     const rows = (cq.message.reply_markup?.inline_keyboard ?? []).filter(
