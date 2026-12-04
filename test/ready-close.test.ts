@@ -3,7 +3,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ready, report, startLane } from "../src/lanes.ts";
 import { audit } from "../src/loop-audit.ts";
-import { readyClosePass } from "../src/ready-close.ts";
+import { readyCloseLine, readyClosePass } from "../src/ready-close.ts";
+import { scanText } from "../skills/dori-mode/scripts/src/incidents.ts";
 import { setup } from "./harness-setup.ts";
 
 const HOUR = 3_600_000;
@@ -106,6 +107,19 @@ describe("ready close pass", () => {
       { key: "broken-lane", action: "failed", detail: "probe blew up" },
     ]);
     expect(d.store.lane("broken-lane")?.status).toBe("ready");
+  });
+
+  test("a deferral is logged as waiting, so the incident scanner never files it as a fault", () => {
+    const line = readyCloseLine({
+      key: "pr-lane",
+      action: "deferred",
+      detail: "lane pr-lane pane is working; let it finish first",
+    });
+    expect(line).toBe("READY_CLOSE pr-lane waiting: lane pr-lane pane is working; let it finish first");
+    expect(scanText({ offsets: {}, seen: {} }, "watchdog.err.log", line, "2026-12-04T12:00:00.000Z").seen).toEqual({});
+    const failed = readyCloseLine({ key: "stuck", action: "failed", detail: "lane stuck pane is blocked" });
+    const seen = scanText({ offsets: {}, seen: {} }, "watchdog.err.log", failed, "2026-12-04T12:00:00.000Z").seen;
+    expect(Object.keys(seen)).toEqual(["READY_CLOSE stuck failed: lane stuck pane is blocked"]);
   });
 
   test("a report after READY keeps the lane ready, so it can still be closed", async () => {
