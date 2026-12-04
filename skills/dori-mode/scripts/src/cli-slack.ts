@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import type { DoriConfig } from "./config.ts";
 import { forPane } from "./messenger/channel.ts";
+import { addHandled, readHandled } from "./messenger/handled-set.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
 import { startReplyLoop } from "./messenger/reply-loop.ts";
@@ -42,6 +43,7 @@ export type SlackInboundDeps = {
   readonly pollMs?: number;
   readonly log?: (line: string) => void;
   readonly print?: (line: string) => void;
+  readonly handled?: Set<string>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly die: (message: string) => never;
 };
@@ -127,12 +129,11 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   let chain: Promise<void> = Promise.resolve();
   const owed = new Set<string>();
   const bound = (deps.pollMs ?? 500) * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
+  const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
   do {
     try {
-      for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn })) {
+      for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn, handled })) {
         const line = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(env))}`;
-        // Only an unread count is printed: a message that is handed over is answered by the reply loop, so printing it
-        // as well would have the lead answer the same thread twice. Handed-over lines go to the room's log file.
         if (i.source === "unread") {
           print(line);
           continue;
@@ -143,7 +144,18 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
             note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
             return undefined;
           });
-          if (taken !== undefined) owed.add(taken);
+          // A refused hand-over (a draft in the pane, no agent) is an ordinary state, and the poll has already advanced
+          // the ledger: without this the message reaches nobody at all. The line the lead's monitor reads is how it can
+          // still answer with `dori send`.
+          if (taken === undefined) print(line);
+          else {
+            owed.add(taken);
+            // Persisted so the next pass, and a restarted receiver, do not hand the same message over again.
+            if (i.source === "threads-view") {
+              handled.add(`${i.channel}:${i.ts}`);
+              addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
+            }
+          }
         });
       }
       await chain;

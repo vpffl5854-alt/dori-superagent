@@ -28,6 +28,8 @@ type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly m
 
 export type InboundOptions = SlackIdentity & {
   readonly threadsViewLimit?: number;
+  /** Ids already handed over, carried across passes and restarts: the view cannot say a reply was handled. */
+  readonly handled?: Set<string>;
   /** Told when a call is skipped because this token cannot make it; the caller decides how often to repeat it. */
   readonly warn?: (message: string) => void;
 };
@@ -80,11 +82,18 @@ export const pollSlackInbound = async (
   )) as {
     threads?: readonly ThreadView[];
   };
+  // Slack's Threads view keeps returning a reply as unread until the owner reads it in the app, so the view cannot say
+  // whether a message was already handled — this process's per-call `seen` set cannot either, and a receiver restart
+  // forgot everything. Without a persisted set the same question was handed to the pane on every pass, and a restart
+  // answered it a second time.
+  const handled = opts.handled ?? new Set<string>();
   for (const t of view.threads ?? []) {
     const channel = t.root_msg?.channel;
     if (!channel) continue;
     for (const m of t.unread_replies ?? []) {
       if (!m.ts || !fromOthers(m)) continue;
+      const k = `${channel}:${m.ts}`;
+      if (handled.has(k)) continue;
       add({ source: "threads-view", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
       if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
     }
