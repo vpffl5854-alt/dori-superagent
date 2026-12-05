@@ -3,7 +3,7 @@
  * back to that same bot's room by running `doritalk-say --as <bot> "<answer>"` — once, and nowhere else.
  */
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, watch } from "node:fs";
 import { join } from "node:path";
 
 import { doritalkChannel } from "../src/messenger/doritalk-channel.ts";
@@ -13,26 +13,10 @@ import { ANSWER, config, laneRuntime, sessionLogIn, withState } from "./channel-
 
 const BOT = "m_dori";
 const SAY = "/usr/local/bin/doritalk-say";
+const BOUND_MS = 10_000;
 
-/**
- * Waits for a condition the loop reaches on its own. Fixed sleeps race a machine under load; this returns as soon as the
- * state is there and fails with its own message if it never is.
- */
-const until = async (what: string, ok: () => boolean, withinMs = 8_000): Promise<void> => {
-  const deadline = Date.now() + withinMs;
-  while (true) {
-    try {
-      if (ok()) return;
-    } catch {
-      // A file the loop has not written yet is simply not the state we are waiting for.
-    }
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(2);
-  }
-};
-
-/** Every send attempt resolves its own promise, so a test can await the attempt instead of sleeping past it. */
-const attempts = () => {
+/** Every send attempt resolves its own promise, so a test can await the attempt itself instead of sleeping past it. */
+const attempts = (code = 0) => {
   const calls: string[][] = [];
   const waiting: ((argv: readonly string[]) => void)[] = [];
   const seen = (n: number): Promise<readonly string[]> =>
@@ -43,10 +27,40 @@ const attempts = () => {
   const run: Runner = async (argv): Promise<Ran> => {
     calls.push([...argv]);
     waiting.shift()?.([...argv]);
-    return { code: 0, out: "도리톡에 올렸어요", err: "" };
+    return code === 0 ? { code: 0, out: "도리톡에 올렸어요", err: "" } : { code, out: "", err: "hub 500" };
   };
   return { calls, seen, run };
 };
+
+/**
+ * The loop rewrites the pending list from inside its own pass, after the send returns, so there is no promise to await
+ * for that write. Watching the directory gives its real write event: the alternative — reading the file on a timer — is
+ * the fixed-polling this repo forbids, and it only passes because the machine happened to be fast enough.
+ */
+const pendingEmptied = (stateDir: string): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const pending = join(stateDir, "doritalk-reply-pending.json");
+    const empty = (): boolean => {
+      try {
+        return (JSON.parse(readFileSync(pending, "utf8")) as unknown[]).length === 0;
+      } catch {
+        return false;
+      }
+    };
+    const finish = (): void => {
+      clearTimeout(bound);
+      watcher.close();
+      resolve();
+    };
+    const bound = setTimeout(() => {
+      watcher.close();
+      reject(new Error("the pending list was never emptied"));
+    }, BOUND_MS);
+    const watcher = watch(stateDir, () => {
+      if (empty()) finish();
+    });
+    if (empty()) finish();
+  });
 
 test("도리톡: a room post reaches the pane, and the answer is posted to that same bot's room, once", () =>
   withState(async (stateDir) => {
@@ -68,10 +82,8 @@ test("도리톡: a room post reaches the pane, and the answer is posted to that 
           sessionLog,
         ),
       ).toBe(true);
-      await Promise.race([seen(0), Bun.sleep(8_000).then(() => Promise.reject(new Error("no post attempt")))]);
-      await until("the post to be recorded", () =>
-        readFileSync(join(stateDir, "doritalk-replies.log"), "utf8").includes("posted 1 message(s) for 88"),
-      );
+      await seen(0);
+      await pendingEmptied(stateDir);
     } finally {
       loop.stop();
     }
@@ -82,20 +94,11 @@ test("도리톡: a room post reaches the pane, and the answer is posted to that 
     expect(calls).toEqual([[SAY, "--as", BOT, ANSWER]]);
   }));
 
-test("도리톡: a failed post is logged and not retried, so the same answer never lands twice", () =>
+test("도리톡: a failed post says so in the room, is logged, and is not retried", () =>
   withState(async (stateDir) => {
     const sessionLog = sessionLogIn(stateDir);
     const delivered: string[] = [];
-    const calls: string[][] = [];
-    let attempt: () => void = () => {};
-    const attempted = new Promise<void>((resolve) => {
-      attempt = resolve;
-    });
-    const run: Runner = async (argv): Promise<Ran> => {
-      calls.push([...argv]);
-      attempt();
-      return { code: 1, out: "", err: "hub 500" };
-    };
+    const { calls, seen, run } = attempts(1);
     const loop = startReplyLoop({
       channel: doritalkChannel({ say: SAY, run }),
       stateName: "doritalk",
@@ -111,19 +114,16 @@ test("도리톡: a failed post is logged and not retried, so the same answer nev
           sessionLog,
         ),
       ).toBe(true);
-      await Promise.race([attempted, Bun.sleep(8_000).then(() => Promise.reject(new Error("no post attempt")))]);
-      await until("the failure to be recorded", () =>
-        readFileSync(join(stateDir, "doritalk-replies.log"), "utf8").includes("post failed for 89"),
-      );
+      await seen(0);
+      await pendingEmptied(stateDir);
     } finally {
       loop.stop();
     }
 
-    expect(calls).toHaveLength(1);
     // A failed post is not retried: it may well have landed anyway, so a second attempt would put the answer in the
-    // room twice. The loop records the failure and moves on.
-    const pending = JSON.parse(readFileSync(join(stateDir, "doritalk-reply-pending.json"), "utf8")) as {
-      messageId: string;
-    }[];
-    expect(pending).toEqual([]);
+    // room twice. What must not happen is the silent drop this used to be — the room is told, the log records it.
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual([SAY, "--as", BOT, ANSWER]);
+    expect(calls[1]?.[3]).toContain("올리지 못했어요");
+    expect(readFileSync(join(stateDir, "doritalk-replies.log"), "utf8")).toContain("post failed for 89");
   }));

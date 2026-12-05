@@ -3,10 +3,13 @@
  * (one `doritalk-say` per part) instead of one over-long post.
  */
 import { expect, test } from "bun:test";
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { postAnswer } from "../src/messenger/channel.ts";
 import { doritalkChannel, MAX_DORITALK_CHARS } from "../src/messenger/doritalk-channel.ts";
-import type { Ran, Runner } from "../src/run.ts";
+import { type Ran, run as realRun, type Runner } from "../src/run.ts";
+import { withState } from "./channel-fakes.ts";
 
 const recorder = () => {
   const calls: string[][] = [];
@@ -30,19 +33,34 @@ test("an answer that starts with a dash is still the body, not a flag", async ()
   expect(calls).toEqual([["/bin/doritalk-say", "--as", "m_dori", body]]);
 });
 
-test("a say that never returns is cut off, so one stuck post cannot stall every later answer", async () => {
-  const seen: { argv: readonly string[]; timeoutMs?: number }[] = [];
-  const run: Runner = async (argv, opts): Promise<Ran> => {
-    seen.push({ argv: [...argv], ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }) });
-    return { code: 124, out: "", err: "" };
-  };
-  const channel = doritalkChannel({ say: "/bin/doritalk-say", run });
-  await expect(channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", true)).rejects.toThrow(
-    /doritalk-say failed for m_dori \(124\)/,
-  );
-  expect(seen).toHaveLength(1);
-  expect(seen[0]?.timeoutMs).toBeGreaterThan(0);
-});
+test("a say that never returns is cut off, so one stuck post cannot stall every later answer", () =>
+  withState(async (stateDir) => {
+    // A real command that really hangs, run through the real runner: the title is about run.ts honouring the budget, so
+    // a fake that returns 124 at once (the old shape here) proved only that the option was passed along. `exec` matters:
+    // run.ts kills the child it spawned, so a shell that forked `sleep` instead of becoming it would keep the pipe open
+    // and the kill would land on nothing — the test would then measure the shell's behaviour, not the budget.
+    const hang = join(stateDir, "hang.sh");
+    writeFileSync(hang, "#!/bin/bash\nexec sleep 30\n");
+    chmodSync(hang, 0o755);
+    const channel = doritalkChannel({ say: hang, run: realRun, sendTimeoutMs: 150 });
+    const started = Date.now();
+    await expect(channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", true)).rejects.toThrow(
+      /doritalk-say failed for m_dori \(124\)/,
+    );
+    expect(Date.now() - started).toBeLessThan(4_000);
+  }));
+
+test("a body that is exactly a mode word is refused, not sent for doritalk-say to read as a flag", () =>
+  withState(async () => {
+    const { calls, channel } = recorder();
+    await expect(
+      channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "--status", true),
+    ).rejects.toThrow(/read the body --status as a mode flag/);
+    // The room is told; the flag word itself never reaches the command as an answer.
+    expect(calls.some((c) => c[3] === "--status")).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[3]).toContain("올리지 못했어요");
+  }));
 
 test("an answer past the body limit is posted in parts, one command each", async () => {
   const { calls, channel } = recorder();
