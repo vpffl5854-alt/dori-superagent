@@ -12,10 +12,15 @@ import { run } from "../src/run.ts";
 import { withState } from "./channel-fakes.ts";
 import { killGrandchild } from "./run-fixtures.ts";
 
-/** Throws unless every pid in the file is gone. */
+/**
+ * Fails unless every pid in the file is gone or a zombie: a killed orphan stays a zombie until its new parent reaps it,
+ * and a container's PID 1 may never do so, so "still answers kill 0" does not mean "still running".
+ */
 const allDead = (pidFile: string): void => {
-  for (const pid of readFileSync(pidFile, "utf8").split("\n").filter(Boolean))
-    expect(() => process.kill(Number(pid), 0)).toThrow();
+  for (const pid of readFileSync(pidFile, "utf8").split("\n").filter(Boolean)) {
+    const stat = Bun.spawnSync(["ps", "-o", "stat=", "-p", pid]).stdout.toString().trim();
+    expect(stat === "" || stat.startsWith("Z")).toBe(true);
+  }
 };
 
 // Inline `bash -c`, not a fresh script file: macOS scans a new executable on first run, which can eat a short budget
