@@ -61,6 +61,32 @@ const postedLine = (stateDir: string, needle: string): Promise<void> =>
     if (seen()) finish();
   });
 
+/** Resolves when the pending list is written empty, on the directory's real write event rather than a timer. */
+const pendingEmptied = (stateDir: string): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const pending = join(stateDir, "doritalk-reply-pending.json");
+    const empty = (): boolean => {
+      try {
+        return (JSON.parse(readFileSync(pending, "utf8")) as unknown[]).length === 0;
+      } catch {
+        return false;
+      }
+    };
+    const finish = (): void => {
+      clearTimeout(bound);
+      watcher.close();
+      resolve();
+    };
+    const bound = setTimeout(() => {
+      watcher.close();
+      reject(new Error("the pending list was never emptied"));
+    }, BOUND_MS);
+    const watcher = watch(stateDir, () => {
+      if (empty()) finish();
+    });
+    if (empty()) finish();
+  });
+
 test("도리톡: a room post reaches the pane, and the answer is posted back to that same bot's room", () =>
   withState(async (stateDir) => {
     const sessionLog = sessionLogIn(stateDir);
@@ -144,6 +170,9 @@ test("도리톡: a failed post says so in the room, is logged, and is not retrie
         ),
       ).toBe(true);
       await postedLine(stateDir, "post failed for 89");
+      // The entry leaves the pending list, so no later pass can post it again; waiting on the file's own write event
+      // (written right after the log line) is what proves it, and the loop stays up until then.
+      await pendingEmptied(stateDir);
     } finally {
       loop.stop();
     }

@@ -27,29 +27,54 @@ const collect = (stream: ReadableStream<Uint8Array>) => {
   return { done, text: () => Buffer.concat(chunks).toString("utf8") };
 };
 
+/** Kills the command and everything it forked: a timed command runs in its own process group. */
+const killTree = (p: ReturnType<typeof Bun.spawn>): void => {
+  try {
+    process.kill(-p.pid, "SIGKILL");
+  } catch {
+    p.kill("SIGKILL");
+  }
+};
+
+/**
+ * A budget bounds the whole command, not only the process spawned: a timed command gets its own process group, and when
+ * the budget runs out the group is killed, so a forked grandchild (a shell's `curl`, `bun run ci`'s test workers) can
+ * neither keep running after the caller moved on nor hold the pipes open and stall the caller past its budget.
+ */
 export const run: Runner = async (argv, opts = {}) => {
+  const budget = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : undefined;
   let p: ReturnType<typeof Bun.spawn>;
   try {
     p = Bun.spawn([...argv], {
       stdout: "pipe",
       stderr: "pipe",
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
-      ...(opts.timeoutMs ? { timeout: opts.timeoutMs, killSignal: "SIGKILL" } : {}),
+      ...(budget ? { detached: true } : {}),
     });
   } catch (e) {
     return { code: 127, out: "", err: e instanceof Error ? e.message : String(e) };
   }
   const out = collect(p.stdout as ReadableStream<Uint8Array>);
   const err = collect(p.stderr as ReadableStream<Uint8Array>);
+  let timedOut = false;
+  let onKill = (): void => undefined;
+  const killed = new Promise<void>((resolve) => {
+    onKill = resolve;
+  });
+  const timer = budget
+    ? setTimeout(() => {
+        timedOut = true;
+        killTree(p);
+        onKill();
+      }, budget)
+    : undefined;
   const code = await p.exited;
+  // Until the pipes end the budget still runs: a grandchild left holding them dies with the group when it is spent. One
+  // that left the group (its own setsid) is not waited for past a short grace; what arrived by then is returned.
+  await Promise.race([Promise.all([out.done, err.done]), killed.then(() => Bun.sleep(KILL_GRACE_MS))]);
+  clearTimeout(timer);
   const shape = (text: string): string => (opts.preserveOutput ? text : text.trim());
-  if (p.signalCode) {
-    // The kill lands on the direct child only. A grandchild it forked (a shell's `curl`) can outlive it and hold the
-    // pipes open, so the runner drains them only briefly and returns what already arrived instead of waiting for EOF.
-    await Promise.race([Promise.all([out.done, err.done]), Bun.sleep(KILL_GRACE_MS)]);
-    return { code: 124, out: shape(out.text()), err: `killed by ${p.signalCode} (timeout)` };
-  }
-  await Promise.all([out.done, err.done]);
+  if (timedOut) return { code: 124, out: shape(out.text()), err: "killed by SIGKILL (timeout)" };
   return { code, out: shape(out.text()), err: err.text().trim() };
 };
 

@@ -40,12 +40,13 @@ test("a say that never returns is cut off, so one stuck post cannot stall every 
     // A real command that really hangs, run through the real runner, shaped like the shipped `doritalk-say`: a shell
     // that forks its transport rather than becoming it. run.ts kills only the shell, so the forked `sleep` keeps the
     // pipes open; the budget must still hold. No wall-clock assertion: a runner that waited for the pipes would hang
-    // past this test's own timeout and fail it. The grandchild's pid is kept so it does not outlive the test.
+    // past this test's own timeout and fail it. Every forked pid is appended (the room notice runs the script a second
+    // time) so none outlives the test, and the 1s budget leaves a fresh script time to fork before the kill.
     const hang = join(stateDir, "hang.sh");
     const pidFile = join(stateDir, "grandchild.pid");
-    writeFileSync(hang, `#!/bin/bash\nsleep 30 &\necho $! > ${pidFile}\nwait\n`);
+    writeFileSync(hang, `#!/bin/bash\nsleep 30 &\necho $! >> ${pidFile}\nwait\n`);
     chmodSync(hang, 0o755);
-    const channel = doritalkChannel({ say: hang, run: realRun, sendTimeoutMs: 150 });
+    const channel = doritalkChannel({ say: hang, run: realRun, sendTimeoutMs: 1_000 });
     try {
       await expect(channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", true)).rejects.toThrow(
         /doritalk-say failed for m_dori \(124\)/,
