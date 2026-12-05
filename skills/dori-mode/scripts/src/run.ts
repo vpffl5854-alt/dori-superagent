@@ -11,6 +11,22 @@ export type Ran = { readonly code: number; readonly out: string; readonly err: s
 export type RunOptions = { readonly cwd?: string; readonly timeoutMs?: number; readonly preserveOutput?: boolean };
 export type Runner = (argv: readonly string[], opts?: RunOptions) => Promise<Ran>;
 
+/** How long a killed command's pipes may keep draining before the runner returns with what it already has. */
+const KILL_GRACE_MS = 200;
+
+/** Reads a pipe chunk by chunk, so what arrived is readable even if the pipe never ends. */
+const collect = (stream: ReadableStream<Uint8Array>) => {
+  const chunks: Uint8Array[] = [];
+  const done = (async () => {
+    try {
+      for await (const c of stream) chunks.push(c);
+    } catch {
+      // a pipe torn down by the kill ends the read; what arrived so far is kept
+    }
+  })();
+  return { done, text: () => Buffer.concat(chunks).toString("utf8") };
+};
+
 export const run: Runner = async (argv, opts = {}) => {
   let p: ReturnType<typeof Bun.spawn>;
   try {
@@ -23,18 +39,18 @@ export const run: Runner = async (argv, opts = {}) => {
   } catch (e) {
     return { code: 127, out: "", err: e instanceof Error ? e.message : String(e) };
   }
-  const outP = new Response(p.stdout as ReadableStream).text();
-  const errP = new Response(p.stderr as ReadableStream).text();
+  const out = collect(p.stdout as ReadableStream<Uint8Array>);
+  const err = collect(p.stderr as ReadableStream<Uint8Array>);
   const code = await p.exited;
+  const shape = (text: string): string => (opts.preserveOutput ? text : text.trim());
   if (p.signalCode) {
     // The kill lands on the direct child only. A grandchild it forked (a shell's `curl`) can outlive it and hold the
-    // pipes open, so waiting for their end would let a timed-out command block its caller forever after all.
-    outP.catch(() => undefined);
-    errP.catch(() => undefined);
-    return { code: 124, out: "", err: `killed by ${p.signalCode} (timeout)` };
+    // pipes open, so the runner drains them only briefly and returns what already arrived instead of waiting for EOF.
+    await Promise.race([Promise.all([out.done, err.done]), Bun.sleep(KILL_GRACE_MS)]);
+    return { code: 124, out: shape(out.text()), err: `killed by ${p.signalCode} (timeout)` };
   }
-  const [out, err] = await Promise.all([outP, errP]);
-  return { code, out: opts.preserveOutput ? out : out.trim(), err: err.trim() };
+  await Promise.all([out.done, err.done]);
+  return { code, out: shape(out.text()), err: err.text().trim() };
 };
 
 export type Clock = { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> };

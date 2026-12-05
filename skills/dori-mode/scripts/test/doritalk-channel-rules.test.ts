@@ -4,6 +4,8 @@
  */
 import { expect, test } from "bun:test";
 import { chmodSync, writeFileSync } from "node:fs";
+
+import { killGrandchild } from "./run-fixtures.ts";
 import { join } from "node:path";
 
 import { postAnswer } from "../src/messenger/channel.ts";
@@ -33,21 +35,29 @@ test("an answer that starts with a dash is still the body, not a flag", async ()
   expect(calls).toEqual([["/bin/doritalk-say", "--as", "m_dori", body]]);
 });
 
-test("a say that never returns is cut off, so one stuck post cannot stall every later answer", () =>
-  withState(async (stateDir) => {
-    // A real command that really hangs, run through the real runner, shaped like the shipped `doritalk-say`: a shell
-    // that forks its transport rather than becoming it. run.ts kills only the shell, so the forked `sleep` keeps the
-    // pipes open; the budget must still hold, which means the runner stops waiting for the pipes once the kill lands.
-    const hang = join(stateDir, "hang.sh");
-    writeFileSync(hang, "#!/bin/bash\nsleep 30\n");
-    chmodSync(hang, 0o755);
-    const channel = doritalkChannel({ say: hang, run: realRun, sendTimeoutMs: 150 });
-    const started = Date.now();
-    await expect(channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", true)).rejects.toThrow(
-      /doritalk-say failed for m_dori \(124\)/,
-    );
-    expect(Date.now() - started).toBeLessThan(4_000);
-  }));
+test(
+  "a say that never returns is cut off, so one stuck post cannot stall every later answer",
+  () =>
+    withState(async (stateDir) => {
+      // A real command that really hangs, run through the real runner, shaped like the shipped `doritalk-say`: a shell
+      // that forks its transport rather than becoming it. run.ts kills only the shell, so the forked `sleep` keeps the
+      // pipes open; the budget must still hold. No wall-clock assertion: a runner that waited for the pipes would hang
+      // past this test's own timeout and fail it. The grandchild's pid is kept so it does not outlive the test.
+      const hang = join(stateDir, "hang.sh");
+      const pidFile = join(stateDir, "grandchild.pid");
+      writeFileSync(hang, `#!/bin/bash\nsleep 30 &\necho $! > ${pidFile}\nwait\n`);
+      chmodSync(hang, 0o755);
+      const channel = doritalkChannel({ say: hang, run: realRun, sendTimeoutMs: 150 });
+      try {
+        await expect(
+          channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", true),
+        ).rejects.toThrow(/doritalk-say failed for m_dori \(124\)/);
+      } finally {
+        killGrandchild(pidFile);
+      }
+    }),
+  5_000,
+);
 
 test("a body that is exactly a mode word is refused, not sent for doritalk-say to read as a flag", () =>
   withState(async () => {
