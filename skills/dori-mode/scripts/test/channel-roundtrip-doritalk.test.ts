@@ -2,7 +2,8 @@
  * 도리톡's round trip, through the shared loop like every other messenger: a room post is handed to the pane, the pane
  * answers in its log, and the answer goes back to that room — and only that room — by running `doritalk-say --as <bot>`
  * with the answer as its single argument. The channel is the shipped `doritalkChannel`, so a regression in it (the body
- * splitter's limit, the send budget, the mode-word refusal) fails this round trip instead of passing beside it.
+ * splitter's limit, the failed-post notice) fails this round trip instead of passing beside it. The send budget and the
+ * mode-word refusal are the channel's own rules and live in `doritalk-channel-rules.test.ts`.
  */
 import { expect, test } from "bun:test";
 import { readFileSync, watch } from "node:fs";
@@ -119,4 +120,36 @@ test("도리톡: an answer past the room's limit is posted in parts, not as one 
     // The shipped channel's own limit is what cuts this, so a channel that lost it would send one huge command here.
     expect(sent).toHaveLength(3);
     for (const args of sent) expect((args[3] ?? "").length).toBeLessThanOrEqual(3900);
+  }));
+
+test("도리톡: a failed post says so in the room, is logged, and is not retried", () =>
+  withState(async (stateDir) => {
+    const sessionLog = sessionLogIn(stateDir);
+    const delivered: string[] = [];
+    const run: Runner = async (): Promise<Ran> => ({ code: 1, out: "", err: "hub 500" });
+    const { channel, sent } = recordingChannel(run);
+    const loop = startReplyLoop({
+      channel,
+      stateName: "doritalk",
+      stateDir,
+      config: config(stateDir),
+      rts: laneRuntime(sessionLog, delivered),
+      pollMs: 5,
+    });
+    try {
+      expect(
+        await loop.enqueue(
+          { platform: "doritalk", room: "m_dori", messageId: "89", author: "지브", text: "빌드 다시 돌려봐" },
+          sessionLog,
+        ),
+      ).toBe(true);
+      await postedLine(stateDir, "post failed for 89");
+    } finally {
+      loop.stop();
+    }
+    // A failed post is not retried: it may well have landed anyway, so a second attempt would put the answer in the
+    // room twice. What must not happen is a silent drop — the room is told, the log records it.
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual([SAY, "--as", "m_dori", ANSWER]);
+    expect(sent[1]?.[3]).toContain("올리지 못했어요");
   }));

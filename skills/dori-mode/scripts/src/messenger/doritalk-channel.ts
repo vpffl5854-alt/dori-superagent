@@ -2,6 +2,10 @@
  * 도리톡's channel: the room is one bot's own room, and the answer is that bot's next post. 도리톡 has no HTTP client
  * here — a post is `doritalk-say --as <bot> "<text>"` — so the send is a command run through an injected runner. A body
  * past the limit is cut by the shared splitter, as the live bridge already does at 3,900.
+ *
+ * Contract for whoever fills the target: here `RoomTarget.room` is the answering bot's member id — it goes straight to
+ * `--as` — not a chat id as on the other messengers. A 도리톡 bot's room is where it answers, so the bot names the room;
+ * a receiver that put a room id there would post as a `--as` that is no bot.
  */
 import type { Runner } from "../run.ts";
 import type { Channel, RoomMessage } from "./channel.ts";

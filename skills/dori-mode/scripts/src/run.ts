@@ -23,16 +23,18 @@ export const run: Runner = async (argv, opts = {}) => {
   } catch (e) {
     return { code: 127, out: "", err: e instanceof Error ? e.message : String(e) };
   }
-  const [out, err, code] = await Promise.all([
-    new Response(p.stdout as ReadableStream).text(),
-    new Response(p.stderr as ReadableStream).text(),
-    p.exited,
-  ]);
-  return {
-    code: p.signalCode ? 124 : code,
-    out: opts.preserveOutput ? out : out.trim(),
-    err: (p.signalCode ? `killed by ${p.signalCode} (timeout)` : err).trim(),
-  };
+  const outP = new Response(p.stdout as ReadableStream).text();
+  const errP = new Response(p.stderr as ReadableStream).text();
+  const code = await p.exited;
+  if (p.signalCode) {
+    // The kill lands on the direct child only. A grandchild it forked (a shell's `curl`) can outlive it and hold the
+    // pipes open, so waiting for their end would let a timed-out command block its caller forever after all.
+    outP.catch(() => undefined);
+    errP.catch(() => undefined);
+    return { code: 124, out: "", err: `killed by ${p.signalCode} (timeout)` };
+  }
+  const [out, err] = await Promise.all([outP, errP]);
+  return { code, out: opts.preserveOutput ? out : out.trim(), err: err.trim() };
 };
 
 export type Clock = { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> };

@@ -35,12 +35,11 @@ test("an answer that starts with a dash is still the body, not a flag", async ()
 
 test("a say that never returns is cut off, so one stuck post cannot stall every later answer", () =>
   withState(async (stateDir) => {
-    // A real command that really hangs, run through the real runner: the title is about run.ts honouring the budget, so
-    // a fake that returns 124 at once (the old shape here) proved only that the option was passed along. `exec` matters:
-    // run.ts kills the child it spawned, so a shell that forked `sleep` instead of becoming it would keep the pipe open
-    // and the kill would land on nothing — the test would then measure the shell's behaviour, not the budget.
+    // A real command that really hangs, run through the real runner, shaped like the shipped `doritalk-say`: a shell
+    // that forks its transport rather than becoming it. run.ts kills only the shell, so the forked `sleep` keeps the
+    // pipes open; the budget must still hold, which means the runner stops waiting for the pipes once the kill lands.
     const hang = join(stateDir, "hang.sh");
-    writeFileSync(hang, "#!/bin/bash\nexec sleep 30\n");
+    writeFileSync(hang, "#!/bin/bash\nsleep 30\n");
     chmodSync(hang, 0o755);
     const channel = doritalkChannel({ say: hang, run: realRun, sendTimeoutMs: 150 });
     const started = Date.now();
