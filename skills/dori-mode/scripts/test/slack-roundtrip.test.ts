@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runSlackInbound } from "../src/cli-slack.ts";
+import { ownerFrom } from "../src/messenger/slack-identity.ts";
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import { thisBootAtMs } from "../src/messenger/session-log.ts";
@@ -78,7 +79,7 @@ const recorder = () => {
         threads: [
           {
             root_msg: { channel: CHANNEL },
-            unread_replies: [{ ts: REPLY_TS, thread_ts: ROOT_TS, user: "U_OWNER", text: "빌드 다시 돌려봐" }],
+            unread_replies: [{ ts: REPLY_TS, thread_ts: ROOT_TS, user: "U0OWNER01", text: "빌드 다시 돌려봐" }],
           },
         ],
       });
@@ -148,6 +149,7 @@ test("슬랙: a threaded question reaches the pane, and the answer lands in that
         ledger: new ThreadLedger(join(stateDir, "slack-threads.json")),
         rts: paneRuntime(sessionLog, delivered),
         pollMs: 5,
+        ownerGate: ownerFrom("U0OWNER01"),
         env: {},
         die: (m: string) => {
           throw new Error(m);

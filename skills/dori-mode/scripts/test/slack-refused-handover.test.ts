@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runSlackInbound } from "../src/cli-slack.ts";
+import { ownerFrom } from "../src/messenger/slack-identity.ts";
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import { thisBootAtMs } from "../src/messenger/session-log.ts";
@@ -85,7 +86,7 @@ test("a hand-over the pane refuses still reaches the lead's monitor instead of d
           threads: [
             {
               root_msg: { channel: CHANNEL },
-              unread_replies: [{ ts: "100.2", thread_ts: "100.1", user: "U_OWNER", text: "빌드 다시 돌려봐" }],
+              unread_replies: [{ ts: "100.2", thread_ts: "100.1", user: "U0OWNER01", text: "빌드 다시 돌려봐" }],
             },
           ],
         });
@@ -121,6 +122,7 @@ test("a hand-over the pane refuses still reaches the lead's monitor instead of d
         until,
         log: (line) => logged.push(line),
         print: (line) => printed.push(line),
+        ownerGate: ownerFrom("U0OWNER01"),
         env: {},
         die: (m: string) => {
           throw new Error(m);

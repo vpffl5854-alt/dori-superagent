@@ -44,8 +44,9 @@ export type SlackInboundDeps = {
   readonly log?: (line: string) => void;
   readonly print?: (line: string) => void;
   readonly handled?: Set<string>;
-  /** The owner's Slack user id plus the fail-closed flag: only that person's messages are requests. */
-  readonly ownerGate?: OwnerGate;
+  /** The owner's Slack user id plus the fail-closed flag: only that person's messages are requests. Required — an
+   * omitted gate read as "no filter", which is the fail-open shape this type exists to prevent. */
+  readonly ownerGate: OwnerGate;
   /**
    * Ends the watcher from outside, the way a signal would: resolved means stop after the current pass. A test drives
    * this instead of throwing out of the loop, which left the reply loop running behind the process.
@@ -152,7 +153,7 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   const owed = new Set<string>();
   const bound = pollMs * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
   const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
-  const gate = deps.ownerGate ?? {};
+  const gate = deps.ownerGate;
   let stopped = false;
   void deps.until?.then(() => {
     stopped = true;
