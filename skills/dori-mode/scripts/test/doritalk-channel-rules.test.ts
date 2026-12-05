@@ -38,15 +38,15 @@ test("an answer that starts with a dash is still the body, not a flag", async ()
 test("a say that never returns is cut off, so one stuck post cannot stall every later answer", () =>
   withState(async (stateDir) => {
     // A real command that really hangs, run through the real runner, shaped like the shipped `doritalk-say`: a shell
-    // that forks its transport rather than becoming it. run.ts kills only the shell, so the forked `sleep` keeps the
-    // pipes open; the budget must still hold. No wall-clock assertion: a runner that waited for the pipes would hang
-    // past this test's own timeout and fail it. Every forked pid is appended (the room notice runs the script a second
-    // time) so none outlives the test, and the 1s budget leaves a fresh script time to fork before the kill.
+    // that forks its transport rather than becoming it, so the forked `sleep` holds the pipes. The channel asks the
+    // runner to kill the whole group at the budget; a runner that waited for the pipes would hang past this test's own
+    // timeout and fail it. Every forked pid is appended (the room notice runs the script a second time) so none outlives
+    // the test, and the 1s budget leaves a fresh script time to fork before the kill.
     const hang = join(stateDir, "hang.sh");
     const pidFile = join(stateDir, "grandchild.pid");
     writeFileSync(hang, `#!/bin/bash\nsleep 30 &\necho $! >> ${pidFile}\nwait\n`);
     chmodSync(hang, 0o755);
-    const channel = doritalkChannel({ say: hang, run: realRun, sendTimeoutMs: 1_000 });
+    const channel = doritalkChannel({ say: hang, run: realRun, sendTimeoutMs: 1_000, noticeTimeoutMs: 300 });
     try {
       await expect(channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", true)).rejects.toThrow(
         /doritalk-say failed for m_dori \(124\)/,
@@ -78,4 +78,20 @@ test("an answer past the body limit is posted in parts, one command each", async
   );
   expect(calls).toHaveLength(2);
   expect(calls[0]?.[3]).toContain("…(이어서)");
+});
+
+test("a send cut off by its budget tells the room the post is unconfirmed, since it may have landed", async () => {
+  const calls: string[][] = [];
+  const run: Runner = async (argv): Promise<Ran> => {
+    calls.push([...argv]);
+    return calls.length === 1
+      ? { code: 124, out: "", err: "killed by SIGKILL (timeout)" }
+      : { code: 0, out: "", err: "" };
+  };
+  const channel = doritalkChannel({ say: "/bin/doritalk-say", run });
+  await expect(channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", true)).rejects.toThrow(
+    /\(124\)/,
+  );
+  expect(calls[1]?.[3]).toContain("올라갔는지 확인하지 못했어요");
+  expect(calls[1]?.[3]).not.toContain("올리지 못했어요");
 });

@@ -21,6 +21,9 @@ export const MAX_DORITALK_CHARS = 3900;
  */
 const SEND_TIMEOUT_MS = 60_000;
 
+/** The failure notice's own budget: short, so a hub outage costs the sequential loop one send budget, not two. */
+const NOTICE_TIMEOUT_MS = 10_000;
+
 /**
  * `doritalk-say` reads these as modes, not text, and its `case "$1"` runs before it joins the remaining words into the
  * body. An answer that is exactly one of them would be taken for a flag, fail its own argument check and exit 2.
@@ -33,6 +36,7 @@ export type DoritalkSay = {
   readonly run: Runner;
   /** Overridable so a test can watch a real timeout instead of waiting out the production budget. */
   readonly sendTimeoutMs?: number;
+  readonly noticeTimeoutMs?: number;
 };
 
 /**
@@ -44,7 +48,16 @@ export type DoritalkSay = {
 const failedPostNotice = (why: string): string =>
   `이 답을 도리톡에 올리지 못했어요 (${why}). 답은 판의 세션기록에 그대로 남아 있습니다.`;
 
-export const doritalkChannel = ({ say, run, sendTimeoutMs = SEND_TIMEOUT_MS }: DoritalkSay): Channel => ({
+/** A send cut off by its budget may have reached the hub, so the room is told it is unconfirmed, not that it failed. */
+const unconfirmedPostNotice = (): string =>
+  "이 답이 도리톡에 올라갔는지 확인하지 못했어요 (보내기 시간 초과). 안 보이면 판의 세션기록에 그대로 남아 있습니다.";
+
+export const doritalkChannel = ({
+  say,
+  run,
+  sendTimeoutMs = SEND_TIMEOUT_MS,
+  noticeTimeoutMs = NOTICE_TIMEOUT_MS,
+}: DoritalkSay): Channel => ({
   platform: "doritalk",
   limit: MAX_DORITALK_CHARS,
   prompt: (m: RoomMessage, sessionPath: string) =>
@@ -55,9 +68,10 @@ export const doritalkChannel = ({ say, run, sendTimeoutMs = SEND_TIMEOUT_MS }: D
       answerHint: "도리톡으로 올라갑니다",
     }),
   post: async (t, part) => {
-    const warnRoom = async (why: string): Promise<void> => {
-      await run([say, "--as", t.room, failedPostNotice(why)], { timeoutMs: sendTimeoutMs }).catch(() => undefined);
+    const tell = async (notice: string): Promise<void> => {
+      await run([say, "--as", t.room, notice], { timeoutMs: noticeTimeoutMs, killGroup: true }).catch(() => undefined);
     };
+    const warnRoom = (why: string): Promise<void> => tell(failedPostNotice(why));
     // `--as <bot>` takes the next token as the bot, so the body is the first word the command sees after it. A body that
     // is exactly a mode word cannot be sent as text: refuse it here, where the reason can be named, rather than letting
     // `doritalk-say` exit 2 on its usage check and the answer vanish into a generic failure.
@@ -65,9 +79,9 @@ export const doritalkChannel = ({ say, run, sendTimeoutMs = SEND_TIMEOUT_MS }: D
       await warnRoom(`${part} 는 명령 플래그라 본문으로 보낼 수 없음`);
       throw new Error(`doritalk-say would read the body ${part} as a mode flag; the answer was not posted`);
     }
-    const r = await run([say, "--as", t.room, part], { timeoutMs: sendTimeoutMs });
+    const r = await run([say, "--as", t.room, part], { timeoutMs: sendTimeoutMs, killGroup: true });
     if (r.code === 0) return [t.room];
-    await warnRoom(`doritalk-say 종료 ${r.code}`);
+    await (r.code === 124 ? tell(unconfirmedPostNotice()) : warnRoom(`doritalk-say 종료 ${r.code}`));
     throw new Error(`doritalk-say failed for ${t.room} (${r.code}): ${r.err.slice(0, 160)}`);
   },
 });

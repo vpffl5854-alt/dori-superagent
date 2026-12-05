@@ -1,7 +1,8 @@
 /**
- * The shared runner's contract at its own boundary: a timed-out command comes back as 124 with `killed by … (timeout)`
- * even when a grandchild holds its pipes open, keeps the output it had already written, and a normal command still
- * returns its output trimmed (or untouched with `preserveOutput`).
+ * The shared runner's `killGroup` contract at its own boundary: the budget bounds the command and everything it forked.
+ * A child killed by the budget comes back as 124 with what it wrote; a child that exited on its own keeps its code even
+ * when a grandchild held the pipes; a child killed by another signal is never reported as a clean exit. Without
+ * `killGroup` the runner is unchanged: output trimmed, or untouched with `preserveOutput`.
  */
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -11,44 +12,56 @@ import { run } from "../src/run.ts";
 import { withState } from "./channel-fakes.ts";
 import { killGrandchild } from "./run-fixtures.ts";
 
-test("a command whose forked grandchild holds the pipes still returns at its budget, with the output it wrote", () =>
+/** Throws unless every pid in the file is gone. */
+const allDead = (pidFile: string): void => {
+  for (const pid of readFileSync(pidFile, "utf8").split("\n").filter(Boolean))
+    expect(() => process.kill(Number(pid), 0)).toThrow();
+};
+
+// Inline `bash -c`, not a fresh script file: macOS scans a new executable on first run, which can eat a short budget
+// before the first line is printed.
+test("a killed child's forked grandchild dies with the group, and what was written comes back with the 124", () =>
   withState(async (stateDir) => {
-    // Inline `bash -c`, not a fresh script file: macOS scans a new executable on first run, which can eat a short
-    // budget before the first line is printed.
     const pidFile = join(stateDir, "grandchild.pid");
     try {
-      const r = await run(["/bin/bash", "-c", `echo 렌더 시작; sleep 30 & echo $! >> ${pidFile}; wait`], {
-        timeoutMs: 1_000,
-      });
-      expect(r.code).toBe(124);
-      expect(r.err).toMatch(/killed by SIGKILL \(timeout\)/);
-      expect(r.out).toBe("렌더 시작");
-      // The budget killed the whole group, so the forked grandchild did not outlive the call.
-      const gc = Number(readFileSync(pidFile, "utf8").trim());
-      expect(() => process.kill(gc, 0)).toThrow();
+      const r = await run(
+        ["/bin/bash", "-c", `echo 렌더 시작; echo 원인 >&2; sleep 30 & echo $! >> ${pidFile}; wait`],
+        { timeoutMs: 1_000, killGroup: true },
+      );
+      expect(r).toEqual({ code: 124, out: "렌더 시작", err: "killed by SIGKILL (timeout)\n원인" });
+      allDead(pidFile);
     } finally {
       killGrandchild(pidFile);
     }
   }));
 
-test("a command that exits normally returns its output trimmed, or untouched with preserveOutput", async () => {
+test("a child that exits on its own keeps its code even when a grandchild held the pipes until the budget", () =>
+  withState(async (stateDir) => {
+    const pidFile = join(stateDir, "grandchild.pid");
+    try {
+      const r = await run(["/bin/bash", "-c", `echo 끝; sleep 30 & echo $! >> ${pidFile}; exit 0`], {
+        timeoutMs: 1_000,
+        killGroup: true,
+      });
+      expect(r.code).toBe(0);
+      expect(r.out).toBe("끝");
+      expect(r.err).toContain("held the output open past the budget");
+      allDead(pidFile);
+    } finally {
+      killGrandchild(pidFile);
+    }
+  }));
+
+test("a child killed by a signal of its own is reported as killed, not as a clean exit", async () => {
+  const r = await run(["/bin/bash", "-c", "kill -SEGV $$"], { timeoutMs: 5_000, killGroup: true });
+  expect(r.code).toBe(124);
+  expect(r.err).toBe("killed by SIGSEGV");
+});
+
+test("without killGroup a command that exits normally returns its output trimmed, or untouched with preserveOutput", async () => {
   const trimmed = await run(["/bin/sh", "-c", "printf '  답\\n\\n'; printf 'warn\\n' >&2"]);
   expect(trimmed).toEqual({ code: 0, out: "답", err: "warn" });
   const kept = await run(["/bin/sh", "-c", "printf '  답\\n\\n'"], { preserveOutput: true });
   expect(kept.out).toBe("  답\n\n");
   expect((await run(["/bin/sh", "-c", "exit 3"])).code).toBe(3);
 });
-
-test("a command that exits but leaves a grandchild holding the pipes is still bounded by its budget", () =>
-  withState(async (stateDir) => {
-    const pidFile = join(stateDir, "grandchild.pid");
-    try {
-      const r = await run(["/bin/bash", "-c", `echo 끝; sleep 30 & echo $! >> ${pidFile}; exit 0`], {
-        timeoutMs: 1_000,
-      });
-      expect(r.code).toBe(124);
-      expect(r.out).toBe("끝");
-    } finally {
-      killGrandchild(pidFile);
-    }
-  }));
