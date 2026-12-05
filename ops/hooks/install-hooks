@@ -21,9 +21,11 @@ mkdir -p "$dest_dir"
 dest="$dest_dir/pre-push"
 
 # An earlier version of this guard lived only in .git/hooks and is already installed on the machines this runs on, so
-# upgrading there must replace it. A hook that names our own override variable is one of ours; a user's unrelated hook
-# is not, and is left in place with a message instead of being silently clobbered.
-if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" && ! grep -q 'DORI_ALLOW_PUSH_DURING_REVIEW' "$dest"; then
+# upgrading there must replace it. A hook that carries this guard's sentinel line, or the shell expansion the earlier
+# copy used, is one of ours; a user's unrelated hook is not, and is left in place with a message instead of being
+# silently clobbered. A hook that merely mentions the override variable (a comment, a wrapper) is not ours.
+if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" \
+    && ! grep -qF -e '# dori pre-push guard' -e '${DORI_ALLOW_PUSH_DURING_REVIEW:-}' "$dest"; then
   echo "install-hooks: $dest exists and is not this guard; leaving it alone" >&2
   exit 1
 fi

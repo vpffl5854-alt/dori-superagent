@@ -19,13 +19,14 @@ export function setup(opts: { lead?: boolean; exec?: (inner: Exec) => Exec } = {
   // A destructive call is one that closes a session or lands a merge: the shape is a verb pair in argv, so match on the
   // leading args. Matching the joined line would flag any path that merely contains the word (a lane worktree named
   // `prepush-...` made every `tab create --cwd <path>` look destructive), which is an environment-dependent failure.
+  // Lane git calls put `-C <dir>` first, so a push is the first word after that prefix.
   const destructive = () =>
     w.calls.filter((c) => {
       const argv = c.argv;
       if (argv[0] === "pane" && argv[1] === "close") return true;
       if (argv[0] === "tab" && argv[1] === "close") return true;
       if (argv[0] === "pr" && argv[1] === "merge") return true;
-      return c.cmd === "git" && argv[0] === "push";
+      return c.cmd === "git" && (argv[0] === "-C" ? argv[2] : argv[0]) === "push";
     });
   return { w, d, lead, brief, add, tick, destructive };
 }

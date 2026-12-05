@@ -13,25 +13,26 @@ afterEach(() => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 });
 
-/** A bin dir whose `ps` prints one fixed command line, standing in for a running process table. */
-function psStub(line: string): string {
+/** A bin dir whose `ps` prints `line` and exits `exitCode`, standing in for a running process table. */
+function psStub(line: string, exitCode = 0): string {
   const root = mkdtempSync(join(tmpdir(), "dori-prepush-"));
   roots.push(root);
   const bin = join(root, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "ps"), `#!/bin/sh\nprintf '%s\\\\n' "${line.replaceAll('"', '\\"')}"\n`);
+  // The fixture is read from a file, not interpolated into the script, so `$`, backticks and backslashes reach the hook
+  // byte for byte.
+  writeFileSync(join(root, "ps.txt"), `${line}\n`);
+  writeFileSync(join(bin, "ps"), `#!/bin/sh\ncat '${join(root, "ps.txt")}'\nexit ${exitCode}\n`);
   chmodSync(join(bin, "ps"), 0o755);
   return bin;
 }
 
-const push = (line: string, extra: Record<string, string> = {}) => {
-  const env: Record<string, string> = {
-    PATH: `${psStub(line)}:/usr/bin:/bin`,
-    ...extra,
-  };
+const runHook = (path: string, extra: Record<string, string> = {}) => {
+  const env: Record<string, string> = { PATH: path, ...extra };
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !(k in env)) env[k] = v;
   return Bun.spawnSync(["/bin/bash", hook], { env, stdin: new TextEncoder().encode("") });
 };
+const push = (line: string, extra: Record<string, string> = {}) => runHook(`${psStub(line)}:/usr/bin:/bin`, extra);
 
 const review = (launcher: string) => ` 4242  00:03  ${launcher} review vpffl5854-alt/dori-superagent#20`;
 
@@ -46,8 +47,12 @@ test("blocks a review launched as bun <repo>/src/cli.ts — the documented comma
 });
 
 test("blocks a review launched through the global dori symlink", () => {
-  const r = push(review("bun /Users/jib/.bun/install/global/node_modules/dori-mode-scripts/src/cli.ts"));
+  const r = push(review("bun /Users/jib/.bun/bin/dori"));
   expect(r.exitCode).toBe(1);
+});
+
+test("blocks a review launched as a bare dori command", () => {
+  expect(push(" 4242  00:03  dori review vpffl5854-alt/dori-superagent#20").exitCode).toBe(1);
 });
 
 test("names the PR, pid and elapsed time it found", () => {
@@ -68,6 +73,10 @@ test("allows prose that merely contains the word review", () => {
   expect(push(" 4242  00:03  bun ./bin/dori.js report x reviewer y").exitCode).toBe(0);
 });
 
+test("allows a command that quotes a review inside another command's argument", () => {
+  expect(push(" 4242  00:03  git commit -m fix src/cli.ts review vpffl5854-alt/dori-superagent#20").exitCode).toBe(0);
+});
+
 test("allows dori review --help, which names no PR", () => {
   expect(push("  101  00:01  dori review --help").exitCode).toBe(0);
 });
@@ -80,6 +89,17 @@ test("the override lets the push through and says so on stderr", () => {
   const r = push(review("bun ./bin/dori.js"), { DORI_ALLOW_PUSH_DURING_REVIEW: "1" });
   expect(r.exitCode).toBe(0);
   expect(r.stderr.toString()).toContain("DORI_ALLOW_PUSH_DURING_REVIEW=1");
+});
+
+test("a ps that fails says so on stderr instead of passing silently", () => {
+  const r = runHook(`${psStub("", 1)}:/usr/bin:/bin`);
+  expect(r.exitCode).toBe(0);
+  expect(r.stderr.toString()).toContain("could not read the process table");
+});
+
+test("the real ps reads the process table without the failure message", () => {
+  const r = runHook("/usr/bin:/bin");
+  expect(r.stderr.toString()).not.toContain("could not read the process table");
 });
 
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -121,7 +141,8 @@ test("install-hooks from a lane worktree installs into the shared hooks dir, not
   expect(r.exitCode).toBe(0);
   // A worktree's .git is a file, so --git-path answers absolute; the guard must still land in the one shared dir.
   expect(existsSync(join(repo, ".git", "hooks", "pre-push"))).toBe(true);
-  expect(existsSync(join(lane, "Users"))).toBe(false);
+  // A path prefixed with the root by mistake would write a second pre-push somewhere under the worktree.
+  expect([...new Bun.Glob("**/pre-push").scanSync({ cwd: lane, dot: true })]).toEqual(["ops/hooks/pre-push"]);
 });
 
 test("install-hooks replaces an earlier version of this same guard", () => {
@@ -141,4 +162,13 @@ test("install-hooks refuses to replace a hook it did not write", () => {
   const r = Bun.spawnSync(["/bin/bash", "ops/hooks/install-hooks"], { cwd: repo, env: gitEnv });
   expect(r.exitCode).toBe(1);
   expect(readFileSync(join(repo, ".git", "hooks", "pre-push"), "utf8")).toContain("foreign");
+});
+
+test("install-hooks does not mistake a foreign hook that only mentions the override variable for ours", () => {
+  const repo = checkout();
+  const foreign = "#!/bin/sh\n# DORI_ALLOW_PUSH_DURING_REVIEW is handled by another tool\necho foreign\n";
+  writeFileSync(join(repo, ".git", "hooks", "pre-push"), foreign);
+  const r = Bun.spawnSync(["/bin/bash", "ops/hooks/install-hooks"], { cwd: repo, env: gitEnv });
+  expect(r.exitCode).toBe(1);
+  expect(readFileSync(join(repo, ".git", "hooks", "pre-push"), "utf8")).toBe(foreign);
 });

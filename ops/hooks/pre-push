@@ -1,5 +1,5 @@
 #!/bin/bash
-# Refuses any push while `dori review` is running.
+# dori pre-push guard. Refuses any push while `dori review` is running.
 #
 # On 2026-12-04 I moved a PR's head twice while its review was in flight, and each time the running review was thrown
 # away. I then narrowed this guard to "the branch under review", and the lead corrected that too: he reviews serially, so
@@ -24,11 +24,19 @@ fi
 # command lines to the terminal width, and a review under an absolute path is exactly that long case.
 #
 # The argv must also carry the `owner/repo#N` every review names: that keeps `dori review --help` and prose that
-# merely contains the word from blocking an unrelated push.
-running=$(ps -eo pid=,etime=,args= -ww 2>/dev/null | awk '
+# merely contains the word from blocking an unrelated push. The script must be the program itself or follow an
+# interpreter (bun/node/deno), so a command that quotes a review inside another command's argument does not count.
+#
+# A ps that cannot run (a flag dialect it rejects, or no ps on PATH) leaves the guard blind. It still lets the push
+# through, because a guard that blocks every push whenever ps breaks is worse, but it says so on stderr.
+ps_out=$(ps -eo pid=,etime=,args= -ww 2>/dev/null) || {
+  echo "pre-push: could not read the process table; the review guard did not run" >&2
+  exit 0
+}
+running=$(printf '%s\n' "$ps_out" | awk '
   /[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+/ {
     for (i = 3; i < NF; i++) {
-      if ($i ~ /(^|\/)(cli\.ts|dori\.js|dori)$/ && $(i + 1) == "review") { print; exit }
+      if ($i ~ /(^|\/)(cli\.ts|dori\.js|dori)$/ && $(i + 1) == "review" && (i == 3 || $(i - 1) ~ /(^|\/)(bun|node|deno)$/)) { print; exit }
     }
   }')
 [ -z "$running" ] && exit 0
