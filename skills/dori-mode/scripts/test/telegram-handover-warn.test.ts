@@ -4,52 +4,23 @@
  * two lines and the second named a cause that had not happened.
  */
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runTelegramInbound } from "../src/cli-telegram.ts";
-import { type DoriConfig, defaultConfig } from "../src/config.ts";
-import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
-import { thisBootAtMs } from "../src/messenger/session-log.ts";
-import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
-
-const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
-const CWD = "/tmp/dori-test-workspace";
-const CHAT = -1001234567890;
-const OWNER = 1001;
-const TOPIC = 12;
-
-const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
-  const dir = mkdtempSync(join(tmpdir(), "tg-warn-"));
-  try {
-    await run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-};
-
-const config = (stateDir: string): DoriConfig => ({
-  ...defaultConfig(stateDir),
-  stateDir,
-  runtime: "hc",
-  leadPane: "hc:t99",
-  sessionsDir: join(stateDir, "sessions"),
-  defaultCwd: CWD,
-});
-
-const paneSession = (sessionsDir: string): string => {
-  const id = "01234567-89ab-cdef-0123-456789abcdef";
-  const dir = join(sessionsDir, "--tmp-dori-test-workspace--");
-  mkdirSync(join(dir, "session-holders", id), { recursive: true });
-  const path = join(dir, `2026-12-04T06-21-20-145Z_${id}.jsonl`);
-  writeFileSync(path, "");
-  writeFileSync(
-    join(dir, "session-holders", id, "4242.json"),
-    JSON.stringify({ pid: 4242, bootAtMs: thisBootAtMs(), cwd: CWD }),
-  );
-  return path;
-};
+import type { Http, HttpRequest } from "../src/messenger/http.ts";
+import type { ChosenRuntimes } from "../src/run.ts";
+import {
+  CHAT,
+  CWD,
+  config,
+  noRunner,
+  ok,
+  OWNER,
+  paneSession,
+  telegramEnv,
+  TOPIC,
+  withState,
+} from "./telegram-fixtures.ts";
 
 const oneMessagePoller = () => {
   let polls = 0;
@@ -96,8 +67,6 @@ const paneDelivering = (deliver: () => Promise<{ kind: string }>) =>
     }),
   }) as unknown as ChosenRuntimes;
 
-const noRunner: Runner = async (): Promise<Ran> => ({ code: 0, out: "", err: "" });
-
 const runAndCapture = async (stateDir: string, rts: ChosenRuntimes): Promise<string[]> => {
   paneSession(join(stateDir, "sessions"));
   const said: string[] = [];
@@ -110,12 +79,7 @@ const runAndCapture = async (stateDir: string, rts: ChosenRuntimes): Promise<str
         http: oneMessagePoller(),
         clock: { now: () => Date.now(), sleep: async (ms) => void (await Bun.sleep(Math.min(ms, 3))) },
         run: noRunner,
-        env: {
-          DORI_TELEGRAM_TOKEN: "t",
-          DORI_TELEGRAM_OWNER_ID: String(OWNER),
-          DORI_TELEGRAM_GROUP_ID: String(CHAT),
-          DORI_TELEGRAM_TOPIC_ID: String(TOPIC),
-        },
+        env: telegramEnv(),
         rts,
         pollMs: 5,
         die: (m: string) => {
