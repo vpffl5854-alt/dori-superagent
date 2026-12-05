@@ -1,0 +1,62 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+
+import { scanRepo, scanText } from "./check-personal-data.ts";
+
+// The samples are assembled from pieces so this file never carries the shapes it hunts for: the checker scans every
+// tracked file, itself included, and a fixture that looked like a real leak would fail the repository's own check.
+const HOME_HIT = "/Us" + "ers/stranger/notes.md";
+const WIN_HIT = "C:\\Us" + "ers\\stranger\\notes.md";
+const HANDLE_HIT = "stranger" + "_91827";
+const TOKEN_HIT = "sk-" + "a1b2c3d4e5f6g7h8i9j0k1l2";
+
+test("a home directory that names an account is a finding, on either separator", () => {
+  expect(scanText("x.md", `see ${HOME_HIT}`)).toEqual([{ file: "x.md", line: 1, rule: "home" }]);
+  expect(scanText("x.md", `see ${WIN_HIT}`)).toEqual([{ file: "x.md", line: 1, rule: "home" }]);
+});
+
+test("documented placeholder homes are not findings", () => {
+  for (const path of [
+    "/Users/you/project",
+    "/Users/me",
+    "/Users/example/x",
+    "/Users/example user/x",
+    "/home/dori/projects",
+    "/home/runner/work",
+    "/Users/<name>/x",
+    `$${"HOME"}/.dori-superagent`,
+    "~/code/my-project",
+  ])
+    expect(scanText("x.md", path)).toEqual([]);
+});
+
+test("a chat handle with a numeric discriminator is a finding, and the exact list adds handles without one", () => {
+  expect(scanText("x.ts", `author: "${HANDLE_HIT}"`)).toEqual([{ file: "x.ts", line: 1, rule: "handle" }]);
+  expect(scanText("x.ts", 'name: "owner_12"')).toEqual([]);
+  expect(scanText("x.ts", 'name: "some_one"')).toEqual([]);
+  expect(scanText("x.ts", 'name: "plainowner"', ["plainowner"])).toEqual([{ file: "x.ts", line: 1, rule: "handle" }]);
+});
+
+test("credential shapes are findings and their fixture lookalikes are not", () => {
+  expect(scanText("x.sh", TOKEN_HIT)).toEqual([{ file: "x.sh", line: 1, rule: "token" }]);
+  expect(scanText("x.sh", "export DORI_SLACK_TOKEN=xoxb-FIXTURE_SECRET")).toEqual([]);
+  expect(scanText("x.sh", "xoxb-not-a-real-token")).toEqual([]);
+});
+
+test("the line number is the line the hit is on, and a clean file has none", () => {
+  expect(scanText("x.md", `one\ntwo\n${HOME_HIT}\n`)).toEqual([{ file: "x.md", line: 3, rule: "home" }]);
+  expect(scanText("x.md", "# nothing personal here\ncd ~/.dori-superagent\n")).toEqual([]);
+});
+
+test("binary files and files over the size cap are left alone", () => {
+  const root = join(import.meta.dir, "..");
+  const files = ["scripts/check-personal-data.test.ts"];
+  expect(scanRepo(root, files).files).toBe(1);
+  expect(scanRepo(root, ["docs/architecture.png"]).files).toBe(0);
+});
+
+test("this repository is clean under the widened rules", () => {
+  const { files, findings } = scanRepo(join(import.meta.dir, ".."));
+  expect(files).toBeGreaterThan(100);
+  expect(findings).toEqual([]);
+});
