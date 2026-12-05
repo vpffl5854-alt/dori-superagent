@@ -184,6 +184,10 @@ A fork PR's `pull_request` workflow can wait for a maintainer's approval, fail t
 
 `$DORI_HOME/config.json` may name argv templates under `hooks`: `onReady`, `onReport`, `onLost` and `onIdle` (the last open lane closed) run in the background when those events happen (with `{key}`, `{text}` and `{evidence}` filled in per argument), and `reviewCommand` replaces the built-in reviewer as long as it prints the same column-zero `VERDICT: CLEAR` or `VERDICT: BLOCK` line (a trailing reason is allowed) or the whole-line emphasised form. `DORI_PROMPTS_DIR` points the harness at your own copies of the prompts.
 
+### The pre-push guard
+
+`.git/hooks` is outside version control, so the guard against pushing a branch while a review runs lives in the repo as `ops/hooks/pre-push` and is copied into `.git/hooks` by `ops/hooks/install-hooks` (`install.sh` runs it, so a fresh clone gets the guard, and it adopts an older copy of this same guard rather than refusing it). It matches on argv shape, not on a filename: `bin/dori.js`, `src/cli.ts` and the globally linked `dori` are all caught, while `review --help` and a path that merely contains the word are not. Any review counts, from any PR, because a review reads a checkout of the repository rather than one branch. The message names the PR, the reviewing pid and how long it has been running, and pushing anyway is a choice you make explicitly: `DORI_ALLOW_PUSH_DURING_REVIEW=1 git push` prints that the guard is off for this push.
+
 ## Dori mode in depth
 
 ### Routing

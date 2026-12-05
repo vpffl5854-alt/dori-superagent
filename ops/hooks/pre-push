@@ -1,0 +1,52 @@
+#!/bin/bash
+# Refuses any push while `dori review` is running.
+#
+# On 2026-12-04 I moved a PR's head twice while its review was in flight, and each time the running review was thrown
+# away. I then narrowed this guard to "the branch under review", and the lead corrected that too: he reviews serially, so
+# while any review runs NO lane pushes ("#19 재리뷰가 도는 동안에는 #18 브랜치도 push 하지 마라"). A push during that
+# window either moves the reviewed head or changes what he is looking at.
+#
+# The body lives here, in the repository, and ops/hooks/install-hooks puts it at .git/hooks/pre-push. The earlier copy
+# lived only in .git/hooks, which is outside version control: a re-clone, another clone or another machine had no guard
+# at all, even though the review ran there too.
+#
+# DORI_ALLOW_PUSH_DURING_REVIEW=1 overrides this when the operator knows the review is already spent. The override is
+# never silent: it says on stderr that it fired, so a habit of passing it stays visible instead of quietly disabling
+# the guard.
+if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then
+  echo "pre-push: DORI_ALLOW_PUSH_DURING_REVIEW=1 — the review guard is off for this push." >&2
+  exit 0
+fi
+
+# A review is any dori invocation whose `review` subcommand follows the script it runs, whatever launched it:
+# `bin/dori` (the dori.js bundle), `bun <repo>/src/cli.ts`, or the global `dori` symlink. Matching the script name
+# alone missed two of those three shapes, so the guard matches argv order instead. -ww because ps truncates long
+# command lines to the terminal width, and a review under an absolute path is exactly that long case.
+#
+# The argv must also carry the `owner/repo#N` every review names: that keeps `dori review --help` and prose that
+# merely contains the word from blocking an unrelated push.
+running=$(ps -eo pid=,etime=,args= -ww 2>/dev/null | awk '
+  /[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+/ {
+    for (i = 3; i < NF; i++) {
+      if ($i ~ /(^|\/)(cli\.ts|dori\.js|dori)$/ && $(i + 1) == "review") { print; exit }
+    }
+  }')
+[ -z "$running" ] && exit 0
+
+pid=$(echo "$running" | awk '{print $1}')
+etime=$(echo "$running" | awk '{print $2}')
+pr=$(echo "$running" | grep -oE '#[0-9]+' | head -1)
+
+cat >&2 <<MSG
+
+push blocked: a review is running${pr:+ ($pr)}, pid $pid, ${etime} elapsed.
+
+A review reads the head it started on, and the lead reviews one at a time: a push now either moves that head and throws
+the review away (twice on 2026-12-04), or changes a branch out from under the sequence he is working through. Wait for
+the verdict.
+
+If that review is already spent and you know it, re-run with:
+  DORI_ALLOW_PUSH_DURING_REVIEW=1 git push ...
+
+MSG
+exit 1

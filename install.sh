@@ -76,5 +76,12 @@ fi
 mkdir -p "$HOME/.dori"
 [ -f "$HOME/.dori/config.json" ] || cp "$src/skills/dori-mode/references/config.example.json" "$HOME/.dori/config.json"
 
+# The pre-push guard travels with the code, not just this checkout: .git/hooks is outside version control, so a
+# re-clone, or another clone on another machine, would start with no guard at all. ops/hooks/install-hooks copies it
+# in, and says why if a foreign hook is already there (it leaves that one alone rather than replacing it).
+if [ -x "$src/ops/hooks/install-hooks" ]; then
+  bash "$src/ops/hooks/install-hooks" "$src" || echo "Could not install the pre-push guard; see the line above." >&2
+fi
+
 echo "Installed. Skill: $skills/dori-mode  CLI: dori  Config: ~/.dori/config.json  Doriterm: $doriterm"
 echo "Next: edit ~/.dori/config.json, then tell your agent: Dori mode"

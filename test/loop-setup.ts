@@ -16,6 +16,16 @@ export function setup(opts: { lead?: boolean; exec?: (inner: Exec) => Exec } = {
   const add = (id: string, o: Parameters<typeof backlogAdd>[3] = {}) =>
     backlogAdd(d, id, brief, { cwd: d.store.root, ...o });
   const tick = (o: Parameters<typeof loopTick>[1] = {}) => loopTick(d, { force: true, ...o });
-  const destructive = () => w.calls.filter((c) => c.argv.join(" ").match(/pane close|pr merge|push/));
+  // A destructive call is one that closes a session or lands a merge: the shape is a verb pair in argv, so match on the
+  // leading args. Matching the joined line would flag any path that merely contains the word (a lane worktree named
+  // `prepush-...` made every `tab create --cwd <path>` look destructive), which is an environment-dependent failure.
+  const destructive = () =>
+    w.calls.filter((c) => {
+      const argv = c.argv;
+      if (argv[0] === "pane" && argv[1] === "close") return true;
+      if (argv[0] === "tab" && argv[1] === "close") return true;
+      if (argv[0] === "pr" && argv[1] === "merge") return true;
+      return c.cmd === "git" && argv[0] === "push";
+    });
   return { w, d, lead, brief, add, tick, destructive };
 }
