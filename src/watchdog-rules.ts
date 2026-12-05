@@ -32,7 +32,7 @@ const FRAME_LINE = /^[│┃┆┊╎╏─━═─❯>·•\s]+$/;
 // An ellipsis the pane prints where it cut a line short (`...`), not a command.
 const ELLIPSIS_LINE = /^[.…]+$/;
 // `cd` / `pwd` in one folder change nothing about where a lane is in its work, so running them between every step is
-// navigation, not the same command four times (2026-11-18: `cd /Users/jib/.dori-superagent` closed the room lane).
+// navigation, not the same command four times (2026-11-18: `cd` back into the harness home closed the room lane).
 const NAVIGATION = /^(?:cd|pwd)(?:\s|$)/;
 
 export type WatchdogFinding =

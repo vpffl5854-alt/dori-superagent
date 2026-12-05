@@ -176,7 +176,7 @@ test("a person's id-mention by the bot's display name counts as a call, not room
       id: "11",
       channel_id: "c1",
       guild_id: "g1",
-      author: { id: "u1", username: "sseritwo_51107" },
+      author: { id: "u1", username: "room-owner" },
       content: "<@1560538193735188561>  미친거니? 내가봇이야?",
       mentions: [{ id: "1560538193735188561", username: "Dori Dori" }],
     },

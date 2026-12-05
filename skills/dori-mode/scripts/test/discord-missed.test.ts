@@ -11,7 +11,7 @@ const msg = (id: string, author: string, text: string, channel = "c1"): Inbound 
   guild: "g1",
   messageId: id,
   author,
-  authorIsBot: author !== "sseritwo_51107",
+  authorIsBot: author !== "room-owner",
   text,
   missed: true,
 });
@@ -26,7 +26,7 @@ test("missed messages are gathered per channel and shown once, after the backfil
   const nextShow = () => new Promise<void>((resolve) => waiters.push(resolve));
   const both = Promise.all([nextShow(), nextShow()]);
   m.add(msg("1", "상디", "a"));
-  m.add(msg("2", "sseritwo_51107", "b"));
+  m.add(msg("2", "room-owner", "b"));
   m.add(msg("9", "초파", "x", "c2"));
   m.add(msg("3", "instinct", "c"));
   expect(shown).toEqual([]);
@@ -35,10 +35,7 @@ test("missed messages are gathered per channel and shown once, after the backfil
 });
 
 test("the lane is told the talk is past and not to answer it, each line short and pane-safe", () => {
-  const p = missedPrompt([
-    msg("1", "상디", `코드 \`rm\` $(x) ${"길다".repeat(200)}`),
-    msg("2", "sseritwo_51107", "ㅋㅋ"),
-  ]);
+  const p = missedPrompt([msg("1", "상디", `코드 \`rm\` $(x) ${"길다".repeat(200)}`), msg("2", "room-owner", "ㅋㅋ")]);
   expect(p).toContain("놓친 대화");
   expect(p).toContain("글 2개");
   expect(p).toContain("답하지 말고 흐름만 알아 두세요");
@@ -67,7 +64,7 @@ test("what the backfill fetches is marked missed; what arrives on the socket is 
   const row = (id: string) => ({
     id,
     channel_id: "c1",
-    author: { id: "u1", username: "sseritwo_51107" },
+    author: { id: "u1", username: "room-owner" },
     content: `글 ${id}`,
   });
   const inbound = new DiscordInbound(
