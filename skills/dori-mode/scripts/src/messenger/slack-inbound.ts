@@ -124,6 +124,7 @@ export const pollSlackInbound = async (
     for (const m of r.messages ?? []) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
+      if (handled.has(`${t.channel}:${m.ts}`)) continue;
       if (fromOthers(m))
         add({
           source: "own-thread",

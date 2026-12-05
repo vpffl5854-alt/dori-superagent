@@ -66,6 +66,10 @@ const config = (stateDir: string): DoriConfig => ({
 const recorder = () => {
   const seen: HttpRequest[] = [];
   let polls = 0;
+  let signalled: () => void = () => {};
+  const answered = new Promise<void>((resolve) => {
+    signalled = resolve;
+  });
   const http: Http = async (req) => {
     seen.push(req);
     const method = req.url.split("/").pop() ?? "";
@@ -84,7 +88,10 @@ const recorder = () => {
         ],
       });
     }
-    if (method === "chat.postMessage") return ok({ ok: true, channel: CHANNEL, ts: "100.9" });
+    if (method === "chat.postMessage") {
+      signalled();
+      return ok({ ok: true, channel: CHANNEL, ts: "100.9" });
+    }
     if (method === "client.counts") return ok({ ok: true });
     return ok({ ok: true, messages: [] });
   };
@@ -92,7 +99,7 @@ const recorder = () => {
     seen
       .filter((r) => r.url.endsWith("chat.postMessage"))
       .map((r) => JSON.parse(String(r.body)) as Record<string, unknown>);
-  return { http, posts };
+  return { http, answered, posts };
 };
 
 const paneRuntime = (sessionLog: string, delivered: string[]) => {
@@ -129,12 +136,8 @@ test("슬랙: a threaded question reaches the pane, and the answer lands in that
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
     const delivered: string[] = [];
-    const { http, posts } = recorder();
-    let settle: () => void = () => {};
-    const finished = new Promise<void>((resolve) => {
-      settle = resolve;
-    });
-    void runSlackInbound(
+    const { http, answered, posts } = recorder();
+    const run = runSlackInbound(
       {
         config: config(stateDir),
         auth: { token: "t" },
@@ -156,8 +159,8 @@ test("슬랙: a threaded question reaches the pane, and the answer lands in that
         },
       },
       0,
-    ).then(settle);
-    await Promise.race([finished, Bun.sleep(10_000)]);
+    );
+    await Promise.race([answered, run.then(() => Promise.reject(new Error("the receiver stopped before answering")))]);
 
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toContain(`채널=${CHANNEL}`);

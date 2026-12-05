@@ -13,7 +13,7 @@ import { addHandled, readHandled } from "./messenger/handled-set.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
 import { keyOf, startReplyLoop } from "./messenger/reply-loop.ts";
-import { note, pendingPath, readPendingStrict } from "./messenger/room-state.ts";
+import { note, pendingPath, pruneDeadPending, readPendingStrict } from "./messenger/room-state.ts";
 import { Slack, type SlackAuth } from "./messenger/slack.ts";
 import { slackChannel } from "./messenger/slack-channel.ts";
 import { type OwnerGate, slackIdentity } from "./messenger/slack-identity.ts";
@@ -136,9 +136,9 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
     return dieOf(`slack identity could not be read: ${why}`);
   }
   // The reply loop's own poll period, not a second default: the drain waits in the same beats it does. They had drifted
-  // (500 here, 1_500 in the loop), so "four poll periods" was two seconds in production rather than six. One value is
-  // resolved here and handed to both.
+  // (500 here, 1_500 in the loop), so "four poll periods" was two seconds in production rather than six.
   const pollMs = deps.pollMs ?? 1_500;
+  pruneDeadPending(config.stateDir, "slack");
   const replies = startReplyLoop({
     channel: slackChannel(slack),
     stateName: "slack",
