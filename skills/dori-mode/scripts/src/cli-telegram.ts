@@ -150,14 +150,21 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
       // sent before the edit; a correction worth a new answer is a new message.
       if (i.kind !== "message") return;
       chain = chain.then(async () => {
-        // A hand-over that fails leaves the owner with silence: the offset has already advanced, so the message never
-        // comes again. One line per event on stdout, where a monitor sees it, and it says which of the two happened.
-        const taken = await handOver(deps, replies, i, rts).catch((e) => {
-          note(config.stateDir, `hand-over failed: ${String(e)}`, "telegram");
-          console.log(`WARN telegram ${i.updateId} hand-over failed: ${String(e)}`.slice(0, 300));
-          return undefined;
-        });
-        if (taken === undefined) {
+        // Two different events, deliberately told apart: `thrown` means the hand-over raised, `refused` means it ran and
+        // said no (the pane held a draft, or there was no session log). Both leave the owner with silence — the offset has
+        // already advanced, so the message never comes again — so each prints exactly one WARN naming its own cause.
+        // They must not collapse into one `undefined`: a catch that returned undefined fell through to the refusal branch
+        // and printed two lines for one exception, the second naming a cause that had not happened.
+        const outcome: { readonly id?: string } | { readonly thrown: true } | { readonly refused: true } =
+          await handOver(deps, replies, i, rts).then(
+            (id) => (id === undefined ? { refused: true as const } : { id }),
+            (e: unknown): { thrown: true } => {
+              note(config.stateDir, `hand-over failed: ${String(e)}`, "telegram");
+              console.log(`WARN telegram ${i.updateId} hand-over failed: ${String(e)}`.slice(0, 300));
+              return { thrown: true };
+            },
+          );
+        if ("refused" in outcome) {
           note(config.stateDir, `the pane refused ${i.updateId}; not handed over`, "telegram");
           console.log(
             `WARN telegram ${i.updateId} was not handed over (pane busy or no session log); it will not be retried`.slice(
@@ -169,7 +176,8 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
         // Only a one-shot pass drains, so only it needs the ids; a daemon would grow this set forever.
         // The room travels with the id: another chat's same-numbered message must never satisfy this. `messageId` is
         // what `keyOf` builds from, and the pending entry keeps the chat as a string, so both sides match.
-        if (taken !== undefined && oneShot) owed.add(keyOf({ channel: String(i.chat), messageId: taken }));
+        if ("id" in outcome && outcome.id !== undefined && oneShot)
+          owed.add(keyOf({ channel: String(i.chat), messageId: outcome.id }));
       });
     },
     (m) => console.log(`WARN ${m}`.slice(0, 300)),
