@@ -6,15 +6,15 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>/Users/jib/.local/bin/devin-herdr</string>
+    <string>__HOME__/.local/bin/devin-herdr</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>/Users/jib/.local/bin:/Users/jib/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-    <key>HOME</key><string>/Users/jib</string>
+    <key>PATH</key><string>__HOME__/.local/bin:__HOME__/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>__HOME__</string>
   </dict>
   <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>/Users/jib/.local/state/devin-herdr.log</string>
-  <key>StandardErrorPath</key><string>/Users/jib/.local/state/devin-herdr.err.log</string>
+  <key>StandardOutPath</key><string>__HOME__/.local/state/devin-herdr.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/.local/state/devin-herdr.err.log</string>
 </dict>
 </plist>

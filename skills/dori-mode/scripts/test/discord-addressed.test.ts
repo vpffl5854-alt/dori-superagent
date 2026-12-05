@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { addressedElsewhere } from "../src/messenger/discord-bot-replies.ts";
 
 const msg = (text: string, more: { mentions?: string[]; replyToAuthor?: string } = {}) => ({
-  author: "sseritwo_51107",
+  author: "room-owner",
   text,
   ...more,
 });
@@ -21,5 +21,5 @@ test("도리를 같이 부르거나 도리 글에 답장하면 답한다", () =>
 
 test("아무도 지정 안 한 글, 자기 글에 단 답장은 지정으로 보지 않는다", () => {
   expect(addressedElsewhere(msg("오늘 뭐 할까"))).toBe(false);
-  expect(addressedElsewhere(msg("덧붙임", { replyToAuthor: "sseritwo_51107" }))).toBe(false);
+  expect(addressedElsewhere(msg("덧붙임", { replyToAuthor: "room-owner" }))).toBe(false);
 });

@@ -1,0 +1,93 @@
+#!/bin/bash
+# Renders the launchd plists in this folder for one machine, so the repository itself never names a home directory.
+#
+# launchd does not expand `~` or `$HOME` in a plist, so the templates here carry `__HOME__` and this step writes the real
+# path in its place. It never boots, kickstarts or otherwise touches a running job: it only writes files. Every template
+# is rendered and checked first; if any of them fails, nothing is written, so a broken plist is never half-installed.
+#
+#   ops/host/install-host              render into ~/Library/LaunchAgents
+#   ops/host/install-host --dir DIR    render into DIR (a scratch folder, a backup, another machine's staging dir)
+#   ops/host/install-host --check      render nothing; verify every template renders cleanly and report which installed
+#                                      copies differ from the template. Exits 1 on a difference, so a boot check can ask.
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TARGET="$HOME/Library/LaunchAgents"
+MODE="render"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) MODE="check" ;;
+    --dir)
+      [ $# -ge 2 ] || { echo "install-host: --dir needs a folder" >&2; exit 2; }
+      TARGET="$2"
+      shift
+      ;;
+    -h | --help)
+      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "install-host: unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+home="${HOME:-}"
+[ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
+# A home directory with a space or an XML metacharacter must not produce a plist launchd reads as something else.
+case "$home" in
+  *"&"* | *"<"* | *">"* | *'"'*)
+    echo "install-host: HOME contains a character a plist cannot carry: $home" >&2
+    exit 1
+    ;;
+esac
+
+plists=$(cd "$HERE" && ls *.plist 2>/dev/null) || plists=""
+[ -n "$plists" ] || { echo "install-host: no plists in $HERE" >&2; exit 1; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/dori-plists.XXXXXX") || { echo "install-host: no scratch folder" >&2; exit 1; }
+trap 'rm -rf "$work"' EXIT
+
+# Render and check every template before touching TARGET: a template that renders empty, keeps its token, or fails the
+# plist lint leaves the installed jobs as they are instead of replacing one with something launchd cannot read.
+rendered=0
+for name in $plists; do
+  out="$work/$name"
+  if grep -q "__HOME__" "$HERE/$name"; then
+    sed "s|__HOME__|$home|g" "$HERE/$name" >"$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
+  else
+    cp "$HERE/$name" "$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
+  fi
+  [ -s "$out" ] || { echo "install-host: $name rendered empty" >&2; exit 1; }
+  if grep -q "__HOME__" "$out"; then
+    echo "install-host: $name still holds __HOME__ after rendering" >&2
+    exit 1
+  fi
+  if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$out" >/dev/null 2>&1; then
+    echo "install-host: $name is not a valid plist" >&2
+    exit 1
+  fi
+  rendered=$((rendered + 1))
+done
+
+if [ "$MODE" = "check" ]; then
+  stale=0
+  for name in $plists; do
+    if [ -f "$TARGET/$name" ] && ! diff -q "$work/$name" "$TARGET/$name" >/dev/null 2>&1; then
+      echo "PLIST_STALE $name ($TARGET/$name differs from the template)"
+      stale=$((stale + 1))
+    fi
+  done
+  [ "$stale" -eq 0 ] || exit 1
+  echo "PLIST_TEMPLATES_OK $rendered templates render cleanly for HOME=$home"
+  exit 0
+fi
+
+mkdir -p "$TARGET" || exit 1
+for name in $plists; do
+  cp "$work/$name" "$TARGET/$name" || { echo "install-host: could not write $TARGET/$name" >&2; exit 1; }
+  echo "PLIST_WROTE $TARGET/$name"
+done
