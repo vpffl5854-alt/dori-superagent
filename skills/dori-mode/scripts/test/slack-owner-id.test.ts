@@ -4,7 +4,7 @@
  */
 import { expect, test } from "bun:test";
 
-import { ownerFrom } from "../src/messenger/slack-identity.ts";
+import { ownerFrom, requireOwner } from "../src/messenger/slack-identity.ts";
 
 const capture = (raw: string | undefined) => {
   const said: string[] = [];
@@ -56,4 +56,15 @@ test("a malformed id refuses every message, and the value is not echoed", () => 
   expect(said[0]).toContain("refusing every message");
   // A mispasted token must never reach the lead pane's transcript.
   expect(said[0]).not.toContain("SECRET");
+});
+
+// The receiver itself must not start without a valid id: a running receiver either takes nothing (confusing silence) or
+// takes everything (any workspace member prompting an agent that holds tools). Telegram's gate is fatal too.
+test("requireOwner refuses to start without a valid owner id", () => {
+  const stop = (m: string): never => {
+    throw new Error(m);
+  };
+  expect(() => requireOwner(undefined, stop)).toThrow(/refusing to start/);
+  expect(() => requireOwner("xoxp-SECRET", stop)).toThrow(/refusing to start/);
+  expect(requireOwner("U0AB12CD3", stop)).toEqual({ ownerId: "U0AB12CD3" });
 });

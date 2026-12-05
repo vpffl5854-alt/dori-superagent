@@ -29,10 +29,24 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
  *
  * `refuseAll` is the fail-closed half. Returning `{}` for a malformed id used to open the gate instead of closing it —
  * `ownerId === undefined` means "no filter", so a typo handed every member's message to an agent that holds tools while
- * the warning claimed the opposite. Both failure shapes now refuse every message, and the value is never echoed: a
- * mispasted token there would land in the lead pane's transcript.
+ * the warning claimed the opposite. Every failure shape refuses every message, and the value is never echoed: a mispasted
+ * token there would land in the lead pane's transcript.
  */
 export type OwnerGate = { readonly ownerId?: string; readonly refuseAll?: true };
+
+/**
+ * The gate a receiver starts with: a missing or malformed id is fatal, the way Telegram's owner id is. A receiver that
+ * runs without one either takes nothing (confusing silence) or takes everything (a prompt-injection surface from any
+ * workspace member into an agent that holds tools). Refusing to start is the only answer that cannot be misread.
+ */
+export const requireOwner = (raw: string | undefined, die: (message: string) => never): OwnerGate => {
+  const gate = ownerFrom(raw);
+  if (gate.refuseAll === true)
+    return die(
+      "DORI_SLACK_OWNER_ID is not set to a Slack user id (U… / W…) — refusing to start; see references/setup.md",
+    );
+  return gate;
+};
 
 export const ownerFrom = (raw: string | undefined): OwnerGate => {
   const id = raw?.trim() ?? "";
