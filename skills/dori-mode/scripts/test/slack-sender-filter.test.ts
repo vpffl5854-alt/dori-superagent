@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runSlackInbound } from "../src/cli-slack.ts";
+import { ownerFrom } from "../src/messenger/slack-identity.ts";
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import { thisBootAtMs } from "../src/messenger/session-log.ts";
@@ -19,7 +20,7 @@ const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: J
 const CWD = "/Users/jib/.dori-superagent";
 const LEAD = "t99";
 const CHANNEL = "C1";
-const OWNER = "U_OWNER";
+const OWNER = "U0OWNER01";
 
 const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "slack-sender-"));
@@ -113,7 +114,7 @@ const runWith = async (stateDir: string, reply: Record<string, unknown>, ownerId
       rts: paneAccepts(delivered),
       pollMs: 2,
       until,
-      ...(ownerId === undefined ? {} : { ownerId }),
+      ownerGate: ownerFrom(ownerId),
       log: (line) => logged.push(line),
       print: () => {},
       env: {},
@@ -164,7 +165,7 @@ test("the owner's own post is handed to the pane", () =>
 // An unset owner id is an ordinary first-run state, and it must not open the bot loop: a bot's post is still held back,
 // because that post is the door the loop comes through. A person's post is still taken, so the receiver is usable before
 // the id is configured.
-test("with no owner id set, another bot's post is still never handed over", () =>
+test("with no owner id set, another bot's post is never handed over either", () =>
   withState(async (stateDir) => {
     const { delivered, logged } = await runWith(
       stateDir,
@@ -175,13 +176,12 @@ test("with no owner id set, another bot's post is still never handed over", () =
     expect(delivered).toEqual([]);
   }));
 
-test("with no owner id set, a person's post is still handed over", () =>
+test("with no owner id set, even a person's post is not handed over", () =>
   withState(async (stateDir) => {
     const { delivered } = await runWith(
       stateDir,
       { ts: "100.6", thread_ts: "100.1", user: "U_SOMEONE", text: "빌드 다시 돌려봐" },
       undefined,
     );
-    expect(delivered).toHaveLength(1);
-    expect(delivered[0]).toContain("msg=100.6");
+    expect(delivered).toEqual([]);
   }));

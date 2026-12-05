@@ -23,31 +23,41 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
   !(self.selfBotId && m.bot_id === self.selfBotId) &&
   !(self.selfAppId && (m.app_id === self.selfAppId || m.bot_profile?.app_id === self.selfAppId));
 
-/** auth.test identifies the bot; bots.info optionally adds self-app exclusion. */
 /**
- * The owner's Slack id, or nothing. A Slack user id is `U…` and a bot id `B…`, both uppercase alphanumerics; whitespace
- * from a copied `.env` line is trimmed rather than silently dropping every message.
+ * The owner's Slack id, or a refusal. A Slack user id is `U…`, a workspace `W…`; whitespace from a copied `.env` line is
+ * trimmed rather than silently dropping every message.
  *
- * An unset value is the dangerous case, not the malformed one: with no id the receiver hands every member's message to
- * an agent that holds tools, so the operator is told once, by name, instead of discovering it from behaviour.
+ * `refuseAll` is the fail-closed half. Returning `{}` for a malformed id used to open the gate instead of closing it —
+ * `ownerId === undefined` means "no filter", so a typo handed every member's message to an agent that holds tools while
+ * the warning claimed the opposite. Both failure shapes now refuse every message, and the value is never echoed: a
+ * mispasted token there would land in the lead pane's transcript.
  */
-export const ownerFrom = (raw: string | undefined): { ownerId?: string } => {
+export type OwnerGate = { readonly ownerId?: string; readonly refuseAll?: true };
+
+export const ownerFrom = (raw: string | undefined): OwnerGate => {
   const id = raw?.trim() ?? "";
   if (id === "") {
     console.log(
-      "WARN DORI_SLACK_OWNER_ID is not set: every member's message in a watched thread is handed to the lead pane",
+      "WARN DORI_SLACK_OWNER_ID is not set: refusing every Slack message (set it to your U… id to receive them)".slice(
+        0,
+        300,
+      ),
     );
-    return {};
+    return { refuseAll: true };
   }
   if (!/^[UW][A-Z0-9]+$/.test(id)) {
     console.log(
-      `WARN DORI_SLACK_OWNER_ID=${JSON.stringify(id)} is not a Slack user id (U… / W…): every message is refused`,
+      `WARN DORI_SLACK_OWNER_ID does not look like a Slack id (U… / W…): refusing every message (value not shown, ${id.length} chars)`.slice(
+        0,
+        300,
+      ),
     );
-    return {};
+    return { refuseAll: true };
   }
   return { ownerId: id };
 };
 
+/** auth.test identifies the bot; bots.info optionally adds self-app exclusion. */
 export const slackIdentity = async (slack: Slack, warn: (message: string) => void): Promise<SlackIdentity> => {
   const auth = await slack.call("auth.test", {});
   const selfUserId = auth["user_id"];

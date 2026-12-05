@@ -41,7 +41,8 @@ test("the inbound log creates its directory and appends one line per message", (
     expect(written.split("\n").filter(Boolean)).toHaveLength(2);
   }));
 
-test("an unwritable log warns once and keeps the receiver alive", () =>
+// A root runner ignores the mode bits, so the append would succeed and the assertion would fail for the environment.
+test.skipIf(process.getuid?.() === 0)("an unwritable log warns once and keeps the receiver alive", () =>
   withHome(async (home) => {
     const stateDir = stateIn(home);
     // A read-only logs directory makes every append fail. (A directory in the file's place does not: appendFileSync on a
@@ -64,4 +65,5 @@ test("an unwritable log warns once and keeps the receiver alive", () =>
     } finally {
       chmodSync(logs, 0o755);
     }
-  }));
+  }),
+);

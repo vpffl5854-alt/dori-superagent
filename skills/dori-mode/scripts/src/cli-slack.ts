@@ -12,11 +12,11 @@ import { forPane } from "./messenger/channel.ts";
 import { addHandled, readHandled } from "./messenger/handled-set.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
-import { startReplyLoop } from "./messenger/reply-loop.ts";
-import { note, pendingPath, readPending } from "./messenger/room-state.ts";
+import { keyOf, startReplyLoop } from "./messenger/reply-loop.ts";
+import { note, pendingPath, readPendingStrict } from "./messenger/room-state.ts";
 import { Slack, type SlackAuth } from "./messenger/slack.ts";
 import { slackChannel } from "./messenger/slack-channel.ts";
-import { slackIdentity } from "./messenger/slack-identity.ts";
+import { type OwnerGate, slackIdentity } from "./messenger/slack-identity.ts";
 import { type Inbound, pollSlackInbound } from "./messenger/slack-inbound.ts";
 import type { ThreadLedger } from "./messenger/thread-ledger.ts";
 import { adaptSlack } from "./messenger/unified.ts";
@@ -44,8 +44,8 @@ export type SlackInboundDeps = {
   readonly log?: (line: string) => void;
   readonly print?: (line: string) => void;
   readonly handled?: Set<string>;
-  /** The owner's Slack user id: only that person's messages are requests. Others are logged, never answered. */
-  readonly ownerId?: string;
+  /** The owner's Slack user id plus the fail-closed flag: only that person's messages are requests. */
+  readonly ownerGate?: OwnerGate;
   /**
    * Ends the watcher from outside, the way a signal would: resolved means stop after the current pass. A test drives
    * this instead of throwing out of the loop, which left the reply loop running behind the process.
@@ -98,8 +98,19 @@ const drain = async (deps: SlackInboundDeps, owed: Set<string>, boundMs: number)
   const path = pendingPath(deps.config.stateDir, "slack");
   const mine = new Set(owed);
   owed.clear();
+  let unreadable = 0;
   while (deps.clock.now() - started < boundMs) {
-    if (!readPending(path).some((p) => mine.has(p.messageId))) return;
+    const pending = readPendingStrict(path);
+    // The reply loop rewrites this file after every batch, so one unlucky read is not "nothing owed": it would end a
+    // one-shot pass before its answer is posted.
+    if (pending === undefined) {
+      if (++unreadable > 3) return;
+      await deps.clock.sleep(deps.pollMs ?? 1_500);
+      continue;
+    }
+    unreadable = 0;
+    // `keyOf` carries the channel: another channel's same-numbered entry must not satisfy this wait.
+    if (!pending.some((p) => mine.has(keyOf(p)))) return;
     await deps.clock.sleep(deps.pollMs ?? 1_500);
   }
 };
@@ -141,7 +152,7 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   const owed = new Set<string>();
   const bound = pollMs * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
   const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
-  const ownerId = deps.ownerId;
+  const gate = deps.ownerGate ?? {};
   let stopped = false;
   void deps.until?.then(() => {
     stopped = true;
@@ -157,32 +168,41 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
             continue;
           }
           log(line);
-          // Only the owner's own messages are requests. Another bot's post that is handed over gets answered, that answer is
-          // received again, and two bots answer each other forever (2026-11-17 상디, 2026-12-05). Their words are still
-          // logged, so the lead can read the room without answering it.
-          if (i.bot === true || (ownerId !== undefined && i.user !== ownerId)) continue;
-          chain = chain.then(async () => {
-            const taken = await handOver(deps, replies, i, rts).catch((e) => {
-              note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
-              return undefined;
-            });
-            // A refused hand-over (a draft in the pane, no agent) is an ordinary state, and the poll has already advanced
-            // the ledger: without this the message would reach nobody at all. The line is printed ONCE and then recorded
-            // like a taken message, for both sources: the lead can still answer it with `dori send`, and the room is not
-            // re-printed every minute until Slack stops calling it unread.
-            if (taken === undefined) {
-              if (!handled.has(`${i.channel}:${i.ts}`)) {
-                print(line);
-                handled.add(`${i.channel}:${i.ts}`);
-                addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
-              }
-            } else {
-              owed.add(taken);
-              // Persisted so the next pass, and a restarted receiver, do not hand the same message over again.
+          // Only the owner's own messages are requests: another bot's post that is handed over gets answered, that answer is
+          // received again, and two bots answer each other forever (2026-11-17 상디). `refuseAll` is a malformed or unset
+          // owner id: take nothing rather than everything. Each logged-and-refused message is recorded as handled, so a room
+          // the receiver is not answering is logged once per message, not once per poll.
+          if (gate.refuseAll === true || i.bot === true || (gate.ownerId !== undefined && i.user !== gate.ownerId)) {
+            if (!handled.has(`${i.channel}:${i.ts}`)) {
               handled.add(`${i.channel}:${i.ts}`);
               addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
             }
-          });
+            continue;
+          }
+          chain = chain
+            .then(async () => {
+              const taken = await handOver(deps, replies, i, rts).catch((e) => {
+                note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
+                return undefined;
+              });
+              // A refused hand-over (a draft in the pane, no agent) is an ordinary state, and the poll has already advanced
+              // the ledger: without this the message would reach nobody at all. The line is printed ONCE and then recorded
+              // like a taken message, for both sources: the lead can still answer it with `dori send`, and the room is not
+              // re-printed every minute until Slack stops calling it unread.
+              if (taken === undefined) {
+                if (!handled.has(`${i.channel}:${i.ts}`)) {
+                  print(line);
+                  handled.add(`${i.channel}:${i.ts}`);
+                  addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
+                }
+              } else {
+                owed.add(keyOf({ channel: String(i.channel), messageId: taken }));
+                // Persisted so the next pass, and a restarted receiver, do not hand the same message over again.
+                handled.add(`${i.channel}:${i.ts}`);
+                addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
+              }
+            })
+            .catch((e) => note(config.stateDir, `hand-over chain failed: ${String(e)}`, "slack"));
         }
         await chain;
         await drain(deps, owed, bound);

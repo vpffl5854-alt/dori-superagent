@@ -194,7 +194,7 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
       run,
       ledger: new ThreadLedger(`${config.stateDir}/slack-threads.json`),
       log: slackInboundLog(config),
-      ...ownerFrom(process.env["DORI_SLACK_OWNER_ID"]),
+      ownerGate: ownerFrom(process.env["DORI_SLACK_OWNER_ID"]),
       env: process.env,
       die,
     },

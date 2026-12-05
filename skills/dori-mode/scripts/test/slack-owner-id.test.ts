@@ -34,24 +34,26 @@ test("a workspace id (W…) is accepted too", () => {
   expect(capture("W0AB12CD3").result).toEqual({ ownerId: "W0AB12CD3" });
 });
 
-test("an unset id warns by name, because every member's message would reach the pane", () => {
+test("an unset id refuses every message and names the variable", () => {
   const { result, said } = capture(undefined);
-  expect(result).toEqual({});
+  expect(result).toEqual({ refuseAll: true });
   expect(said).toHaveLength(1);
   expect(said[0]).toContain("DORI_SLACK_OWNER_ID");
-  expect(said[0]).toContain("every member");
+  expect(said[0]).toContain("refusing every Slack message");
 });
 
 test("a blank id is treated as unset, not as a filter that drops everyone", () => {
   const { result, said } = capture("   ");
-  expect(result).toEqual({});
+  expect(result).toEqual({ refuseAll: true });
   expect(said).toHaveLength(1);
   expect(said[0]).toContain("DORI_SLACK_OWNER_ID");
 });
 
-test("a malformed id warns that every message is refused", () => {
-  const { result, said } = capture("owner@example.com");
-  expect(result).toEqual({});
+test("a malformed id refuses every message, and the value is not echoed", () => {
+  const { result, said } = capture("xoxp-SECRET-TOKEN");
+  expect(result).toEqual({ refuseAll: true });
   expect(said).toHaveLength(1);
-  expect(said[0]).toContain("every message is refused");
+  expect(said[0]).toContain("refusing every message");
+  // A mispasted token must never reach the lead pane's transcript.
+  expect(said[0]).not.toContain("SECRET");
 });
