@@ -80,18 +80,39 @@ test("an answer past the body limit is posted in parts, one command each", async
   expect(calls[0]?.[3]).toContain("…(이어서)");
 });
 
-test("a send cut off by its budget tells the room the post is unconfirmed, since it may have landed", async () => {
+/** A runner whose first call (the answer) ends with `first`, and every later call (the notice) succeeds. */
+const failingOnce = (first: Ran) => {
   const calls: string[][] = [];
   const run: Runner = async (argv): Promise<Ran> => {
     calls.push([...argv]);
-    return calls.length === 1
-      ? { code: 124, out: "", err: "killed by SIGKILL (timeout)" }
-      : { code: 0, out: "", err: "" };
+    return calls.length === 1 ? first : { code: 0, out: "", err: "" };
   };
-  const channel = doritalkChannel({ say: "/bin/doritalk-say", run });
-  await expect(channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", true)).rejects.toThrow(
-    /\(124\)/,
+  return { calls, channel: doritalkChannel({ say: "/bin/doritalk-say", run }) };
+};
+
+const notice = async (first: Ran, isFirstPart = true): Promise<string> => {
+  const { calls, channel } = failingOnce(first);
+  await expect(
+    channel.post({ platform: "doritalk", room: "m_dori", messageId: "88" }, "답", isFirstPart),
+  ).rejects.toThrow(new RegExp(`\\(${first.code}\\)`));
+  return calls[1]?.[3] ?? "";
+};
+
+test("a send that may have reached the hub is reported as unconfirmed, a definite failure as failed", async () => {
+  // The runner's budget kill, and the shipped script's own curl bounds: 28 timed out, 52/56 failed after the body went out.
+  expect(await notice({ code: 124, out: "", err: "killed by SIGKILL (timeout)" })).toContain(
+    "올렸는지 확인하지 못했어요 (보내기 시간 초과)",
   );
-  expect(calls[1]?.[3]).toContain("올라갔는지 확인하지 못했어요");
-  expect(calls[1]?.[3]).not.toContain("올리지 못했어요");
+  for (const code of [28, 52, 56])
+    expect(await notice({ code, out: "", err: "" })).toContain(
+      `올렸는지 확인하지 못했어요 (허브 응답 없음, curl 종료 ${code})`,
+    );
+  // A signal that is not the budget is not called a timeout.
+  expect(await notice({ code: 124, out: "", err: "killed by SIGTERM" })).toContain("보내기가 중간에 끊김");
+  // Refused connection, HTTP error: the answer did not land.
+  for (const code of [7, 22]) expect(await notice({ code, out: "", err: "" })).toContain("올리지 못했어요");
+});
+
+test("a later part that fails says the earlier parts are already in the room", async () => {
+  expect(await notice({ code: 22, out: "", err: "" }, false)).toContain("뒷부분을 (앞부분은 올라갔어요)");
 });
