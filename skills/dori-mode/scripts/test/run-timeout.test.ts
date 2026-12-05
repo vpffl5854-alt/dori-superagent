@@ -10,26 +10,22 @@ import { run } from "../src/run.ts";
 import { withState } from "./channel-fakes.ts";
 import { killGrandchild } from "./run-fixtures.ts";
 
-test(
-  "a command whose forked grandchild holds the pipes still returns at its budget, with the output it wrote",
-  () =>
-    withState(async (stateDir) => {
-      // Inline `bash -c`, not a fresh script file: macOS scans a new executable on first run, which can eat a short
-      // budget before the first line is printed.
-      const pidFile = join(stateDir, "grandchild.pid");
-      try {
-        const r = await run(["/bin/bash", "-c", `echo 렌더 시작; sleep 30 & echo $! > ${pidFile}; wait`], {
-          timeoutMs: 1_000,
-        });
-        expect(r.code).toBe(124);
-        expect(r.err).toMatch(/killed by SIGKILL \(timeout\)/);
-        expect(r.out).toBe("렌더 시작");
-      } finally {
-        killGrandchild(pidFile);
-      }
-    }),
-  5_000,
-);
+test("a command whose forked grandchild holds the pipes still returns at its budget, with the output it wrote", () =>
+  withState(async (stateDir) => {
+    // Inline `bash -c`, not a fresh script file: macOS scans a new executable on first run, which can eat a short
+    // budget before the first line is printed.
+    const pidFile = join(stateDir, "grandchild.pid");
+    try {
+      const r = await run(["/bin/bash", "-c", `echo 렌더 시작; sleep 30 & echo $! > ${pidFile}; wait`], {
+        timeoutMs: 1_000,
+      });
+      expect(r.code).toBe(124);
+      expect(r.err).toMatch(/killed by SIGKILL \(timeout\)/);
+      expect(r.out).toBe("렌더 시작");
+    } finally {
+      killGrandchild(pidFile);
+    }
+  }));
 
 test("a command that exits normally returns its output trimmed, or untouched with preserveOutput", async () => {
   const trimmed = await run(["/bin/sh", "-c", "printf '  답\\n\\n'; printf 'warn\\n' >&2"]);
