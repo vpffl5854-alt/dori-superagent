@@ -7,7 +7,7 @@
  * print together, so the contract "printed, never handed over" would read as satisfied while the owner's edit vanished
  * without a trace; the INBOUND line is the only place an edit is seen.
  */
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -40,19 +40,6 @@ const edited = (updateId: number, messageId: number, text: string) => ({
   },
 });
 
-/** The run's own output, captured the way `telegram-handover-warn.test.ts` captures its WARNs. */
-const capturing = () => {
-  const said: string[] = [];
-  const original = console.log;
-  console.log = (line: string) => said.push(String(line));
-  const restore = () => {
-    console.log = original;
-  };
-  /** The INBOUND lines for the edit, after the capture is restored: the run must print them before it is awaited. */
-  const inboundEdits = () => said.filter((l) => l.includes("INBOUND edit:"));
-  return { restore, inboundEdits };
-};
-
 const pendingEntry = (sessionLog: string, messageId: string, offset: number): Pending => ({
   channel: String(CHAT),
   messageId,
@@ -62,13 +49,26 @@ const pendingEntry = (sessionLog: string, messageId: string, offset: number): Pe
   text: "빌드 다시 돌려봐",
 });
 
-test("an edit of a message already answered is printed and never handed over", () =>
-  withState(async (stateDir) => {
-    const sessionLog = paneSession(join(stateDir, "sessions"));
-    const delivered: string[] = [];
-    const { http } = recorder([edited(701, 300, "빌드 다시 돌려봐 (고침)")]);
+/** Capture, one-shot run, restore, then the edit's own INBOUND line: the spy never outlives `run`. */
+const printedEditLine = async (run: () => Promise<void>): Promise<string> => {
+  const said: string[] = [];
+  const spy = spyOn(console, "log").mockImplementation((line: unknown) => {
+    said.push(String(line));
+  });
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
+  const printed = said.filter((l) => l.startsWith("INBOUND edit:"));
+  expect(printed).toHaveLength(1);
+  return printed[0] as string;
+};
+
+const oneShot =
+  (stateDir: string, http: ReturnType<typeof recorder>["http"], sessionLog: string, delivered: string[]) =>
+  async (): Promise<void> => {
     const { finished, settle } = crashFails();
-    const said = capturing();
     void runTelegramInbound(
       {
         config: config(stateDir),
@@ -83,15 +83,19 @@ test("an edit of a message already answered is printed and never handed over", (
         },
       },
       0,
-    )
-      .catch(settle)
-      .finally(said.restore);
+    ).catch(settle);
     await Promise.race([offsetSaved(stateDir), finished]);
+  };
 
-    const printed = said.inboundEdits();
-    expect(printed).toHaveLength(1);
-    expect(printed[0]).toContain(`edit:topic ${CHAT} ${TOPIC}`);
-    expect(printed[0]).toContain("mid=300");
+test("an edit of a message already answered is printed and never handed over", () =>
+  withState(async (stateDir) => {
+    const sessionLog = paneSession(join(stateDir, "sessions"));
+    const delivered: string[] = [];
+    const { http } = recorder([edited(701, 300, "빌드 다시 돌려봐 (고침)")]);
+    const line = await printedEditLine(oneShot(stateDir, http, sessionLog, delivered));
+
+    expect(line).toContain(`INBOUND edit:topic ${CHAT} ${TOPIC}`);
+    expect(line).toContain("mid=300");
     expect(delivered).toEqual([]);
   }));
 
@@ -101,30 +105,9 @@ test("an edit of a message still waiting for its answer is not handed over eithe
     writeFileSync(join(stateDir, "telegram-reply-pending.json"), JSON.stringify([pendingEntry(sessionLog, "300", 0)]));
     const delivered: string[] = [];
     const { http } = recorder([edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로")]);
-    const { finished, settle } = crashFails();
-    const said = capturing();
-    void runTelegramInbound(
-      {
-        config: config(stateDir),
-        http,
-        clock: { now: () => Date.now(), sleep: async (ms) => void (await Bun.sleep(Math.min(ms, 5))) },
-        run: noRunner,
-        env: telegramEnv(),
-        rts: paneRuntime(sessionLog, delivered),
-        pollMs: 5,
-        die: (m: string) => {
-          throw new Error(m);
-        },
-      },
-      0,
-    )
-      .catch(settle)
-      .finally(said.restore);
-    await Promise.race([offsetSaved(stateDir), finished]);
+    const line = await printedEditLine(oneShot(stateDir, http, sessionLog, delivered));
 
-    const printed = said.inboundEdits();
-    expect(printed).toHaveLength(1);
-    expect(printed[0]).toContain(`edit:topic ${CHAT} ${TOPIC}`);
-    expect(printed[0]).toContain("mid=300");
+    expect(line).toContain(`INBOUND edit:topic ${CHAT} ${TOPIC}`);
+    expect(line).toContain("mid=300");
     expect(delivered).toEqual([]);
   }));
