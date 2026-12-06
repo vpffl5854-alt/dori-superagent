@@ -143,8 +143,27 @@ test("a rollback whose old packages will not install keeps its mark, so the next
 
 test("the area patterns: every 맥손 module and 도리톡 path is covered", async () => {
   const { requiredScenarios } = await import("../src/deploy-areas.ts");
-  for (const f of ["src/mac-goal.ts", "src/cli-mac.ts", "src/mac.ts", "src/mac-web.ts"])
+  for (const f of [
+    "src/mac-goal.ts",
+    "src/cli-mac.ts",
+    "src/mac.ts",
+    "src/mac-web.ts",
+    "src/deploy-restart.ts",
+    "src/cli-eval.ts",
+  ])
     expect(requiredScenarios([`skills/dori-mode/scripts/${f}`]).has("맥손 머리")).toBe(true);
   expect(requiredScenarios(["skills/dori-mode/scripts/src/machine.ts"]).has("맥손 머리")).toBe(false);
   expect(requiredScenarios(["skills/dori-mode/scripts/src/messenger/doritalk-channel.ts"]).has("도리톡")).toBe(true);
+});
+
+test("--force never keeps code whose services did not come back or whose check crashed", async () => {
+  expect((await go(rig({ stuck: ["com.dori.duty"] }), true)).outcome).toBe("rolled-back");
+  const r = rig();
+  const deps = {
+    ...r.deps,
+    evaluate: async () => {
+      throw new Error("boom");
+    },
+  };
+  expect((await deploy(deps, { remote: "mine", branch: "main", force: true })).outcome).toBe("rolled-back");
 });
