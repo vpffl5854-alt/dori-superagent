@@ -5,7 +5,7 @@
  * branch moves on (or `--force`), so the next deploy does not bounce the same broken code in and out.
  */
 import { requiredScenarios } from "./deploy-areas.ts";
-import { rev, unsafe } from "./deploy-checks.ts";
+import { finishRollback, rev, unsafe } from "./deploy-checks.ts";
 import { type EvalResult, evalLine } from "./live-eval.ts";
 import type { Ran } from "./run.ts";
 
@@ -91,15 +91,7 @@ export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployRes
 const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
   const head = await rev(d, "HEAD");
   // A rollback that died after its reset left the old code checked out but the services on the failed code.
-  const rb = d.state.read(ROLLBACK)?.split(" ");
-  if (rb?.length === 2 && rb[0] === head && !(await unsafe(d, o.branch))) {
-    await d.install();
-    const again = await d.restart();
-    d.state.write(ROLLBACK, "");
-    await d.tell(
-      `[배포] 끊겼던 되돌리기를 마쳤어요: 서비스를 ${short(head)} 로 다시 띄움${again.length ? ` (못 띄움: ${again.join(", ")})` : ""}`,
-    );
-  }
+  await finishRollback(d, head, o.branch, ROLLBACK);
   const pending = d.state.read(PENDING)?.split(" ");
   // The live checkout must sit on the deploy branch with no tracked edits: a merge would move another branch, and a
   // rollback would throw the edits away. Refuse and say why instead, naming untested code if a dead run left some.

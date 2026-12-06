@@ -167,3 +167,19 @@ test("--force never keeps code whose services did not come back or whose check c
   };
   expect((await deploy(deps, { remote: "mine", branch: "main", force: true })).outcome).toBe("rolled-back");
 });
+
+test("an interrupted rollback whose old code will not come back keeps its mark and says so", async () => {
+  const r = rig({ tip: OLD, installFails: "old lock" });
+  r.state.set("deploy-rollback", `${OLD} ${NEW}`);
+  await go(r);
+  expect(r.state.get("deploy-rollback")).toBe(`${OLD} ${NEW}`);
+  expect(r.told[0]).toContain("마치지 못했어요");
+});
+
+test("the fixer opens its PRs on, and the deploy watches, the same branch: deployBranch", async () => {
+  const { cfgOf } = await import("../src/fixer-places.ts");
+  const { defaultConfig } = await import("../src/config.ts");
+  const c = { ...defaultConfig("/tmp/x"), deployBranch: "main", liveRepo: "/live", incidents: { harness: ["d"] } };
+  expect(cfgOf(c as never).branch).toBe("main");
+  expect(cfgOf(c as never).live).toBe("/live");
+});
