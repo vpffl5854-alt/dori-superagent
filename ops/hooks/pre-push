@@ -6,9 +6,9 @@
 # while any review runs NO lane pushes ("#19 재리뷰가 도는 동안에는 #18 브랜치도 push 하지 마라"). A push during that
 # window either moves the reviewed head or changes what he is looking at.
 #
-# The body lives here, in the repository, and ops/hooks/install-hooks puts it at .git/hooks/pre-push. The earlier copy
-# lived only in .git/hooks, which is outside version control: a re-clone, another clone or another machine had no guard
-# at all, even though the review ran there too.
+# The body lives here, in the repository, and ops/hooks/install-hooks puts it at .git/hooks/pre-push of every repository
+# it is run in: the install clone, and the liveRepo the lanes push from. The earlier copy lived only in one .git/hooks,
+# which is outside version control: a re-clone, another clone or another machine had no guard at all.
 #
 # DORI_ALLOW_PUSH_DURING_REVIEW=1 overrides this when the operator knows the review is already spent. The override is
 # never silent: it says on stderr that it fired, so a habit of passing it stays visible instead of quietly disabling
@@ -18,36 +18,52 @@ if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then
   exit 0
 fi
 
-# A review is any dori invocation whose `review` subcommand follows the script it runs, whatever launched it:
-# `bin/dori` (the dori.js bundle), `bun <repo>/src/cli.ts`, or the global `dori` symlink. Matching the script name
-# alone missed two of those three shapes, so the guard matches argv order instead. -ww because ps truncates long
-# command lines to the terminal width, and a review under an absolute path is exactly that long case.
+# A review is any dori invocation whose `review` subcommand follows a dori entry point: `bin/dori.js` (the bundle),
+# `<repo>/src/cli.ts`, or the global `dori`. Matching the script name alone missed two of those three shapes, so the
+# guard matches argv order instead: an entry-point token, then the first non-option token after it is `review`, and a
+# later argument is the `owner/repo#N` every review names. That keeps `review --help` and prose that merely contains the
+# word from blocking an unrelated push, and it does not matter how the process was launched (`bun`, `bun run`,
+# `bun --smol`, `bunx`, `timeout 600`, a shell wrapper): argv order is the same in all of the shapes the four READMEs
+# name. A wrapper that quotes the whole command as one argument (`sh -c "dori review o/r#1"`) still escapes it.
 #
-# The argv must also carry the `owner/repo#N` every review names: that keeps `dori review --help` and prose that
-# merely contains the word from blocking an unrelated push. The script must be the program itself or follow an
-# interpreter (bun/node/deno), so a command that quotes a review inside another command's argument does not count.
-#
-# A ps that cannot run (a flag dialect it rejects, or no ps on PATH) leaves the guard blind. It still lets the push
-# through, because a guard that blocks every push whenever ps breaks is worse, but it says so on stderr.
+# -ww because ps truncates long command lines to the terminal width, and a review under an absolute path is exactly
+# that long case. A ps that cannot run (a flag dialect it rejects, or no ps on PATH) leaves the guard blind. It still
+# lets the push through, because a guard that blocks every push whenever ps breaks is worse, but it says so on stderr,
+# once per process table (its text is cached in .git/pre-push-ps-warning, so a host where ps never works does not print
+# the same warning on every push and train the operator to ignore it). A cache that cannot be written only brings the
+# warning back on the next push.
 ps_out=$(ps -eo pid=,etime=,args= -ww 2>/dev/null) || {
-  echo "pre-push: could not read the process table; the review guard did not run" >&2
+  cache="$(git rev-parse --git-path pre-push-ps-warning 2>/dev/null)"
+  invalid=$(ps invalid-flag-for-dori-pre-push 2>&1 | sed -e 's/^ps: *//' -e 's/pid [0-9][0-9]*: *//' | head -1)
+  if [ -n "$cache" ] && [ -f "$cache" ] && [ "$(cat "$cache" 2>/dev/null)" = "$invalid" ]; then
+    exit 0
+  fi
+  [ -n "$cache" ] && printf '%s\n' "$invalid" >"$cache" 2>/dev/null
+  echo "pre-push: could not read the process table; the review guard did not run${invalid:+ ($invalid)}" >&2
   exit 0
 }
+# A ps that answers changes nothing about the next push, so the cached warning no longer describes this host.
+rm -f "$(git rev-parse --git-path pre-push-ps-warning 2>/dev/null)" 2>/dev/null
+
 running=$(printf '%s\n' "$ps_out" | awk '
   /[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+/ {
     for (i = 3; i < NF; i++) {
-      if ($i ~ /(^|\/)(cli\.ts|dori\.js|dori)$/ && $(i + 1) == "review" && (i == 3 || $(i - 1) ~ /(^|\/)(bun|node|deno)$/)) { print; exit }
+      if ($i !~ /(^|\/)(cli\.ts|dori\.js|dori)$/) continue
+      j = i + 1
+      while (j <= NF && $j ~ /^-/) j++
+      if ($j == "review") { print; exit }
     }
   }')
 [ -z "$running" ] && exit 0
 
 pid=$(echo "$running" | awk '{print $1}')
 etime=$(echo "$running" | awk '{print $2}')
-pr=$(echo "$running" | grep -oE '#[0-9]+' | head -1)
+# The token the matcher keyed on, so the message names the PR under review and not the first #N on a wrapper's path.
+pr=$(echo "$running" | grep -oE '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+' | head -1)
 
 cat >&2 <<MSG
 
-push blocked: a review is running${pr:+ ($pr)}, pid $pid, ${etime} elapsed.
+push blocked: a review is running (${pr}), pid $pid, ${etime} elapsed.
 
 A review reads the head it started on, and the lead reviews one at a time: a push now either moves that head and throws
 the review away (twice on 2026-12-04), or changes a branch out from under the sequence he is working through. Wait for

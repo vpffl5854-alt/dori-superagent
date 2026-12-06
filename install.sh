@@ -78,9 +78,37 @@ mkdir -p "$HOME/.dori"
 
 # The pre-push guard travels with the code, not just this checkout: .git/hooks is outside version control, so a
 # re-clone, or another clone on another machine, would start with no guard at all. ops/hooks/install-hooks copies it
-# in, and says why if a foreign hook is already there (it leaves that one alone rather than replacing it).
-if [ -x "$src/ops/hooks/install-hooks" ]; then
-  bash "$src/ops/hooks/install-hooks" "$src" || echo "Could not install the pre-push guard; see the line above." >&2
+# in, and says why if a foreign hook is already there (it leaves that one alone rather than replacing it). When
+# config.json already names the liveRepo the lanes push from, that checkout gets the guard too: nothing else ever runs
+# there, and its worktrees push from its .git/hooks.
+live=""
+if [ -f "$HOME/.dori/config.json" ]; then
+  live=$(bun -e 'try { const c = JSON.parse(await Bun.file(process.env.HOME + "/.dori/config.json").text()); if (typeof c.liveRepo === "string") console.log(c.liveRepo) } catch {}' 2>/dev/null || true)
+fi
+if [ ! -x "$src/ops/hooks/install-hooks" ]; then
+  echo "Could not install the pre-push guard: $src/ops/hooks/install-hooks is missing or not executable." >&2
+  exit 1
+fi
+# A liveRepo that is not a git checkout installs into $src and is named, rather than failing an install that otherwise
+# worked.
+roots=("$src")
+if [ -n "$live" ] && [ -e "$live/.git" ]; then roots+=("$live"); fi
+# Foreign hooks are the one failure the installer is meant to report without fixing (it leaves them in place), so that
+# line asks for the manual run below instead. Anything else fails the install.
+if ! hooks_err=$(bash "$src/ops/hooks/install-hooks" "${roots[@]}" 2>&1 >/dev/null); then
+  if printf '%s' "$hooks_err" | grep -q 'is not this guard'; then
+    echo "The pre-push guard was not installed: $hooks_err" >&2
+    echo " A pre-push hook this project did not write is in the way; $src/ops/hooks/install-hooks says so and leaves it alone." >&2
+  else
+    echo "Could not install the pre-push guard: $hooks_err" >&2
+    exit 1
+  fi
+elif [ -n "$live" ] && [ -e "$live/.git" ]; then
+  echo "Pre-push guard: installed in $src and in liveRepo $live."
+elif [ -n "$live" ]; then
+  echo "Pre-push guard: installed in $src. liveRepo $live is not a git checkout, so it has no guard to install." >&2
+else
+  echo "Pre-push guard: installed in $src. Once config.json names liveRepo, run install.sh again (or bash '$src/ops/hooks/install-hooks' '<liveRepo>') so the lanes' pushes are covered too."
 fi
 
 echo "Installed. Skill: $skills/dori-mode  CLI: dori  Config: ~/.dori/config.json  Doriterm: $doriterm"

@@ -1,35 +1,42 @@
 #!/bin/bash
 # Installs this repository's tracked git hooks into its own .git/hooks, so every clone gets the same guard.
 #
-# Usage: ops/hooks/install-hooks [repo-root]   (default: the repository this script lives in)
+# Usage: ops/hooks/install-hooks [repo-root ...]   (default: the repository this script lives in)
 #
 # .git/hooks is outside version control: a fresh clone, another clone or another machine started with no pre-push guard
 # at all. Keeping the body in ops/hooks/ and copying it here at install time is what makes the guard travel with the
 # code. A hook already in place is replaced when it is this file (same bytes) or an earlier version of this same guard;
 # anything else is reported and left alone rather than silently overwritten.
+#
+# Several roots install into each one's own hooks dir (their worktrees share it) and all of them must succeed.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-root="${1:-$(cd "$here/../.." && pwd)}"
-[ -d "$root/.git" ] || [ -f "$root/.git" ] || { echo "install-hooks: $root is not a git checkout" >&2; exit 1; }
-
-# --git-path answers relative for the main checkout and absolute inside a worktree (where .git is a file), so an
-# absolute answer must not be prefixed with the root again.
-hooks_dir="$(git -C "$root" rev-parse --git-path hooks)"
-case "$hooks_dir" in /*) dest_dir="$hooks_dir" ;; *) dest_dir="$root/$hooks_dir" ;; esac
-mkdir -p "$dest_dir"
-dest="$dest_dir/pre-push"
+roots=("$@")
+[ ${#roots[@]} -gt 0 ] || roots=("$(cd "$here/../.." && pwd)")
 
 # An earlier version of this guard lived only in .git/hooks and is already installed on the machines this runs on, so
-# upgrading there must replace it. A hook that carries this guard's sentinel line, or the shell expansion the earlier
-# copy used, is one of ours; a user's unrelated hook is not, and is left in place with a message instead of being
-# silently clobbered. A hook that merely mentions the override variable (a comment, a wrapper) is not ours.
-if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" \
-    && ! grep -qF -e '# dori pre-push guard' -e '${DORI_ALLOW_PUSH_DURING_REVIEW:-}' "$dest"; then
-  echo "install-hooks: $dest exists and is not this guard; leaving it alone" >&2
-  exit 1
-fi
+# upgrading there must replace it. That 2026-12-04 copy tested the whole expansion inside one bracket test; the sentinels
+# are those two spellings, fixed strings, because a bare `"${VAR:-}"` fragment also sits in any unrelated hook that reads
+# the same variable. A user's unrelated hook is left in place with a message instead of being silently clobbered.
+for root in "${roots[@]}"; do
+  [ -d "$root/.git" ] || [ -f "$root/.git" ] || { echo "install-hooks: $root is not a git checkout" >&2; exit 1; }
 
-cp "$here/pre-push" "$dest"
-chmod +x "$dest"
-echo "install-hooks: wrote $dest"
+  # --git-path answers relative for the main checkout and absolute inside a worktree (where .git is a file), so an
+  # absolute answer must not be prefixed with the root again.
+  hooks_dir="$(git -C "$root" rev-parse --git-path hooks)"
+  case "$hooks_dir" in /*) dest_dir="$hooks_dir" ;; *) dest_dir="$root/$hooks_dir" ;; esac
+  mkdir -p "$dest_dir"
+  dest="$dest_dir/pre-push"
+
+  if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" \
+      && ! grep -qF -e '# dori pre-push guard' "$dest" \
+      && ! { grep -qF -e '[ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]' "$dest" && grep -qx -e '  *exit 0' "$dest"; }; then
+    echo "install-hooks: $dest exists and is not this guard; leaving it alone" >&2
+    exit 1
+  fi
+
+  cp "$here/pre-push" "$dest"
+  chmod +x "$dest"
+  echo "install-hooks: wrote $dest"
+done

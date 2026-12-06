@@ -46,12 +46,13 @@ describe("hourly loop", () => {
     expect(destructive()).toEqual([]);
   });
 
-  test("destructive() counts a push behind -C <dir>, and not a commit that only quotes push", async () => {
+  test("destructive() counts a push behind -C <dir>, -c k=v or --no-pager, and not a commit that only quotes push", async () => {
     const { d, destructive } = setup();
-    await d.exec("git", ["-C", "/tmp/lane", "commit", "-m", "push"]);
+    await d.exec("git", ["-C", "/tmp/lane", "commit", "-m", "push", "./some/push"]);
     expect(destructive()).toEqual([]);
-    await d.exec("git", ["-C", "/tmp/lane", "push", "origin", "main"]);
-    expect(destructive()).toHaveLength(1);
+    await d.exec("git", ["-C", "/tmp/lane", "-c", "core.pager=cat", "push", "origin", "main"]);
+    await d.exec("git", ["--no-pager", "push", "origin", "other"]);
+    expect(destructive()).toHaveLength(2);
   });
 
   test("holds starts when lanes are full, the host is busy, or the item needs a decision", async () => {
