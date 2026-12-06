@@ -79,10 +79,11 @@ export const question = (deps: Pick<EvalDeps, "now">): { readonly text: string; 
 };
 
 /**
- * True when the answer is the number and nothing but it ("67", "답: 67"): the question says "숫자만", and an unrelated
- * post that happens to contain the number (a busy lead's status line) must not pass for the answer.
+ * True when the answer is the number and nothing but it ("67", "답: 67", "67."): the question says "숫자만", and an
+ * unrelated post that happens to contain those digits ("레인 6/7", "67번 완료") must not pass for the answer.
  */
-export const saysNumber = (body: string, answer: string): boolean => body.replace(/[^0-9]/g, "") === answer;
+export const saysNumber = (body: string, answer: string): boolean =>
+  /^\s*(?:답(?:은|:)?\s*)?(\d+)\s*[.!]?\s*$/.exec(body)?.[1] === answer;
 
 /** Polls `probe` until it returns a value or the budget runs out. */
 export const waitFor = async <T>(

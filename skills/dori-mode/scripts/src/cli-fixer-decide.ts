@@ -5,7 +5,7 @@ import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { FIX_PREFIX, type FixResult, fixAction, fixButtons, fixLine, parseResult } from "./fixer.ts";
 import { cfgOf, harnessOf, resultPath } from "./fixer-places.ts";
-import { run } from "./run.ts";
+import { run as realRun, type Runner } from "./run.ts";
 
 /** The fix lanes' results still waiting for the owner. */
 export const pendingFixes = (config: DoriConfig): { key: string; result: FixResult }[] => {
@@ -23,6 +23,7 @@ export const decideFix = async (
   config: DoriConfig,
   key: string,
   go: boolean,
+  run: Runner = realRun,
 ): Promise<{ done: boolean; line: string; deploy?: boolean }> => {
   const c = cfgOf(config);
   const path = resultPath(c.dir, key);
@@ -88,7 +89,7 @@ export const sendFixes = async (config: DoriConfig): Promise<number> => {
  * Starts the deploy in a session of its own and returns at once; a launch that fails goes to the lead. Called after the
  * press is answered, because the deploy restarts the 도리방 listener that may be the one calling.
  */
-export const startDeploy = async (config: DoriConfig, why: string): Promise<boolean> => {
+export const startDeploy = async (config: DoriConfig, why: string, run: Runner = realRun): Promise<boolean> => {
   const started = await run([process.execPath, join(import.meta.dir, "cli.ts"), "deploy", "--background"], {
     timeoutMs: 30_000,
   });

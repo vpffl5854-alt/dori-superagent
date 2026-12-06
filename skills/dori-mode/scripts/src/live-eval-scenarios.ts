@@ -183,7 +183,7 @@ export const browserRead: Scenario = async (deps, s) => {
 };
 
 /** 맥손's own words for "could not start" (`mac-learn.ts` keeps the same list out of the fixer's faults). */
-const CANNOT_RUN = /잠겨 있거나|꺼져 있어요|멈춰|쓰는 중|엔진을 못 찾았어요|모델이 답을 제대로 못/;
+const CANNOT_RUN = /잠겨 있거나|꺼져 있어요|멈춰|쓰는 중|엔진을 못 찾았어요|모델이 답을 제대로 못|승인 대기|권한/;
 
 /** 맥손's head end to end: it plans the steps itself, opens the site through 도리 손 and answers what it read. */
 export const macHead: Scenario = async (deps, s) => {
@@ -197,16 +197,15 @@ export const macHead: Scenario = async (deps, s) => {
     if (now) return { status: "skip", detail: `맥손이 시험 중에 일을 못 하게 됐어요: ${now}` };
     return { status: "fail", detail: `맥손이 ${Math.round(s.macMs / 60_000)}분 안에 답하지 않았어요` };
   }
-  // A locked or sleeping screen, a stopped 맥손 or the owner at the keyboard means it could not run here, not that it broke.
-  if (CANNOT_RUN.test(answer))
-    return { status: "skip", detail: `맥손이 지금 못 하는 상태예요: "${answer.slice(0, 60)}"` };
-  // The report's first line is 맥손's verdict ("맥 작업 끝/실패/승인 대기: <goal>"); only a finished job counts, and
-  // the site name must be in what it answered, not in the goal it repeats.
+  // The report's first line is 맥손's verdict ("맥 작업 끝/실패/승인 대기: <goal>"); its answer is the text before the
+  // step list ("한 일:") and the model line. Only those two are read: a step result is neither the verdict nor the answer.
   const [head = "", ...rest] = answer.split("\n");
-  // Its answer is the text before the step list ("한 일:") and the model line: a step result naming the site is not it.
   const end = rest.findIndex((l) => l === "한 일:" || l.startsWith("모델:"));
   const body = end < 0 ? rest : rest.slice(0, end);
   const said = body.join("\n").toLowerCase();
+  // A locked or sleeping screen, a stopped 맥손, the owner at the keyboard or a held approval: could not run, not broken.
+  if (!head.startsWith("맥 작업 끝") && CANNOT_RUN.test(`${head}\n${body.join("\n")}`))
+    return { status: "skip", detail: `맥손이 지금 못 하는 상태예요: "${(body[0] ?? head).slice(0, 60)}"` };
   if (!head.startsWith("맥 작업 끝"))
     return { status: "fail", detail: `맥손이 일을 끝내지 못했어요: "${head.slice(0, 80)}"` };
   return said.includes(s.siteMark.toLowerCase())

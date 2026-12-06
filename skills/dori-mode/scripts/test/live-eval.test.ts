@@ -11,6 +11,10 @@ test("only the number itself counts: 142, 420 or a status line holding 42 is not
   expect(saysNumber("142", "42")).toBe(false);
   expect(saysNumber("420개", "42")).toBe(false);
   expect(saysNumber("#42 리뷰 끝, 다음은 7번", "42")).toBe(false);
+  expect(saysNumber("레인 6/7", "67")).toBe(false);
+  expect(saysNumber("67번 완료", "67")).toBe(false);
+  expect(saysNumber("답: 67", "67")).toBe(true);
+  expect(saysNumber("67.", "67")).toBe(true);
 });
 
 test("도리톡: an answer from another member or with another number does not pass, and the budget ends in fail", async () => {
