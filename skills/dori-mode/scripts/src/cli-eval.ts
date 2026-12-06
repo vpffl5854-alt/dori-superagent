@@ -3,7 +3,7 @@
  * dori deploy [--force] [--no-eval]: take the deploy branch into the live checkout only if the scenarios pass, else put
  * the previous commit back (deploy-gate.ts). The restarted services come from `liveEval.restart` in the config.
  */
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
@@ -67,9 +67,9 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     macJob: async (goal, budgetMs) => {
       const id = newId();
       const dir = join(config.stateDir, "eval");
-      // Answers that came too late for an earlier check are leftovers: clear them so they never pile up.
+      // Answers that came too late for an earlier check are leftovers: clear the old ones (never a check running now).
       for (const f of readdirSync(dir).filter((n) => n.startsWith("mac-") && n.endsWith(".txt")))
-        rmSync(join(dir, f), { force: true });
+        if (Date.now() - statSync(join(dir, f)).mtimeMs > 2 * budgetMs) rmSync(join(dir, f), { force: true });
       const out = join(dir, `mac-${id}.txt`);
       // The answer comes back through the job's own reply hook: the last argument it is handed is the answer text.
       enqueue(config, { id, goal, send: false, reply: replyInto(out) });

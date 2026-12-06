@@ -140,3 +140,11 @@ test("a rollback whose old packages will not install keeps its mark, so the next
   expect(r.state.get("deploy-rollback")).toBe(`${OLD} ${NEW}`);
   expect(r.told[0]).toContain("옛 코드 패키지 설치 실패");
 });
+
+test("the area patterns: every 맥손 module and 도리톡 path is covered", async () => {
+  const { requiredScenarios } = await import("../src/deploy-areas.ts");
+  for (const f of ["src/mac-goal.ts", "src/cli-mac.ts", "src/mac.ts", "src/mac-web.ts"])
+    expect(requiredScenarios([`skills/dori-mode/scripts/${f}`]).has("맥손 머리")).toBe(true);
+  expect(requiredScenarios(["skills/dori-mode/scripts/src/machine.ts"]).has("맥손 머리")).toBe(false);
+  expect(requiredScenarios(["skills/dori-mode/scripts/src/messenger/doritalk-channel.ts"]).has("도리톡")).toBe(true);
+});
