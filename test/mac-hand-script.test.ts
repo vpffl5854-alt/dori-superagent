@@ -26,7 +26,8 @@ const run = (fg?: string) => {
     writeFileSync(join(bin, "hc"), `#!/bin/bash\n[ "$1" = get ] && echo '{"foreground":{"argv":["${fg}"]}}'\nexit 0\n`);
     for (const f of ["herdr-app", "hc"]) chmodSync(join(bin, f), 0o755);
   }
-  const r = Bun.spawnSync(["/bin/bash", script], { env: { ...process.env, HOME: home } });
+  const { MAC_HAND_CMD: _, ...env } = process.env;
+  const r = Bun.spawnSync(["/bin/bash", script], { env: { ...env, HOME: home } });
   return `${r.stdout}${r.stderr}`.split("\n").filter(Boolean);
 };
 
