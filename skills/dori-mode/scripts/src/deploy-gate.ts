@@ -198,7 +198,9 @@ const keepOrRollBack = async (
   const missed = [...required].filter(
     (n) => !NOT_IN_GATE.has(n) && results.find((r) => r.name === n)?.status !== "pass",
   );
-  const unproven = !broke && o.evaluate !== false && (!results.some((r) => r.status === "pass") || missed.length > 0);
+  // `--force` is the owner saying "I checked it myself": it waives an unverified check (never a real fail).
+  const unproven =
+    !broke && !o.force && o.evaluate !== false && (!results.some((r) => r.status === "pass") || missed.length > 0);
   if (unproven)
     lines.push(
       missed.length
@@ -226,13 +228,16 @@ const keepOrRollBack = async (
     await d.tell(
       `[배포] ${short(to)} 시험 실패, 그런데 되돌리지 못했어요(${touched ?? back?.err.slice(0, 120)}). 확인이 필요해요\n${lines.join("\n")}`,
     );
-    return done("rollback-failed", lines);
+    const result = done("rollback-failed", lines);
+    // The services run code that did not pass: the next deploy checks what is checked out then, instead of "nothing new".
+    if (/^[0-9a-f]{7,40}$/.test(now)) d.state.write(PENDING, `${from} ${now}`);
+    return result;
   }
   await d.install();
   const again = await d.restart();
   d.state.write(ROLLBACK, "");
   const left = again.length ? ` (다시 못 띄운 것: ${again.join(", ")})` : "";
-  const what = failed ? "시험 실패" : "확인 못 함(다음 배포 때 다시 시도해요)";
+  const what = failed ? "시험 실패" : "확인 못 함(그 시험이 돌 수 있을 때 다시 배포하거나, 직접 확인했으면 --force)";
   await d.tell(`[배포] ${short(to)} ${what} → ${short(from)} 로 되돌렸어요${left}\n${lines.join("\n")}`);
   return done("rolled-back", lines);
 };

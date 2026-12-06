@@ -104,10 +104,16 @@ const realDeps = (config: DoriConfig): EvalDeps => {
   return deps;
 };
 
+/** The owner hears every outcome in 도리방, and the lead in its inbox: it started the deploy and acts on a refusal. */
 const tell = async (config: DoriConfig, text: string): Promise<void> => {
   const bot = dorichatBot(config);
   console.log(text);
   if (bot?.cfg.chatId) await bot.tg.send({ chatId: bot.cfg.chatId }, `[회귀 시험] ${text}`).catch(() => undefined);
+  const harness = (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness;
+  if (harness?.length && !/^\[배포\] (받을 새 코드가 없어요|.*반영, 시험 통과)/.test(text))
+    await run([...harness, "send", "lead", "--text", text.slice(0, 1500)], { timeoutMs: 30_000 }).catch(
+      () => undefined,
+    );
 };
 
 const pick = (only: string | undefined) => {

@@ -9,7 +9,7 @@ test("a check where every scenario skipped proves nothing: rolled back, but not 
   const r = rig({ results: [{ name: "디코도리", status: "skip", detail: "권한", ms: 0 }] });
   expect((await go(r)).outcome).toBe("rolled-back");
   expect(r.told[0]).toContain("하나도 통과하지 못했어요");
-  expect(r.told[0]).toContain("다시 시도");
+  expect(r.told[0]).toContain("다시 배포");
   expect(r.state.get("deploy-blocked")).toBeUndefined();
 });
 
@@ -92,4 +92,19 @@ test("the merge takes the exact commit the check was decided on", async () => {
   const r = rig();
   await go(r);
   expect(r.git).toContainEqual(["merge", "--ff-only", NEW]);
+});
+
+test("--force, the owner having checked it, waives an unverified check but never a real fail", async () => {
+  const skipped: EvalResult[] = [{ name: "맥손 머리", status: "skip", detail: "잠김", ms: 1 }];
+  expect((await go(rig({ results: skipped, changed: ["skills/dori-mode/scripts/src/mac-do.ts"] }), true)).outcome).toBe(
+    "deployed",
+  );
+  const failed: EvalResult[] = [{ name: "맥손 머리", status: "fail", detail: "x", ms: 1 }];
+  expect((await go(rig({ results: failed }), true)).outcome).toBe("rolled-back");
+});
+
+test("a rollback that could not happen leaves a mark, so the next deploy checks that code instead of saying nothing", async () => {
+  const r = rig({ results: [{ name: "도리톡", status: "fail", detail: "x", ms: 1 }], dirtyAfterMerge: " M x" });
+  expect((await go(r)).outcome).toBe("rollback-failed");
+  expect(r.state.get("deploy-pending")).toBe(`${OLD} ${NEW}`);
 });

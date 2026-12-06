@@ -145,7 +145,7 @@ test("a scenario that throws is one fail line, and the others still report", asy
 test("a refused key stops the wait at once with the cause, instead of waiting out the budget", async () => {
   const f = fakeDeps((url) => (url.includes("/send?") ? { id: 7 } : reply({ error: "열쇠가 없거나 틀렸어요" }, 401)));
   const results = await runEval(f.deps, SETTINGS, { 도리톡: doritalkRoom });
-  expect(results[0]?.status).toBe("fail");
+  expect(results[0]?.status).toBe("skip");
   expect(results[0]?.detail).toContain("401");
   expect(results[0]?.ms).toBeLessThan(SETTINGS.pollMs);
 });
@@ -227,4 +227,11 @@ test("맥손 머리: an answer guessed without opening the site fails; the Korea
       )
     ).status,
   ).toBe("pass");
+});
+
+test("도리톡: a refused key or a hub that keeps failing while reading the answer is a skip", async () => {
+  const refused = fakeDeps((url) => (url.includes("/send?") ? { id: 7 } : reply({ error: "no" }, 403)));
+  expect((await doritalkRoom(refused.deps, SETTINGS)).detail).toContain("읽을 수 없어요");
+  const down = fakeDeps((url) => (url.includes("/send?") ? { id: 7 } : reply("bad gateway", 502)));
+  expect((await doritalkRoom(down.deps, SETTINGS)).detail).toContain("확인 못 함");
 });

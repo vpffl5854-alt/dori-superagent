@@ -131,12 +131,24 @@ export const doritalkRoom: Scenario = async (deps, s) => {
     return { status: "skip", detail: `도리톡 허브에 닿지 못했어요: ${sent.message.slice(0, 80)}` };
   if (sent.status >= 500) return { status: "skip", detail: `도리톡 허브가 잠깐 안 돼요(HTTP ${sent.status})` };
   const posted = await json<{ id: number }>(sent);
-  const hit = await waitFor(deps, s.answerMs, s.pollMs, async () => {
-    const ms = await json<DoritalkMessage[]>(
-      await deps.fetch(`${s.doritalkApi}/msgs?room=${room}&since=${posted.id}`, { headers }),
-    );
-    return ms.find((m) => m.who === s.doritalkBot && m.kind === "bot" && saysNumber(m.body, q.answer));
-  });
+  let hubDown = false;
+  let hit: DoritalkMessage | undefined;
+  try {
+    hit = await waitFor(deps, s.answerMs, s.pollMs, async () => {
+      const r = await deps.fetch(`${s.doritalkApi}/msgs?room=${room}&since=${posted.id}`, { headers });
+      hubDown = r.status >= 500;
+      if (hubDown) return undefined;
+      const ms = await json<DoritalkMessage[]>(r);
+      return ms.find((m) => m.who === s.doritalkBot && m.kind === "bot" && saysNumber(m.body, q.answer));
+    });
+  } catch (e) {
+    // A refused key on reading is the key, not the deploy: could not run.
+    return {
+      status: "skip",
+      detail: `도리톡을 읽을 수 없어요: ${e instanceof Error ? e.message.slice(0, 80) : String(e)}`,
+    };
+  }
+  if (!hit && hubDown) return { status: "skip", detail: "도리톡 허브가 계속 응답하지 않아 확인 못 함" };
   return hit
     ? { status: "pass", detail: `도리톡에 답이 올라왔어요: "${hit.body.slice(0, 60)}"` }
     : { status: "fail", detail: `도리톡에 ${Math.round(s.answerMs / 60_000)}분 안에 답(${q.answer})이 안 올라왔어요` };
