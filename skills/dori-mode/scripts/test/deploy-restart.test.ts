@@ -11,6 +11,7 @@ const no = (code = 1): Ran => ({ code, out: "", err: "" });
 /** A Mac: `labels` maps a service to "ok" (restarts, keeps running), "gone" (113), "off" (disabled) or "dies". */
 const mac = (o: {
   keepAlive?: string;
+  noPlist?: boolean;
   labels: Record<string, string>;
   tab?: "up" | "none";
   busy?: boolean;
@@ -47,6 +48,7 @@ const mac = (o: {
             : o.labels[label] === "loops"
               ? ok(`state = running\nruns = ${++loopRuns}`)
               : ok("state = not running");
+      if (cmd === "plutil" && argv.includes("-lint")) return o.noPlist ? no() : ok();
       if (cmd === "plutil") return argv.includes("raw") ? ok(o.keepAlive ?? "true") : ok();
       if (cmd === "pgrep") return tab ? ok(String(pid)) : no();
       if (cmd === "pkill") {
@@ -115,4 +117,9 @@ test("an interval job (KeepAlive false) that ran and exited after the restart is
 test("a service that keeps restarting on the new code (crash loop) is stuck, not up", async () => {
   const m = mac({ labels: { "com.dori.loops": "loops" } });
   expect(await restartAll(cfg, ["com.dori.loops"], m.io)).toEqual(["com.dori.loops (계속 다시 켜짐)"]);
+});
+
+test("a service whose plist cannot be read must still be seen running", async () => {
+  const m = mac({ labels: { "com.dori.dies": "dies" }, noPlist: true });
+  expect(await restartAll(cfg, ["com.dori.dies"], m.io)).toEqual(["com.dori.dies"]);
 });

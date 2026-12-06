@@ -84,11 +84,11 @@ export const restartAll = async (
     const plist = join(process.env["HOME"] ?? "", "Library/LaunchAgents", `${label}.plist`);
     // KeepAlive true, or a dict of conditions, means launchd keeps it running; false or absent means it may exit.
     const raw = await io.run(["plutil", "-extract", "KeepAlive", "raw", "-o", "-", plist], { timeoutMs: 10_000 });
-    const kept =
-      raw.code === 0
-        ? raw.out.trim() === "true"
-        : (await io.run(["plutil", "-extract", "KeepAlive", "xml1", "-o", "-", plist], { timeoutMs: 10_000 })).code ===
-          0;
+    // Exempt only a job whose plist says KeepAlive false (or none); an unreadable plist must still prove it runs.
+    const readable = (await io.run(["plutil", "-lint", plist], { timeoutMs: 10_000 })).code === 0;
+    const xml = async () =>
+      (await io.run(["plutil", "-extract", "KeepAlive", "xml1", "-o", "-", plist], { timeoutMs: 10_000 })).code === 0;
+    const kept = !readable || (raw.code === 0 ? raw.out.trim() === "true" : await xml());
     if (!kept) continue;
     // Running now, and not crash-looping on the new code: launchd's run count must not climb over ten seconds.
     const runs = async () => {

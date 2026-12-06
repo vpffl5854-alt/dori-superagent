@@ -3,7 +3,7 @@
  * dori deploy [--force] [--no-eval]: take the deploy branch into the live checkout only if the scenarios pass, else put
  * the previous commit back (deploy-gate.ts). The restarted services come from `liveEval.restart` in the config.
  */
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
@@ -95,7 +95,9 @@ const realDeps = (config: DoriConfig): EvalDeps => {
         const counts = JSON.parse(readFileSync(path, "utf8")) as Record<string, Record<string, number>>;
         if (counts[channel]?.[author] === undefined) return;
         delete counts[channel][author];
-        writeFileSync(path, JSON.stringify(counts, null, 1));
+        // Whole-file swap, so the Discord process never reads half a file.
+        writeFileSync(`${path}.eval`, JSON.stringify(counts, null, 1));
+        renameSync(`${path}.eval`, path);
       } catch {
         // no budget file yet: nothing to clear
       }
