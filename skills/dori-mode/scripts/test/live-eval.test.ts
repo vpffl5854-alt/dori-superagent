@@ -5,11 +5,12 @@ import { question, runEval, saysNumber } from "../src/live-eval.ts";
 import { browserRead, discordRoom, doritalkRoom, macHead } from "../src/live-eval-scenarios.ts";
 import { fakeDeps, reply, SETTINGS } from "./live-eval-fakes.ts";
 
-test("a number counts only on its own, so 142 is not an answer of 42", () => {
+test("only the number itself counts: 142, 420 or a status line holding 42 is not an answer of 42", () => {
   expect(saysNumber("답은 42", "42")).toBe(true);
   expect(saysNumber("42", "42")).toBe(true);
   expect(saysNumber("142", "42")).toBe(false);
   expect(saysNumber("420개", "42")).toBe(false);
+  expect(saysNumber("#42 리뷰 끝, 다음은 7번", "42")).toBe(false);
 });
 
 test("Discord without Manage Webhooks is skipped, not failed, and says what the owner can do", async () => {
@@ -171,4 +172,27 @@ test("a scenario that throws is one fail line, and the others still report", asy
     ["fine", "pass"],
   ]);
   expect(results[0]?.detail).toContain("boom");
+});
+
+test("Discord: the eval webhook's bot budget is cleared before each question", async () => {
+  const forgot: string[] = [];
+  const f = fakeDeps(
+    (url) => {
+      if (url.endsWith("/channels/C1/webhooks")) return { id: "W", token: "T" };
+      if (url.endsWith("/users/@me")) return { id: "DORI" };
+      if (url.includes("/webhooks/W/T")) return { id: "100" };
+      return [];
+    },
+    { forgetBotBudget: (c, a) => void forgot.push(`${c}/${a}`) },
+  );
+  await discordRoom(f.deps, SETTINGS);
+  expect(forgot).toEqual(["C1/도리 회귀 시험"]);
+});
+
+test("a refused key stops the wait at once with the cause, instead of waiting out the budget", async () => {
+  const f = fakeDeps((url) => (url.includes("/send?") ? { id: 7 } : reply({ error: "열쇠가 없거나 틀렸어요" }, 401)));
+  const results = await runEval(f.deps, SETTINGS, { 도리톡: doritalkRoom });
+  expect(results[0]?.status).toBe("fail");
+  expect(results[0]?.detail).toContain("401");
+  expect(results[0]?.ms).toBeLessThan(SETTINGS.pollMs);
 });

@@ -20,6 +20,7 @@ type RigOptions = {
   dirty?: string;
   locked?: boolean;
   dirtyAfterMerge?: string;
+  ahead?: boolean;
 };
 
 const rig = (o: RigOptions = {}) => {
@@ -33,6 +34,7 @@ const rig = (o: RigOptions = {}) => {
     git: async (args) => {
       git.push([...args]);
       if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return ok(o.branch ?? "main");
+      if (args[0] === "merge-base") return o.ahead ? { code: 1, out: "", err: "" } : ok();
       if (args[0] === "status") return ok(merged && o.dirtyAfterMerge ? o.dirtyAfterMerge : (o.dirty ?? ""));
       if (args[0] === "rev-parse") return ok(args[1] === "HEAD" ? head : (o.tip ?? NEW));
       if (args[0] === "merge") {
@@ -91,10 +93,12 @@ test("a failing scenario puts the old commit back, restarts on it, and blocks th
   expect(r.told[0]).toContain("실패 디코도리");
 });
 
-test("a skipped scenario does not roll back; a service that will not restart does", async () => {
-  expect((await go(rig({ results: [{ name: "디코도리", status: "skip", detail: "권한", ms: 0 }] }))).outcome).toBe(
-    "deployed",
-  );
+test("a skipped scenario beside a pass does not roll back; a service that will not restart does", async () => {
+  const mixed: EvalResult[] = [
+    { name: "디코도리", status: "skip", detail: "권한", ms: 0 },
+    { name: "도리톡", status: "pass", detail: "ok", ms: 1 },
+  ];
+  expect((await go(rig({ results: mixed }))).outcome).toBe("deployed");
   expect((await go(rig({ stuck: ["com.dori.duty"] }))).outcome).toBe("rolled-back");
 });
 
@@ -160,4 +164,17 @@ test("without the check, a service that will not restart still rolls back", asyn
   const fine = rig();
   expect((await go(fine, false, false)).outcome).toBe("deployed");
   expect(fine.told[0]).toContain("시험 생략");
+});
+
+test("a live checkout with a commit of its own is refused, not merged and rolled back to itself", async () => {
+  const r = rig({ ahead: true });
+  expect((await go(r)).outcome).toBe("unsafe");
+  expect(r.git.some((a) => a[0] === "merge" && a[1] === "--ff-only")).toBe(false);
+  expect(r.told[0]).toContain("없는 커밋");
+});
+
+test("a check where every scenario skipped proves nothing: the new code is rolled back", async () => {
+  const r = rig({ results: [{ name: "디코도리", status: "skip", detail: "권한", ms: 0 }] });
+  expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.told[0]).toContain("하나도 통과하지 못했어요");
 });

@@ -43,18 +43,11 @@ export const decideFix = async (
     if (m.code !== 0) return not(`${key}: 합치기 실패 — ${(m.err || m.out).trim().slice(0, 200)}`);
     // The live checkout takes the merge through the deploy gate (live check, rollback on failure), never a bare pull.
     // It runs for minutes, so it goes to the background and reports to 도리방 itself.
-    const deployLog = join(c.home, "logs", "deploy.log");
-    // `nohup … &` exits 0 whatever happens next, so what can fail is checked before it: the command and the log folder.
-    // Errors inside the deploy itself are told to 도리방 by the deploy.
-    const started = await run(
-      [
-        "/bin/bash",
-        "-c",
-        'bin="$HOME/.local/bin/dori-skill"; [ -x "$bin" ] && mkdir -p "$(dirname "$0")" && { nohup "$bin" deploy >> "$0" 2>&1 & }',
-        deployLog,
-      ],
-      { timeoutMs: 30_000 },
-    );
+    // `--background` returns at once and runs the deploy in a session of its own, so restarting this listener
+    // (com.dori.dorichat is one of the services it restarts) cannot kill it midway.
+    const started = await run([join(process.env["HOME"] ?? "", ".local/bin/dori-skill"), "deploy", "--background"], {
+      timeoutMs: 30_000,
+    });
     line =
       started.code === 0
         ? `${key}: 합쳤고 배포 시험을 시작했어요(결과는 도리방으로) ${r.pr}`

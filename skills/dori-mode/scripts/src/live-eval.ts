@@ -26,6 +26,8 @@ export type EvalDeps = {
   ) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
   /** Queues a 맥손 job and resolves with its answer text, or undefined when none came within the budget. */
   readonly macJob: (goal: string, budgetMs: number) => Promise<string | undefined>;
+  /** Clears one bot's answered-post count in a channel, so the eval webhook never runs out of Dori's bot budget. */
+  readonly forgetBotBudget: (channel: string, author: string) => void;
   /** Why 맥손 cannot take a job right now (stop switch on, no `mac serve` running), or undefined when it can. */
   readonly macBlocked: () => Promise<string | undefined>;
   readonly state: {
@@ -74,9 +76,11 @@ export const question = (deps: Pick<EvalDeps, "now">): { readonly text: string; 
   return { text: `[회귀 시험] ${a} 더하기 ${b}는? 숫자만 답해.`, answer: String(a + b) };
 };
 
-/** True when the answer names the number on its own, so "142" does not pass for "42". */
-export const saysNumber = (body: string, answer: string): boolean =>
-  new RegExp(`(^|[^0-9])${answer}([^0-9]|$)`).test(body);
+/**
+ * True when the answer is the number and nothing but it ("67", "답: 67"): the question says "숫자만", and an unrelated
+ * post that happens to contain the number (a busy lead's status line) must not pass for the answer.
+ */
+export const saysNumber = (body: string, answer: string): boolean => body.replace(/[^0-9]/g, "") === answer;
 
 /** Polls `probe` until it returns a value or the budget runs out. */
 export const waitFor = async <T>(
@@ -87,7 +91,11 @@ export const waitFor = async <T>(
 ): Promise<T | undefined> => {
   const end = deps.now() + budgetMs;
   for (;;) {
-    const v = await probe().catch(() => undefined);
+    const v = await probe().catch((e: unknown) => {
+      // A refused key or permission will not heal by waiting: stop now and say so, instead of a 20-minute "no answer".
+      if (e instanceof Error && /HTTP 40[13]/.test(e.message)) throw e;
+      return undefined;
+    });
     if (v !== undefined) return v;
     if (deps.now() >= end) return undefined;
     await deps.sleep(Math.min(pollMs, Math.max(0, end - deps.now())));

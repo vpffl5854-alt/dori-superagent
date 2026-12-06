@@ -104,7 +104,8 @@ const USAGE = `dori <command> [options]
                                        도리톡 Worker 콜백 → auth-complete → 도구가 올라왔는지 확인 (폰·맥 어디서든)
   mac selftest [--report] | serve      6×7 on Calculator; serve is the 맥손 tab (queue + daily self-test)
   eval [--only A,B]                    live regression check: 디코도리·도리톡·도리 손·맥손 머리 asked for real
-  deploy [--force] [--no-eval]         take the deploy branch into the live checkout only if eval passes, else roll back
+  deploy [--background] [--force] [--no-eval]
+                                       take the deploy branch into the live checkout only if eval passes, else roll back
   dorichat                             도리방 listener: approval button presses and the owner's text -> lead inbox
   fixer [--dry-run] | fixer pending | fixer go|drop <key>
                                        nightly: open one lane for a fault of Dori's own (or a hunted issue); the morning
@@ -187,6 +188,7 @@ const flags = parseArgs({
     only: { type: "string" },
     force: { type: "boolean" },
     "no-eval": { type: "boolean" },
+    background: { type: "boolean" },
   },
 });
 

@@ -109,6 +109,13 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell(`[배포] ${short(to)} 는 전에 시험에 떨어져 되돌린 코드라 받지 않았어요(고친 커밋이 오거나 --force)`);
     return done("blocked", [`${short(to)} 는 전에 시험에 떨어져 되돌린 코드예요`]);
   }
+  // A commit made in the live checkout itself would make the merge a no-op and the check test code nobody deployed.
+  const behind = await d.git(["merge-base", "--is-ancestor", "HEAD", `${o.remote}/${o.branch}`]);
+  if (behind.code !== 0) {
+    const why = `배포본에 ${o.remote}/${o.branch} 에 없는 커밋이 있음(${short(head)})`;
+    await d.tell(`[배포] 배포본을 건드리지 않았어요: ${why}`);
+    return done("unsafe", [why]);
+  }
   const ff = await d.git(["merge", "--ff-only", `${o.remote}/${o.branch}`]);
   if (ff.code !== 0) {
     await d.tell(`[배포] ${short(head)} → ${short(to)} 를 못 받았어요(앞으로 감기 안 됨): ${ff.err.slice(0, 160)}`);
@@ -131,7 +138,10 @@ const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to:
     results = await d.evaluate();
   }
   const lines = [...results.map(evalLine), ...stuck.map((s) => `다시 못 띄움: ${s}`)];
-  if (!results.some((r) => r.status === "fail") && !stuck.length) {
+  // Every scenario skipped is no evidence the new code works: that counts as a failed check, not a pass.
+  const unproven = o.evaluate !== false && !results.some((r) => r.status === "pass");
+  if (unproven) lines.push("시험을 하나도 통과하지 못했어요(전부 건너뜀): 새 코드가 도는지 확인 못 함");
+  if (!results.some((r) => r.status === "fail") && !stuck.length && !unproven) {
     const how = o.evaluate === false ? "시험 생략" : "시험 통과";
     await d.tell(`[배포] ${short(from)} → ${short(to)} 반영, ${how}${lines.length ? `\n${lines.join("\n")}` : ""}`);
     return done("deployed", lines);

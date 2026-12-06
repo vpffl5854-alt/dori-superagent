@@ -11,6 +11,7 @@ const json = async <T>(r: Response): Promise<T> => {
 
 const DISCORD = "https://discord.com/api/v10";
 const WEBHOOK_STATE = "eval-discord-webhook.json";
+const WEBHOOK_NAME = "도리 회귀 시험";
 
 /**
  * The room is asked by a webhook, not a person: Dori answers a bot post that calls it by name, so the question goes
@@ -26,7 +27,7 @@ const discordHook = async (
   const r = await deps.fetch(`${DISCORD}/channels/${s.discordChannel}/webhooks`, {
     method: "POST",
     headers: { authorization: auth, "content-type": "application/json" },
-    body: JSON.stringify({ name: "도리 회귀 시험" }),
+    body: JSON.stringify({ name: WEBHOOK_NAME }),
   });
   if (r.status === 403) return "디코 봇에 '웹후크 관리' 권한이 없어요 (지브가 서버 설정에서 한 번 켜 주면 돌아요)";
   const h = await json<{ id: string; token: string }>(r);
@@ -74,6 +75,9 @@ export const discordRoom: Scenario = async (deps, s) => {
   const auth = `Bot ${token}`;
   const me = await json<{ id: string }>(await deps.fetch(`${DISCORD}/users/@me`, { headers: { authorization: auth } }));
   const q = question(deps);
+  // Dori answers a bot at most a few times per channel (BOT_REPLY_BUDGET); the eval webhook is a bot, so its count is
+  // cleared each run or every deploy after the sixth would wait out its budget and roll back.
+  deps.forgetBotBudget(s.discordChannel, WEBHOOK_NAME);
   const posted = await askThroughHook(
     deps,
     s,

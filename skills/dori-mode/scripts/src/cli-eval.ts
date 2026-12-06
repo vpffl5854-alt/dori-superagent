@@ -3,8 +3,8 @@
  * dori deploy [--force] [--no-eval]: take the deploy branch into the live checkout only if the scenarios pass, else put
  * the previous commit back (deploy-gate.ts). The restarted services come from `liveEval.restart` in the config.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
@@ -69,6 +69,17 @@ const realDeps = (config: DoriConfig): EvalDeps => {
       rmSync(out, { force: true });
       return text;
     },
+    forgetBotBudget: (channel, author) => {
+      const path = join(config.stateDir, "discord-bot-replies.json");
+      try {
+        const counts = JSON.parse(readFileSync(path, "utf8")) as Record<string, Record<string, number>>;
+        if (counts[channel]?.[author] === undefined) return;
+        delete counts[channel][author];
+        writeFileSync(path, JSON.stringify(counts, null, 1));
+      } catch {
+        // no budget file yet: nothing to clear
+      }
+    },
     macBlocked: async () => {
       if (isStopped(config)) return "멈춤 스위치가 켜져 있어요(dori-skill mac resume)";
       const serving = await run(["pgrep", "-f", "mac serve"], { timeoutMs: 10_000 });
@@ -103,24 +114,56 @@ const evalCmd: Command = async ({ opt, config }) => {
   if (results.some((r) => r.status === "fail")) process.exitCode = 1;
 };
 
-/** Restarts each service; one this Mac does not have (launchctl 113) is left out, not counted as failed. */
+const alive = async (target: string): Promise<boolean> => {
+  const p = await run(["launchctl", "print", target], { timeoutMs: 10_000 });
+  return p.code === 0 && /state = running/.test(p.out);
+};
+
+/**
+ * Restarts each service and checks it is running again; one this Mac does not have (launchctl 113) is left out, not
+ * counted as failed. A service the gate restarted that is not up afterwards is a failure.
+ */
 const restartAll = async (labels: readonly string[]): Promise<string[]> => {
   const uid = process.getuid?.() ?? 501;
   const stuck: string[] = [];
+  const restarted: string[] = [];
   for (const label of labels) {
-    const k = await run(["launchctl", "kickstart", "-k", `gui/${uid}/${label}`], { timeoutMs: 30_000 });
-    if (k.code === 0) continue;
-    const known = await run(["launchctl", "print", `gui/${uid}/${label}`], { timeoutMs: 10_000 });
-    if (known.code !== 113) stuck.push(label);
+    const target = `gui/${uid}/${label}`;
+    const k = await run(["launchctl", "kickstart", "-k", target], { timeoutMs: 30_000 });
+    if (k.code === 0) restarted.push(label);
+    else if ((await run(["launchctl", "print", target], { timeoutMs: 10_000 })).code !== 113) stuck.push(label);
   }
-  // 맥손's queue runs in a terminal tab (`mac serve`), not launchd: stop it and let com.dori.mac-hand put it back on the
-  // new code, so the 맥손 scenario asks the deployed head and not the old one.
+  // 맥손's queue runs in a terminal tab (`mac serve`), not launchd: stop it, wait until it is gone, and let
+  // com.dori.mac-hand put it back on the new code, so the 맥손 scenario asks the deployed head and not the old one.
   await run(["pkill", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 });
+  const gone = async () => (await run(["pgrep", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 })).code !== 0;
+  for (let i = 0; i < 20 && !(await gone()); i++) await Bun.sleep(500);
   await run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
+  let macUp = false;
+  for (let i = 0; i < 30 && !macUp; i++) {
+    await Bun.sleep(2_000);
+    macUp = !(await gone());
+  }
+  if (!macUp) stuck.push("mac serve (맥손 탭)");
+  await Bun.sleep(5_000);
+  for (const label of restarted) if (!(await alive(`gui/${uid}/${label}`))) stuck.push(label);
   return stuck;
 };
 
+/** Runs this same deploy as its own session, detached from the caller: the lead pane stays free to answer the room
+ * scenarios, and a restart of the caller's own service (the 도리방 listener) cannot take the deploy down with it. */
+const startInBackground = (config: DoriConfig): void => {
+  const log = join(dirname(config.stateDir), "logs", "deploy.log");
+  mkdirSync(dirname(log), { recursive: true });
+  const fd = openSync(log, "a");
+  const args = process.argv.slice(1).filter((a) => a !== "--background");
+  const p = Bun.spawn([process.execPath, ...args], { stdio: ["ignore", fd, fd], detached: true, env: process.env });
+  p.unref();
+  console.log(`DEPLOY_STARTED pid ${p.pid} (결과는 도리방으로, 기록 ${log})`);
+};
+
 const deployCmd: Command = async ({ values, config }) => {
+  if (values["background"] === true) return startInBackground(config);
   const c = config as DeployConfig;
   const fx = cfgOf(config);
   const lockPath = join(config.stateDir, "eval", "deploy.lock");
