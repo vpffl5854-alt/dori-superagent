@@ -13,7 +13,7 @@ import { type Http, fetchHttp } from "./messenger/http.ts";
 import { note, pruneDeadPending } from "./messenger/room-state.ts";
 import { Slack, type SlackAuth } from "./messenger/slack.ts";
 import { slackChannel } from "./messenger/slack-channel.ts";
-import { type OwnerGate, slackIdentity } from "./messenger/slack-identity.ts";
+import { type OwnerGate, ownerIdRefusal, slackIdentity } from "./messenger/slack-identity.ts";
 import { startReplyLoop } from "./messenger/reply-loop.ts";
 import { runSlackPass } from "./messenger/slack-pass.ts";
 import type { ThreadLedger } from "./messenger/thread-ledger.ts";
@@ -54,6 +54,9 @@ export type SlackInboundDeps = {
 
 export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): Promise<void> => {
   const { config, clock, die: dieOf, env } = deps;
+  // Before the first request: a workspace or app id names nobody, so every message would be held back. Say that once and
+  // stop, rather than running a receiver that looks healthy and answers nothing.
+  if (deps.ownerGate.notUserId === true) dieOf(ownerIdRefusal());
   const log = deps.log ?? ((line: string) => console.log(line));
   const print = deps.print ?? ((line: string) => console.log(line));
   const slack = new Slack(deps.http ?? fetchHttp, clock, deps.auth, undefined, deps.ledger);

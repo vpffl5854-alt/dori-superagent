@@ -24,8 +24,20 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
   !(self.selfAppId && (m.app_id === self.selfAppId || m.bot_profile?.app_id === self.selfAppId));
 
 /**
- * The owner's Slack id, or a refusal. A Slack user id is `U…`, a workspace `W…`; whitespace from a copied `.env` line is
- * trimmed rather than silently dropping every message.
+ * Why a non-user id cannot be the owner, said once at startup. Message events and `auth.test` carry member ids (`U…`), so
+ * a workspace (`W…`), app (`A…`) or other id matches nobody: the gate would hold back every message and the room would
+ * stop answering with no visible cause. Refusing to start is louder than a warning that can scroll past, and it cannot
+ * be mistaken for a receiver that is simply quiet.
+ */
+export const ownerIdRefusal = (): string =>
+  "DORI_SLACK_OWNER_ID is not a Slack user id: set it to your own member id (U…) — a workspace (W…) or app (A…) id matches no message, so the receiver refuses to start".slice(
+    0,
+    300,
+  );
+
+/**
+ * The owner's Slack member id, or a refusal. A member id is `U…`; whitespace from a copied `.env` line is trimmed rather
+ * than silently dropping every message.
  *
  * `refuseAll` is the fail-closed half. Returning `{}` for a malformed id used to open the gate instead of closing it —
  * `ownerId === undefined` means "no filter", so a typo handed every member's message to an agent that holds tools while
@@ -33,8 +45,13 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
  * later and start working without a restart, and until then it is inert; Telegram's receiver instead dies at startup,
  * which is that receiver's older contract. The value is never echoed: a mispasted token would land in the lead pane's
  * transcript.
+ *
+ * A Slack id that is not a user id (`W…` workspace, `A…` app, …) is refused and tagged: `runSlackInbound` reads the tag
+ * and refuses to start with one line, because such a value looks valid, matches no message, and would otherwise leave a
+ * receiver that silently takes nothing. A string that is not a Slack id at all (a pasted token) keeps the quiet
+ * fail-closed path, where the value is never echoed.
  */
-export type OwnerGate = { readonly ownerId?: string; readonly refuseAll?: true };
+export type OwnerGate = { readonly ownerId?: string; readonly notUserId?: true; readonly refuseAll?: true };
 
 export const ownerFrom = (raw: string | undefined): OwnerGate => {
   const id = raw?.trim() ?? "";
@@ -47,16 +64,17 @@ export const ownerFrom = (raw: string | undefined): OwnerGate => {
     );
     return { refuseAll: true };
   }
-  if (!/^[UW][A-Z0-9]+$/.test(id)) {
-    console.log(
-      `WARN DORI_SLACK_OWNER_ID does not look like a Slack id (U… / W…): refusing every message (value not shown, ${id.length} chars)`.slice(
-        0,
-        300,
-      ),
-    );
-    return { refuseAll: true };
-  }
-  return { ownerId: id };
+  if (/^U[A-Z0-9]+$/.test(id)) return { ownerId: id };
+  // A Slack id that is not a user id: tagged so the caller refuses to start instead of running a receiver that takes
+  // nothing for a reason nobody can see in the log.
+  if (/^[A-Z][A-Z0-9]+$/.test(id)) return { refuseAll: true, notUserId: true };
+  console.log(
+    `WARN DORI_SLACK_OWNER_ID does not look like a Slack user id (U…): refusing every message (value not shown, ${id.length} chars)`.slice(
+      0,
+      300,
+    ),
+  );
+  return { refuseAll: true };
 };
 
 /** auth.test identifies the bot; bots.info optionally adds self-app exclusion. */
