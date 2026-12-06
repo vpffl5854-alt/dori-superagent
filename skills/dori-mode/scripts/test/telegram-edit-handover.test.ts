@@ -2,6 +2,10 @@
  * An edit is printed and never handed over, whether or not its original was answered: re-handing it over skips the first
  * answer (a second hand-over replaces the pending entry's offset) and asks the pane twice. The owner sees the answer to
  * the text he sent before the edit.
+ *
+ * Both halves are asserted, not just the silence. A gate moved above the `console.log` silences the hand-over and the
+ * print together, so the contract "printed, never handed over" would read as satisfied while the owner's edit vanished
+ * without a trace; the INBOUND line is the only place an edit is seen.
  */
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -36,6 +40,19 @@ const edited = (updateId: number, messageId: number, text: string) => ({
   },
 });
 
+/** The run's own output, captured the way `telegram-handover-warn.test.ts` captures its WARNs. */
+const capturing = () => {
+  const said: string[] = [];
+  const original = console.log;
+  console.log = (line: string) => said.push(String(line));
+  const restore = () => {
+    console.log = original;
+  };
+  /** The INBOUND lines for the edit, after the capture is restored: the run must print them before it is awaited. */
+  const inboundEdits = () => said.filter((l) => l.includes("INBOUND edit:"));
+  return { restore, inboundEdits };
+};
+
 const pendingEntry = (sessionLog: string, messageId: string, offset: number): Pending => ({
   channel: String(CHAT),
   messageId,
@@ -51,6 +68,7 @@ test("an edit of a message already answered is printed and never handed over", (
     const delivered: string[] = [];
     const { http } = recorder([edited(701, 300, "빌드 다시 돌려봐 (고침)")]);
     const { finished, settle } = crashFails();
+    const said = capturing();
     void runTelegramInbound(
       {
         config: config(stateDir),
@@ -65,9 +83,15 @@ test("an edit of a message already answered is printed and never handed over", (
         },
       },
       0,
-    ).catch(settle);
+    )
+      .catch(settle)
+      .finally(said.restore);
     await Promise.race([offsetSaved(stateDir), finished]);
 
+    const printed = said.inboundEdits();
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toContain(`edit:topic ${CHAT} ${TOPIC}`);
+    expect(printed[0]).toContain("mid=300");
     expect(delivered).toEqual([]);
   }));
 
@@ -78,6 +102,7 @@ test("an edit of a message still waiting for its answer is not handed over eithe
     const delivered: string[] = [];
     const { http } = recorder([edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로")]);
     const { finished, settle } = crashFails();
+    const said = capturing();
     void runTelegramInbound(
       {
         config: config(stateDir),
@@ -92,8 +117,14 @@ test("an edit of a message still waiting for its answer is not handed over eithe
         },
       },
       0,
-    ).catch(settle);
+    )
+      .catch(settle)
+      .finally(said.restore);
     await Promise.race([offsetSaved(stateDir), finished]);
 
+    const printed = said.inboundEdits();
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toContain(`edit:topic ${CHAT} ${TOPIC}`);
+    expect(printed[0]).toContain("mid=300");
     expect(delivered).toEqual([]);
   }));
