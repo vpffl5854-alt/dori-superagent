@@ -11,7 +11,21 @@ set -u
 LOG="${SUPERDORI_INBOUND_LOG:-$HOME/.dori-superagent/logs/discord-inbound.log}"
 STATE="${SUPERDORI_BRIDGE_STATE:-$HOME/.dori-superagent/state/bridge-offset}"
 POLL="${SUPERDORI_BRIDGE_POLL:-2}"
-OWNER="${SUPERDORI_OWNER:-sseritwo_51107}"
+
+# 누구 글이 리드에게 갈지: 주인의 디스코드 이름은 이 호스트의 개인정보라 저장소에 두지 않는다. SUPERDORI_OWNER 가 있으면
+# 그것을, 없으면 이 홈의 config.json 이 이미 가진 discordOwner 를 읽는다(cost-monthly 와 같은 방식). 둘 다 없으면
+# 아무 글도 넘기지 않고 이유를 남긴 뒤 멈춘다 — [수신 | ] 로 조용히 아무것도 안 맞는 것이 제일 나쁘다.
+config_owner() {
+  python3 -c 'import json,sys
+print(json.load(open(sys.argv[1])).get("discordOwner", ""))' "${DORI_HOME:-$HOME/.dori-superagent}/config.json" 2>/dev/null \
+    || printf ''
+}
+OWNER="${SUPERDORI_OWNER:-}"
+[ -n "$OWNER" ] || OWNER="$(config_owner)"
+if [ -z "$OWNER" ]; then
+  printf '%s\n' "디코브리지: 주인 디스코드 이름이 없어 아무 글도 넘기지 않는다 (SUPERDORI_OWNER 또는 config.json 의 discordOwner)." >&2
+  exit 1
+fi
 
 mkdir -p "$(dirname "$STATE")"
 [ -f "$STATE" ] || printf '0\n' > "$STATE"

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { cpus, loadavg } from "node:os";
+import { cpus, homedir, loadavg } from "node:os";
 import { join } from "node:path";
 import { shq } from "./delivery.ts";
 import { memFreePct } from "./host.ts";
@@ -110,6 +110,24 @@ export const prompt = (name: string, vars: Record<string, string>): string =>
     /\{\{(\w+)\}\}/g,
     (_, k: string) => vars[k] ?? (k === "qaBrief" ? QA_BRIEF : `{{${k}}}`),
   );
+
+/**
+ * The folder Devin's sessions are kept under: `devin.workdir` in this home's config.json, else `~/Desktop/devin`. The
+ * prompt names it as `{{devinWorkdir}}` so `prompts/lead.md` carries no path of its own — a home directory in the
+ * repository is somebody's account name, and it is the host's own setting (a public prompt cannot know it).
+ */
+export const devinWorkdir = (storeRoot: string): string => {
+  const section = configKey(storeRoot, "devin");
+  const raw = typeof section === "object" && section !== null ? Reflect.get(section, "workdir") : undefined;
+  const dir = typeof raw === "string" && raw.trim() ? raw.trim() : "~/Desktop/devin";
+  return dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
+};
+
+/** Every `{{...}}` a rendered prompt may carry, in one place so no call site forgets one and leaves `{{devinWorkdir}}` raw. */
+export const promptVars = (d: Deps): Record<string, string> => ({
+  dori: d.doriCmd,
+  devinWorkdir: devinWorkdir(d.store.root),
+});
 
 /** The roles `dori role` registers by hand; `dori up` also registers the two loop sessions. */
 export const ROLES: readonly Role[] = ["lead", "duty"];

@@ -5,21 +5,21 @@
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>DORI_CONFIG</key>
-		<string>/Users/jib/.dori-superagent/config.json</string>
+		<string>__HOME__/.dori-superagent/config.json</string>
 		<key>PATH</key>
-		<string>/Users/jib/.local/bin:/Users/jib/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<string>__HOME__/.local/bin:__HOME__/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 	</dict>
 	<key>Label</key>
 	<string>com.dori.backup</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/bash</string>
-		<string>/Users/jib/dori-superagent/ops/backup/dori-backup</string>
+		<string>__HOME__/dori-superagent/ops/backup/dori-backup</string>
 	</array>
 	<key>StandardErrorPath</key>
-	<string>/Users/jib/.dori-superagent/logs/backup.err.log</string>
+	<string>__HOME__/.dori-superagent/logs/backup.err.log</string>
 	<key>StandardOutPath</key>
-	<string>/Users/jib/.dori-superagent/logs/backup.log</string>
+	<string>__HOME__/.dori-superagent/logs/backup.log</string>
 	<key>StartCalendarInterval</key>
 	<dict>
 		<key>Hour</key>
@@ -28,6 +28,6 @@
 		<integer>30</integer>
 	</dict>
 	<key>WorkingDirectory</key>
-	<string>/Users/jib/.dori-superagent</string>
+	<string>__HOME__/.dori-superagent</string>
 </dict>
 </plist>
