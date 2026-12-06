@@ -41,18 +41,24 @@ export const decideFix = async (
       timeoutMs: 120_000,
     });
     if (m.code !== 0) return not(`${key}: 합치기 실패 — ${(m.err || m.out).trim().slice(0, 200)}`);
-    const pull = await run(["git", "-C", c.live, "pull", "--ff-only", c.remote, c.branch], { timeoutMs: 120_000 });
+    // The live checkout takes the merge through the deploy gate (live check, rollback on failure), never a bare pull.
+    // It runs for minutes, so it goes to the background and reports to 도리방 itself.
+    const deployLog = join(c.home, "logs", "deploy.log");
+    const started = await run(
+      ["/bin/bash", "-c", 'nohup "$HOME/.local/bin/dori-skill" deploy >> "$0" 2>&1 &', deployLog],
+      { timeoutMs: 30_000 },
+    );
     line =
-      pull.code === 0
-        ? `${key}: 합쳤고 맥 작업 폴더에도 받았어요 ${r.pr}`
-        : `${key}: 합쳤지만 맥 작업 폴더로는 못 받았어요(리드가 받게 할게요) ${r.pr}`;
-    if (pull.code !== 0)
+      started.code === 0
+        ? `${key}: 합쳤고 배포 시험을 시작했어요(결과는 도리방으로) ${r.pr}`
+        : `${key}: 합쳤지만 배포를 시작하지 못했어요(리드가 받게 할게요) ${r.pr}`;
+    if (started.code !== 0)
       await run([
         ...h,
         "send",
         "lead",
         "--text",
-        `[밤 점검] ${r.pr} 합쳐짐. ${c.live}에 pull --ff-only 실패: 받아 줘.`,
+        `[밤 점검] ${r.pr} 합쳐짐. dori-skill deploy 를 시작하지 못했다: 직접 돌려 줘.`,
       ]);
   } else if (go && a === "open" && r.repo && r.head && r.title && r.bodyFile) {
     const o = await run(
