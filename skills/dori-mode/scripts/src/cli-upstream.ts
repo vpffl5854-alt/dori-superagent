@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { IncidentsConfig } from "./cli-incidents.ts";
 import { type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
+import { cfgOf } from "./fixer-places.ts";
 import { run } from "./run.ts";
 import { type SyncResult, syncBrief, syncKey, syncMessage } from "./upstream.ts";
 
@@ -89,7 +90,9 @@ const upstream: Command = async ({ positionals, values, config }) => {
     const key = positionals[1] ?? die("apply needs the sync branch (upstream-xxxxxxxx)");
     const cur = (await run(["git", "-C", REPO, "branch", "--show-current"])).out.trim();
     if (cur !== branch) die(`the live checkout is on ${cur}, not ${branch}`);
-    const out = await applyUpstream(key, push, branch);
+    // Push to the branch and remote the deploy gate watches, or the deploy would find "nothing new".
+    const fx = cfgOf(config);
+    const out = await applyUpstream(key, fx.remote, fx.branch);
     console.log(out);
     if (!out.startsWith("UPSTREAM_APPLIED")) process.exitCode = 1;
     return;

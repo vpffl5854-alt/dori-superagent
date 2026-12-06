@@ -126,3 +126,17 @@ test("a Slack or Telegram change in cli-messenger.ts does not need the Discord c
   const r = rig({ changed: ["skills/dori-mode/scripts/src/cli-messenger.ts"] });
   expect((await go(r)).outcome).toBe("deployed");
 });
+
+test("an interrupted rollback is not finished on a checkout someone edited since", async () => {
+  const r = rig({ tip: OLD, dirty: " M x" });
+  r.state.set("deploy-rollback", `${OLD} ${NEW}`);
+  expect((await go(r)).outcome).toBe("unsafe");
+  expect(r.restarts()).toBe(0);
+});
+
+test("a rollback whose old packages will not install keeps its mark, so the next deploy finishes it", async () => {
+  const r = rig({ results: [{ name: "도리톡", status: "fail", detail: "x", ms: 1 }], installFails: "old lock" });
+  expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.state.get("deploy-rollback")).toBe(`${OLD} ${NEW}`);
+  expect(r.told[0]).toContain("옛 코드 패키지 설치 실패");
+});

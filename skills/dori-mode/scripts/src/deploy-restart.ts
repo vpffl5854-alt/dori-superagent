@@ -81,19 +81,15 @@ export const restartAll = async (
   await io.sleep(5_000);
   // Only a job launchd keeps alive must be running now; an interval job that ran and exited is fine.
   for (const label of restarted) {
-    const keep = await io.run(
-      [
-        "plutil",
-        "-extract",
-        "KeepAlive",
-        "xml1",
-        "-o",
-        "-",
-        join(process.env["HOME"] ?? "", "Library/LaunchAgents", `${label}.plist`),
-      ],
-      { timeoutMs: 10_000 },
-    );
-    if (keep.code !== 0) continue;
+    const plist = join(process.env["HOME"] ?? "", "Library/LaunchAgents", `${label}.plist`);
+    // KeepAlive true, or a dict of conditions, means launchd keeps it running; false or absent means it may exit.
+    const raw = await io.run(["plutil", "-extract", "KeepAlive", "raw", "-o", "-", plist], { timeoutMs: 10_000 });
+    const kept =
+      raw.code === 0
+        ? raw.out.trim() === "true"
+        : (await io.run(["plutil", "-extract", "KeepAlive", "xml1", "-o", "-", plist], { timeoutMs: 10_000 })).code ===
+          0;
+    if (!kept) continue;
     const p = await io.run(["launchctl", "print", `gui/${uid}/${label}`], { timeoutMs: 10_000 });
     if (!(p.code === 0 && /state = running/.test(p.out))) stuck.push(label);
   }

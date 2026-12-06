@@ -10,6 +10,7 @@ const no = (code = 1): Ran => ({ code, out: "", err: "" });
 
 /** A Mac: `labels` maps a service to "ok" (restarts, keeps running), "gone" (113), "off" (disabled) or "dies". */
 const mac = (o: {
+  keepAlive?: string;
   labels: Record<string, string>;
   tab?: "up" | "none";
   busy?: boolean;
@@ -43,7 +44,7 @@ const mac = (o: {
           : o.labels[label] === "ok"
             ? ok("state = running")
             : ok("state = not running");
-      if (cmd === "plutil") return ok();
+      if (cmd === "plutil") return argv.includes("raw") ? ok(o.keepAlive ?? "true") : ok();
       if (cmd === "pgrep") return tab ? ok(String(pid)) : no();
       if (cmd === "pkill") {
         tab = false;
@@ -101,4 +102,9 @@ test("no 맥손 tab on this Mac: nothing to restart, nothing stuck", async () =>
   const m = mac({ labels: {}, tab: "none" });
   expect(await restartAll(cfg, [], m.io)).toEqual([]);
   expect(m.stale()).toBe(false);
+});
+
+test("an interval job (KeepAlive false) that ran and exited after the restart is not stuck", async () => {
+  const m = mac({ labels: { "com.dori.dies": "dies" }, keepAlive: "false" });
+  expect(await restartAll(cfg, ["com.dori.dies"], m.io)).toEqual([]);
 });

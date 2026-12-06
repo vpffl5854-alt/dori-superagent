@@ -92,7 +92,7 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   const head = await rev(d, "HEAD");
   // A rollback that died after its reset left the old code checked out but the services on the failed code.
   const rb = d.state.read(ROLLBACK)?.split(" ");
-  if (rb?.length === 2 && rb[0] === head) {
+  if (rb?.length === 2 && rb[0] === head && !(await unsafe(d, o.branch))) {
     await d.install();
     const again = await d.restart();
     d.state.write(ROLLBACK, "");
@@ -144,7 +144,7 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   if (needs.length && !o.force) {
     const why = `${needs.join(", ")} 쪽 코드가 바뀌었는데 자동 시험이 아직 없어요`;
     await d.tell(
-      `[배포] ${short(to)} 를 받지 않았어요: ${why}. 직접 확인하고 dori-skill deploy --force 로 반영해 주세요`,
+      `[배포] ${short(to)} 를 받지 않았어요: ${why}. 직접 확인하고 dori-skill deploy --background --force 로 반영해 주세요`,
     );
     return done("needs-check", [why]);
   }
@@ -240,9 +240,9 @@ const keepOrRollBack = async (
     if (/^[0-9a-f]{7,40}$/.test(now)) d.state.write(PENDING, `${from} ${now}`);
     return result;
   }
-  await d.install();
-  const again = await d.restart();
-  d.state.write(ROLLBACK, "");
+  const reinstalled = await d.install();
+  const again = [...(reinstalled ? [`옛 코드 패키지 설치 실패: ${reinstalled}`] : []), ...(await d.restart())];
+  if (!again.length) d.state.write(ROLLBACK, "");
   const left = again.length ? ` (다시 못 띄운 것: ${again.join(", ")})` : "";
   const what = failed ? "시험 실패" : "확인 못 함(그 시험이 돌 수 있을 때 다시 배포하거나, 직접 확인했으면 --force)";
   await d.tell(`[배포] ${short(to)} ${what} → ${short(from)} 로 되돌렸어요${left}\n${lines.join("\n")}`);
