@@ -22,7 +22,7 @@ const discordHook = async (
   s: EvalSettings,
   auth: string,
 ): Promise<{ id: string; token: string } | string> => {
-  const saved = cachedHook(deps);
+  const saved = cachedHook(deps, s.discordChannel);
   if (saved) return saved;
   const r = await deps.fetch(`${DISCORD}/channels/${s.discordChannel}/webhooks`, {
     method: "POST",
@@ -30,16 +30,20 @@ const discordHook = async (
     body: JSON.stringify({ name: WEBHOOK_NAME }),
   });
   if (r.status === 403) return "디코 봇에 '웹후크 관리' 권한이 없어요 (지브가 서버 설정에서 한 번 켜 주면 돌아요)";
+  if (r.status === 404) return `디코 채널 ${s.discordChannel} 을 찾을 수 없어요 (liveEval.discordChannel 확인)`;
   const h = await json<{ id: string; token: string }>(r);
-  deps.state.write(WEBHOOK_STATE, JSON.stringify({ id: h.id, token: h.token }));
+  deps.state.write(WEBHOOK_STATE, JSON.stringify({ id: h.id, token: h.token, channel: s.discordChannel }));
   return h;
 };
 
 /** The kept webhook, or undefined when there is none or the file is not one (then a new one is made). */
-const cachedHook = (deps: EvalDeps): { id: string; token: string } | undefined => {
+const cachedHook = (deps: EvalDeps, channel: string): { id: string; token: string } | undefined => {
   try {
-    const h = JSON.parse(deps.state.read(WEBHOOK_STATE) ?? "") as { id?: unknown; token?: unknown };
-    return typeof h.id === "string" && typeof h.token === "string" ? { id: h.id, token: h.token } : undefined;
+    const h = JSON.parse(deps.state.read(WEBHOOK_STATE) ?? "") as { id?: unknown; token?: unknown; channel?: unknown };
+    // A webhook made for another channel (the setting changed) would post where nobody is watched: make a new one.
+    return typeof h.id === "string" && typeof h.token === "string" && h.channel === channel
+      ? { id: h.id, token: h.token }
+      : undefined;
   } catch {
     return undefined;
   }

@@ -3,7 +3,7 @@
  * dori deploy [--force] [--no-eval]: take the deploy branch into the live checkout only if the scenarios pass, else put
  * the previous commit back (deploy-gate.ts). The restarted services come from `liveEval.restart` in the config.
  */
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
@@ -13,7 +13,7 @@ import { dorichatBot } from "./dorichat-bot.ts";
 import { type EvalDeps, evalLine, evalSettings, runEval, waitFor } from "./live-eval.ts";
 import { SCENARIOS } from "./live-eval-scenarios.ts";
 import { cfgOf } from "./fixer-places.ts";
-import { enqueue, isStopped, newId } from "./mac-jobs.ts";
+import { enqueue, isStopped, macDir, newId } from "./mac-jobs.ts";
 import { run } from "./run.ts";
 import { takeLock } from "../../../../src/inbox-lock.ts";
 
@@ -111,7 +111,9 @@ const pick = (only: string | undefined) => {
 const evalCmd: Command = async ({ opt, config }) => {
   const results = await runEval(realDeps(config), evalSettings(config), pick(opt("only")));
   for (const r of results) console.log(evalLine(r));
-  if (results.some((r) => r.status === "fail")) process.exitCode = 1;
+  // Same rule as the deploy gate: a fail, or nothing that passed, is not a green check.
+  if (!results.some((r) => r.status === "pass")) console.log("통과한 시험이 하나도 없어요(확인 못 함)");
+  if (results.some((r) => r.status === "fail") || !results.some((r) => r.status === "pass")) process.exitCode = 1;
 };
 
 const alive = async (target: string): Promise<boolean> => {
@@ -123,31 +125,49 @@ const alive = async (target: string): Promise<boolean> => {
  * Restarts each service and checks it is running again; one this Mac does not have (launchctl 113) is left out, not
  * counted as failed. A service the gate restarted that is not up afterwards is a failure.
  */
-const restartAll = async (labels: readonly string[]): Promise<string[]> => {
+const restartAll = async (config: DoriConfig, labels: readonly string[]): Promise<string[]> => {
   const uid = process.getuid?.() ?? 501;
   const stuck: string[] = [];
   const restarted: string[] = [];
+  const disabled = (await run(["launchctl", "print-disabled", `gui/${uid}`], { timeoutMs: 10_000 })).out;
   for (const label of labels) {
     const target = `gui/${uid}/${label}`;
     const k = await run(["launchctl", "kickstart", "-k", target], { timeoutMs: 30_000 });
     if (k.code === 0) restarted.push(label);
-    else if ((await run(["launchctl", "print", target], { timeoutMs: 10_000 })).code !== 113) stuck.push(label);
+    // A service this Mac lacks (113) or the owner turned off on purpose is left out, not counted as failed.
+    else if (
+      (await run(["launchctl", "print", target], { timeoutMs: 10_000 })).code !== 113 &&
+      !new RegExp(`"${label.replace(/\./g, "\\.")}" => (true|disabled)`).test(disabled)
+    )
+      stuck.push(label);
   }
-  // 맥손's queue runs in a terminal tab (`mac serve`), not launchd: stop it, wait until it is gone, and let
-  // com.dori.mac-hand put it back on the new code, so the 맥손 scenario asks the deployed head and not the old one.
+  // 맥손's queue runs in a terminal tab (`mac serve`), not launchd. A job it is running is waited for (up to 10 minutes),
+  // then the tab is stopped and com.dori.mac-hand asked, until it is back on the new code.
+  const working = macDir(config, "working");
+  for (let i = 0; i < 120 && existsSync(working) && Date.now() - statSync(working).mtimeMs < 30 * 60_000; i++)
+    await Bun.sleep(5_000);
   await run(["pkill", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 });
-  const gone = async () => (await run(["pgrep", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 })).code !== 0;
-  for (let i = 0; i < 20 && !(await gone()); i++) await Bun.sleep(500);
-  await run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
+  const up = async () => (await run(["pgrep", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 })).code === 0;
+  for (let i = 0; i < 20 && (await up()); i++) await Bun.sleep(500);
   let macUp = false;
-  for (let i = 0; i < 30 && !macUp; i++) {
-    await Bun.sleep(2_000);
-    macUp = !(await gone());
+  for (let i = 0; i < 9 && !macUp; i++) {
+    await run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
+    await Bun.sleep(10_000);
+    macUp = await up();
   }
   if (!macUp) stuck.push("mac serve (맥손 탭)");
   await Bun.sleep(5_000);
   for (const label of restarted) if (!(await alive(`gui/${uid}/${label}`))) stuck.push(label);
   return stuck;
+};
+
+/** `bun install` in the live checkout and the skill, as the upstream sync does after a merge. */
+const installIn = async (live: string): Promise<string | undefined> => {
+  for (const cwd of [live, join(live, "skills/dori-mode/scripts")]) {
+    const r = await run(["bun", "install", "--frozen-lockfile"], { cwd, timeoutMs: 600_000 });
+    if (r.code !== 0) return `${cwd}: ${(r.err || r.out).slice(-160)}`;
+  }
+  return undefined;
 };
 
 /** Runs this same deploy as its own session, detached from the caller: the lead pane stays free to answer the room
@@ -172,7 +192,8 @@ const deployCmd: Command = async ({ values, config }) => {
     const r = await deploy(
       {
         git: (args) => run(["git", "-C", c.liveRepo ?? fx.live, ...args], { timeoutMs: 120_000 }),
-        restart: () => restartAll(c.liveEval?.restart ?? RESTART),
+        restart: () => restartAll(config, c.liveEval?.restart ?? RESTART),
+        install: () => installIn(c.liveRepo ?? fx.live),
         settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
         evaluate: () => runEval(realDeps(config), evalSettings(config), SCENARIOS),
         tell: (text) => tell(config, text),

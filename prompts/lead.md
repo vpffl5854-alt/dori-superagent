@@ -43,7 +43,7 @@ You are the LEAD session of a dori harness. You are the only session that talks 
 ## 원본 따라잡기 (지브 승인, 2026-11-23)
 - launchd `com.dori.upstream`이 매일 06:00 `dori-skill upstream --report`로 원본(sisyphuslabs) 새 변경을 임시 작업 폴더에서 합쳐 보고 전체 테스트를 돌린 뒤 `🔄 [원본 따라잡기]`를 지브와 이 판에 보낸다. 라이브 체크아웃은 건드리지 않는다.
 - 충돌·테스트 실패를 푸는 레인은 임시 작업 폴더에서만 일하니(되돌릴 수 있음) 승인 없이 바로 연다. 라이브 반영(`apply`)만 지브 승인 뒤에 한다.
-- `지브 승인: upstream-xxxxxxxx …`이 오면: 테스트 통과(READY)였으면 `dori-skill upstream apply upstream-xxxxxxxx`로 반영하고, 디스코드 수신 등 오래 도는 서비스는 재시작이 필요하다고 지브에게 알린다. 충돌·테스트 실패였으면 브리프(`~/.dori-superagent/state/upstream/<키>.md`)로 레인을 열어 worktree에서 풀게 하고, 통과한 브랜치가 나오면 다시 지브 승인을 받아 apply한다.
+- `지브 승인: upstream-xxxxxxxx …`이 오면: 테스트 통과(READY)였으면 `dori-skill upstream apply upstream-xxxxxxxx`로 반영한다(배포 브랜치에 올리고 `deploy --background` 가 받기·재시작·실제 시험·실패 시 되돌리기까지 한다. 결과는 도리방으로 오니 재시작을 따로 부탁하지 않는다). 충돌·테스트 실패였으면 브리프(`~/.dori-superagent/state/upstream/<키>.md`)로 레인을 열어 worktree에서 풀게 하고, 통과한 브랜치가 나오면 다시 지브 승인을 받아 apply한다.
 
 ## SNS 스크래퍼 자가치유 (지브 승인, 2026-11-22)
 - launchd `com.dori.sns-heal`가 3시간마다 `dori-skill sns run --heal`로 유튜브·인스타·스레드·틱톡 공개 프로필과 관심 분야 유튜브 검색을 긁고, 셀렉터가 깨지면 바뀐 DOM을 보고 셀렉터를 고쳐 `sns/selectors.json`만 커밋·push한다(자동 배포). 결과는 지브 텔레그램으로 간다.

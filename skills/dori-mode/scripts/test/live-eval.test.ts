@@ -39,7 +39,7 @@ test("Discord: the room is asked through the webhook, and Dori's answer in that 
   expect(r.status).toBe("pass");
   expect(f.calls.find((c) => c.url.includes("/webhooks/W/T"))?.body).toContain(asked.text);
   // The webhook is made once and kept, so the next run does not make another.
-  expect(JSON.parse(f.files.get("eval-discord-webhook.json") ?? "{}")).toEqual({ id: "W", token: "T" });
+  expect(JSON.parse(f.files.get("eval-discord-webhook.json") ?? "{}")).toEqual({ id: "W", token: "T", channel: "C1" });
 });
 
 test("도리톡: an answer from another member or with another number does not pass, and the budget ends in fail", async () => {
@@ -149,7 +149,7 @@ test("Discord: a kept webhook that was deleted is made again once, and a broken 
     if (url.includes("/messages?after=100")) return [{ id: "101", content: asked.answer, author: { id: "DORI" } }];
     throw new Error(url);
   });
-  f.files.set("eval-discord-webhook.json", JSON.stringify({ id: "OLD", token: "T" }));
+  f.files.set("eval-discord-webhook.json", JSON.stringify({ id: "OLD", token: "T", channel: "C1" }));
   asked = question(f.deps);
   expect((await discordRoom(f.deps, SETTINGS)).status).toBe("pass");
   expect(made).toBe(1);
@@ -195,4 +195,19 @@ test("a refused key stops the wait at once with the cause, instead of waiting ou
   expect(results[0]?.status).toBe("fail");
   expect(results[0]?.detail).toContain("401");
   expect(results[0]?.ms).toBeLessThan(SETTINGS.pollMs);
+});
+
+test("Discord: a channel that does not exist is skipped, and a webhook kept for another channel is not used", async () => {
+  const gone = fakeDeps((url) => (url.endsWith("/webhooks") ? reply({ message: "Unknown Channel" }, 404) : {}));
+  expect((await discordRoom(gone.deps, SETTINGS)).detail).toContain("찾을 수 없어요");
+  let made = 0;
+  const moved = fakeDeps((url) => {
+    if (url.endsWith("/channels/C1/webhooks")) return { id: `N${++made}`, token: "T" };
+    if (url.endsWith("/users/@me")) return { id: "DORI" };
+    if (url.includes("/webhooks/N1/T")) return { id: "100" };
+    return [];
+  });
+  moved.files.set("eval-discord-webhook.json", JSON.stringify({ id: "OLD", token: "T", channel: "C0" }));
+  await discordRoom(moved.deps, { ...SETTINGS, answerMs: 0 });
+  expect(made).toBe(1);
 });

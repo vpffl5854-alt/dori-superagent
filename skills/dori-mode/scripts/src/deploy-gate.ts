@@ -20,6 +20,8 @@ export type DeployDeps = {
     readonly read: (name: string) => string | undefined;
     readonly write: (name: string, v: string) => void;
   };
+  /** Installs the checkout's packages (a merge can change the lockfile); returns why it failed, or undefined. */
+  readonly install: () => Promise<string | undefined>;
   /** Takes the one-deploy-at-a-time lock; undefined when another deploy holds it. */
   readonly lock: () => (() => void) | undefined;
 };
@@ -74,9 +76,13 @@ export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployRes
 
 /** The checkout is refused when it is off the deploy branch or has tracked edits; returns why, or undefined when safe. */
 const unsafe = async (d: DeployDeps, branch: string): Promise<string | undefined> => {
-  const on = (await d.git(["rev-parse", "--abbrev-ref", "HEAD"])).out.trim();
+  const onR = await d.git(["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (onR.code !== 0) throw new Error(`git rev-parse --abbrev-ref HEAD: ${onR.err}`);
+  const on = onR.out.trim();
   if (on !== branch) return `브랜치가 ${branch} 가 아니라 ${on}`;
-  const dirty = (await d.git(["status", "--porcelain", "--untracked-files=no"])).out.trim();
+  const st = await d.git(["status", "--porcelain", "--untracked-files=no"]);
+  if (st.code !== 0) throw new Error(`git status: ${st.err}`);
+  const dirty = st.out.trim();
   return dirty ? `손댄 파일이 있음: ${dirty.split("\n").slice(0, 3).join(", ")}` : undefined;
 };
 
@@ -116,12 +122,14 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell(`[배포] 배포본을 건드리지 않았어요: ${why}`);
     return done("unsafe", [why]);
   }
+  // Marked before the merge: a run that dies anywhere after it leaves code the next run must still check.
+  d.state.write(PENDING, `${head} ${to}`);
   const ff = await d.git(["merge", "--ff-only", `${o.remote}/${o.branch}`]);
   if (ff.code !== 0) {
+    d.state.write(PENDING, "");
     await d.tell(`[배포] ${short(head)} → ${short(to)} 를 못 받았어요(앞으로 감기 안 됨): ${ff.err.slice(0, 160)}`);
     return done("not-ff", [ff.err]);
   }
-  d.state.write(PENDING, `${head} ${to}`);
   return await keepOrRollBack(d, o, head, to);
 };
 
@@ -131,13 +139,14 @@ const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to:
     d.state.write(PENDING, "");
     return { outcome, from, to, lines };
   };
-  const stuck = await d.restart();
+  const installed = await d.install();
+  const stuck = [...(installed ? [`패키지 설치 실패: ${installed}`] : []), ...(await d.restart())];
   let results: readonly EvalResult[] = [];
   if (o.evaluate !== false) {
     await d.settle();
     results = await d.evaluate();
   }
-  const lines = [...results.map(evalLine), ...stuck.map((s) => `다시 못 띄움: ${s}`)];
+  const lines = [...results.map(evalLine), ...stuck.map((s) => (s.startsWith("패키지") ? s : `다시 못 띄움: ${s}`))];
   // Every scenario skipped is no evidence the new code works: that counts as a failed check, not a pass.
   const unproven = o.evaluate !== false && !results.some((r) => r.status === "pass");
   if (unproven) lines.push("시험을 하나도 통과하지 못했어요(전부 건너뜀): 새 코드가 도는지 확인 못 함");
@@ -157,6 +166,7 @@ const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to:
     return done("rollback-failed", lines);
   }
   d.state.write(BLOCKED, to);
+  await d.install();
   const again = await d.restart();
   const left = again.length ? ` (다시 못 띄운 것: ${again.join(", ")})` : "";
   await d.tell(`[배포] ${short(to)} 시험 실패 → ${short(from)} 로 되돌렸어요${left}\n${lines.join("\n")}`);

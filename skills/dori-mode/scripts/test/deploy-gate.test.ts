@@ -21,6 +21,7 @@ type RigOptions = {
   locked?: boolean;
   dirtyAfterMerge?: string;
   ahead?: boolean;
+  installFails?: string;
 };
 
 const rig = (o: RigOptions = {}) => {
@@ -56,6 +57,7 @@ const rig = (o: RigOptions = {}) => {
     tell: async (t) => void told.push(t),
     state: { read: (n) => state.get(n), write: (n, v) => void state.set(n, v) },
     lock: () => (o.locked ? undefined : () => undefined),
+    install: async () => o.installFails,
   };
   const setHead = (h: string): void => {
     head = h;
@@ -177,4 +179,29 @@ test("a check where every scenario skipped proves nothing: the new code is rolle
   const r = rig({ results: [{ name: "디코도리", status: "skip", detail: "권한", ms: 0 }] });
   expect((await go(r)).outcome).toBe("rolled-back");
   expect(r.told[0]).toContain("하나도 통과하지 못했어요");
+});
+
+test("packages that will not install for the new code roll it back, with the reason", async () => {
+  const r = rig({ installFails: "lockfile out of date" });
+  expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.told[0]).toContain("패키지 설치 실패: lockfile out of date");
+});
+
+test("the in-progress mark is written before the merge, so a run that dies right after it is resumed", async () => {
+  const r = rig();
+  const marks: string[] = [];
+  const write = r.deps.state.write;
+  const deps = {
+    ...r.deps,
+    state: {
+      ...r.deps.state,
+      write: (n: string, v: string) => void (n === "deploy-pending" && marks.push(v), write(n, v)),
+    },
+    git: async (args: readonly string[]) => {
+      if (args[0] === "merge" && args[1] === "--ff-only") expect(marks.at(-1)).toBe(`${OLD} ${NEW}`);
+      return r.deps.git(args);
+    },
+  };
+  expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("deployed");
+  expect(marks.at(-1)).toBe("");
 });

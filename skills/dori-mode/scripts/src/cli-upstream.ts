@@ -74,10 +74,18 @@ const upstream: Command = async ({ positionals, values, config }) => {
     const key = positionals[1] ?? die("apply needs the sync branch (upstream-xxxxxxxx)");
     const cur = (await run(["git", "-C", REPO, "branch", "--show-current"])).out.trim();
     if (cur !== branch) die(`the live checkout is on ${cur}, not ${branch}`);
-    const ff = await run(["git", "-C", REPO, "merge", "--ff-only", key]);
-    if (ff.code !== 0) die(`UPSTREAM_APPLY_FAILED ${ff.err.slice(0, 200)}`);
-    await run(["git", "-C", REPO, "push", "-q", push, branch]);
-    return void console.log(`UPSTREAM_APPLIED ${key} -> ${branch} (restart long-running services to load it)`);
+    // The tested sync branch goes to the deploy branch on the remote, and the deploy gate takes it into the live
+    // checkout: fast-forward, restart, the live check, and a rollback if it fails. Never a bare merge here.
+    const pushed = await run(["git", "-C", REPO, "push", "-q", push, `${key}:${branch}`]);
+    if (pushed.code !== 0) die(`UPSTREAM_APPLY_FAILED ${pushed.err.slice(0, 200)}`);
+    const started = await run([process.execPath, join(import.meta.dir, "cli.ts"), "deploy", "--background"], {
+      timeoutMs: 30_000,
+    });
+    return void console.log(
+      started.code === 0
+        ? `UPSTREAM_APPLIED ${key} -> ${push}/${branch}; deploy started (결과는 도리방으로)`
+        : `UPSTREAM_PUSHED ${key} -> ${push}/${branch}; deploy did not start: run dori-skill deploy --background`,
+    );
   }
   const r = await sync(branch, up, push);
   console.log(

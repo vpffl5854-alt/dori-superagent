@@ -45,7 +45,7 @@ export const decideFix = async (
     // It runs for minutes, so it goes to the background and reports to 도리방 itself.
     // `--background` returns at once and runs the deploy in a session of its own, so restarting this listener
     // (com.dori.dorichat is one of the services it restarts) cannot kill it midway.
-    const started = await run([join(process.env["HOME"] ?? "", ".local/bin/dori-skill"), "deploy", "--background"], {
+    const started = await run([process.execPath, join(import.meta.dir, "cli.ts"), "deploy", "--background"], {
       timeoutMs: 30_000,
     });
     line =
@@ -58,7 +58,7 @@ export const decideFix = async (
         "send",
         "lead",
         "--text",
-        `[밤 점검] ${r.pr} 합쳐짐. dori-skill deploy 를 시작하지 못했다: 직접 돌려 줘.`,
+        `[밤 점검] ${r.pr} 합쳐짐. 배포를 시작하지 못했다(${(started.err || started.out).slice(0, 120)}): dori-skill deploy --background 를 돌려 줘.`,
       ]);
   } else if (go && a === "open" && r.repo && r.head && r.title && r.bodyFile) {
     const o = await run(
