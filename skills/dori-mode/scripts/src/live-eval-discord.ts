@@ -72,7 +72,11 @@ export const discordRoom: Scenario = async (deps, s) => {
   const token = (await deps.secret("env:DORI_DISCORD_TOKEN")) ?? (await deps.secret(s.discordTokenFile));
   if (!token) return { status: "skip", detail: "디코 봇 토큰이 없어요" };
   const auth = `Bot ${token}`;
-  const me = await json<{ id: string }>(await deps.fetch(`${DISCORD}/users/@me`, { headers: { authorization: auth } }));
+  const meR = await deps.fetch(`${DISCORD}/users/@me`, { headers: { authorization: auth } });
+  // A stale or revoked bot token is setup, not the deploy: could not run.
+  if ([401, 403, 404].includes(meR.status))
+    return { status: "skip", detail: `디코 봇 토큰이 거부됐어요(HTTP ${meR.status})` };
+  const me = await json<{ id: string }>(meR);
   const q = question(deps);
   // Dori answers a bot at most a few times per channel (BOT_REPLY_BUDGET); the eval webhook is a bot, so its count is
   // cleared each run or every deploy after the sixth would wait out its budget and roll back.

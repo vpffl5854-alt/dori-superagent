@@ -172,7 +172,20 @@ const startInBackground = (config: DoriConfig): void => {
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, "a");
   const args = backgroundArgv(process.argv);
-  const p = Bun.spawn([process.execPath, ...args], { stdio: ["ignore", fd, fd], detached: true, env: process.env });
+  let p: ReturnType<typeof Bun.spawn>;
+  try {
+    // From the state folder: the caller's folder (a closed lane's worktree) may already be gone.
+    p = Bun.spawn([process.execPath, ...args], {
+      stdio: ["ignore", fd, fd],
+      detached: true,
+      env: process.env,
+      cwd: config.stateDir,
+    });
+  } catch (e) {
+    console.log(`DEPLOY_NOT_STARTED ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
+    return;
+  }
   p.unref();
   console.log(`DEPLOY_STARTED pid ${p.pid} (결과는 도리방으로, 기록 ${log})`);
 };

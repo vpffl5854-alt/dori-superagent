@@ -194,3 +194,9 @@ test("two checks started in the same second ask different sums", async () => {
   const { question } = await import("../src/live-eval.ts");
   expect(question({ random: () => 0.1 }).text).not.toBe(question({ random: () => 0.7 }).text);
 });
+
+test("맥손 머리: any Safari step naming the site counts as having opened it (text, go or open)", async () => {
+  const ask = (answer: string) => fakeDeps(() => ({}), { macJob: async () => answer }).deps;
+  const report = "맥 작업 끝: 목표\nGeekNews\n한 일:\n1. 사파리 탭: text https://news.hada.io/ → ok\n모델: x";
+  expect((await macHead(ask(report), SETTINGS)).status).toBe("pass");
+});

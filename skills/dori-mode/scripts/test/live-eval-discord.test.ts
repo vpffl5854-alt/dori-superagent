@@ -108,3 +108,8 @@ test("Discord: the token comes from the environment first, like the service", as
   await discordRoom(deps, SETTINGS);
   expect(asked[0]).toBe("env:DORI_DISCORD_TOKEN");
 });
+
+test("Discord: a bot token Discord refuses is a skip", async () => {
+  const { deps } = fakeDeps((url) => (url.endsWith("/users/@me") ? reply({}, 401) : { id: "W", token: "T" }));
+  expect((await discordRoom(deps, SETTINGS)).detail).toContain("토큰이 거부");
+});
