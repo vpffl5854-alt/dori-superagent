@@ -3,7 +3,7 @@
  * dori deploy [--force] [--no-eval]: take the deploy branch into the live checkout only if the scenarios pass, else put
  * the previous commit back (deploy-gate.ts). The restarted services come from `liveEval.restart` in the config.
  */
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
@@ -67,6 +67,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     now: () => Date.now(),
     sleep: (ms) => Bun.sleep(ms),
     secret: async (name) => {
+      if (name.startsWith("env:")) return process.env[name.slice(4)] || undefined;
       if (!name.startsWith("keychain:"))
         return existsSync(name) ? readFileSync(name, "utf8").trim() || undefined : undefined;
       const r = await run(["security", "find-generic-password", "-s", name.slice(9), "-w"], { timeoutMs: 10_000 });
@@ -97,6 +98,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     },
     macBlocked: async () => {
       if (isStopped(config)) return "멈춤 스위치가 켜져 있어요(dori-skill mac resume)";
+      if (macWorking(config)) return "맥손이 다른 일을 하는 중이에요";
       const queued = readdirSync(macDir(config, "queue")).filter((f) => f.endsWith(".json")).length;
       if (queued) return `맥손 줄에 다른 일이 ${queued}개 있어요`;
       const serving = await run(["pgrep", "-f", "mac serve"], { timeoutMs: 10_000 });
@@ -133,6 +135,17 @@ const evalCmd: Command = async ({ opt, config }) => {
   if (results.some((r) => r.status === "fail") || !results.some((r) => r.status === "pass")) process.exitCode = 1;
 };
 
+/** True while `mac serve` runs a job: its marker names the serving pid, and that pid is still alive. */
+const macWorking = (config: DoriConfig): boolean => {
+  try {
+    const pid = Number(readFileSync(macDir(config, "working"), "utf8").split(" ")[0]);
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const keptAlive = async (label: string): Promise<boolean> => {
   const plist = join(process.env["HOME"] ?? "", "Library/LaunchAgents", `${label}.plist`);
   return (await run(["plutil", "-extract", "KeepAlive", "xml1", "-o", "-", plist], { timeoutMs: 10_000 })).code === 0;
@@ -162,12 +175,15 @@ const restartAll = async (config: DoriConfig, labels: readonly string[]): Promis
   }
   // 맥손's queue runs in a terminal tab (`mac serve`), not launchd. A job it is running is waited for (up to 10 minutes),
   // then the tab is stopped and com.dori.mac-hand asked, until it is back on the new code.
-  const working = macDir(config, "working");
-  const busy = (): boolean => {
-    const st = statSync(working, { throwIfNoEntry: false });
-    return st !== undefined && Date.now() - st.mtimeMs < 30 * 60_000;
-  };
-  for (let i = 0; i < 120 && busy(); i++) await Bun.sleep(5_000);
+  // A job 맥손 is running is waited for (up to 10 minutes) and never killed: if it is still going, the tab is left
+  // on the old code and 맥손 머리 skips ("다른 일을 하는 중") rather than losing the owner's job.
+  for (let i = 0; i < 120 && macWorking(config); i++) await Bun.sleep(5_000);
+  if (macWorking(config)) {
+    await Bun.sleep(5_000);
+    for (const label of restarted)
+      if ((await keptAlive(label)) && !(await alive(`gui/${uid}/${label}`))) stuck.push(label);
+    return stuck;
+  }
   const up = async () => (await run(["pgrep", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 })).code === 0;
   // Only a tab that was up and does not come back is a failure; a Mac without the tab lets 맥손 머리 skip instead.
   const wasUp = await up();

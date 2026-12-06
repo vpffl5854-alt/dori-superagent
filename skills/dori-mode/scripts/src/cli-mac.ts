@@ -110,7 +110,7 @@ const serve = async (config: DoriConfig): Promise<never> => {
       const job = isStopped(config) ? undefined : dequeue(config);
       if (job) {
         // A marker while a job runs, so a deploy restarting this tab waits for it instead of killing it midway.
-        writeFileSync(macDir(config, "working"), job.id);
+        writeFileSync(macDir(config, "working"), `${process.pid} ${job.id}`);
         try {
           await ("goal" in job
             ? doAndReport(config, job.id, job.goal, job.send, job.reply)

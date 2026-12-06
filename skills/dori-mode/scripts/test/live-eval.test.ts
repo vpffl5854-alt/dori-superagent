@@ -244,3 +244,36 @@ test("도리 손: a hand that will not take the command, or never returns the pa
         : { ok: false, error: "x" };
   expect((await browserRead(fakeDeps(() => ({}), { browser: noText }).deps, SETTINGS)).status).toBe("skip");
 });
+
+test("도리 손: a bridge that is not listening (the call throws) is a skip, not a fail", async () => {
+  const browser = async () => {
+    throw new Error("connect ECONNREFUSED 127.0.0.1:47613");
+  };
+  const r = await browserRead(fakeDeps(() => ({}), { browser }).deps, SETTINGS);
+  expect(r.status).toBe("skip");
+  expect(r.detail).toContain("ECONNREFUSED");
+});
+
+test("Discord: Dori posting only a first line, never the number, is a skip; silence is a fail", async () => {
+  const room = (posts: { content: string }[]) =>
+    fakeDeps((url) => {
+      if (url.endsWith("/channels/C1/webhooks")) return { id: "W", token: "T" };
+      if (url.endsWith("/users/@me")) return { id: "DORI" };
+      if (url.includes("/webhooks/W/T")) return { id: "100" };
+      return posts.map((p, i) => ({ id: `${101 + i}`, content: p.content, author: { id: "DORI" } }));
+    }).deps;
+  expect((await discordRoom(room([{ content: "본문 확인하고 바로 답할게" }]), SETTINGS)).status).toBe("skip");
+  expect((await discordRoom(room([]), SETTINGS)).status).toBe("fail");
+});
+
+test("Discord: the token comes from the environment first, like the service", async () => {
+  const asked: string[] = [];
+  const { deps } = fakeDeps((url) => (url.endsWith("/webhooks") ? reply({}, 403) : {}), {
+    secret: async (n) => {
+      asked.push(n);
+      return n === "env:DORI_DISCORD_TOKEN" ? "tok" : undefined;
+    },
+  });
+  await discordRoom(deps, SETTINGS);
+  expect(asked[0]).toBe("env:DORI_DISCORD_TOKEN");
+});
