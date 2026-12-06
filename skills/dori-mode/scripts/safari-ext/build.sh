@@ -3,11 +3,16 @@
 # extension's built background.js at build time and stays out of git (those built copies are ignored). The build products copy is removed so Safari lists one 도리 손 only.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# The hand token: keychain dori-browser-hand.token first (dori vault), else the 0600 file, made once when neither has it.
 tok="$HOME/.dori-superagent/secrets/browser-hand.token"
-[ -s "$tok" ] || { mkdir -p "$(dirname "$tok")"; openssl rand -hex 24 > "$tok"; chmod 600 "$tok"; }
+hand="$(security find-generic-password -a dori -s dori-browser-hand.token -w 2>/dev/null || true)"
+if [ -z "$hand" ]; then
+  [ -s "$tok" ] || { mkdir -p "$(dirname "$tok")"; openssl rand -hex 24 > "$tok"; chmod 600 "$tok"; }
+  hand="$(cat "$tok")"
+fi
 res="$here/xcode/DoriHand/DoriHand Extension/Resources"
 cp "$here/ext/manifest.json" "$here/ext/content.js" "$res/"
-{ printf 'const DORI_HAND_TOKEN = "%s";\n' "$(cat "$tok")"; cat "$here/ext/background.js"; } > "$res/background.js"
+{ printf 'const DORI_HAND_TOKEN = "%s";\n' "$hand"; cat "$here/ext/background.js"; } > "$res/background.js"
 # Signed with the owner's Apple Development certificate when an Apple account is in Xcode (2026-12-04), so Safari keeps
 # the extension across restarts without 'Allow unsigned extensions' and the Mac password. The team is the account's
 # first team in Xcode's own settings (DORI_HAND_TEAM overrides); without one it falls back to the local ad-hoc signature.

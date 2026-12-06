@@ -1,5 +1,6 @@
 /** 도리방's bot: its token file, the owner who alone may press or type, and the chat it talks in. */
-import { existsSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { readSecretValue } from "../../../../src/vault.ts";
 import type { DoriConfig } from "./config.ts";
 import { fetchHttp } from "./messenger/http.ts";
 import { Telegram } from "./messenger/telegram.ts";
@@ -17,8 +18,12 @@ export type DorichatConfig = {
 };
 
 const cfgOf = (config: DoriConfig): DorichatConfig => (config as { dorichat?: DorichatConfig }).dorichat ?? {};
+/** The bot token: keychain `dori-<tokenFile's name>` first, else the token file itself (undefined when neither). */
+const tokenOf = (cfg: DorichatConfig): string | undefined =>
+  cfg.tokenFile ? readSecretValue(dirname(cfg.tokenFile), cfg.tokenFile.split("/").pop() ?? "") : undefined;
 export const dorichatBot = (config: DoriConfig): { tg: Telegram; cfg: DorichatConfig } | undefined => {
   const cfg = cfgOf(config);
-  if (!cfg.tokenFile || !existsSync(cfg.tokenFile)) return undefined;
-  return { tg: new Telegram(fetchHttp, realClock, readFileSync(cfg.tokenFile, "utf8").trim()), cfg };
+  const token = tokenOf(cfg);
+  if (!token || !cfg.tokenFile) return undefined;
+  return { tg: new Telegram(fetchHttp, realClock, token), cfg };
 };

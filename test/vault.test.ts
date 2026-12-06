@@ -1,0 +1,122 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  type Ran,
+  type Security,
+  hasSecret,
+  keychainItems,
+  keychainVault,
+  parseFindPassword,
+  readSecretValue,
+  vaultFiles,
+  vaultNames,
+  writeSecret,
+} from "../src/vault.ts";
+
+const FAKE = "fake-token-1234";
+
+/** A recorder standing in for `security`: values by service, every line it was given. */
+const fakeSecurity = (
+  stored: Record<string, string> = {},
+): Security & { readonly lines: string[]; readonly calls: string[] } => {
+  const lines: string[] = [];
+  const calls: string[] = [];
+  return {
+    lines,
+    calls,
+    call: (args) => {
+      calls.push(args.join(" "));
+      if (args[0] === "find-generic-password") {
+        const service = args[args.indexOf("-s") + 1] ?? "";
+        const value = stored[service];
+        if (value === undefined) return { code: 44, out: "", err: "The specified item could not be found" } as Ran;
+        const quoted = /^[\x20-\x7e]*$/.test(value)
+          ? `"${value}"`
+          : `0x${Buffer.from(value).toString("hex").toUpperCase()}  "x"`;
+        return { code: 0, out: args.includes("-g") ? "" : `${value}\n`, err: `password: ${quoted}\n` } as Ran;
+      }
+      const dump = Object.entries(stored)
+        .map(
+          ([service]) => `keychain: "/x/login.keychain-db"\n    "svce"<blob>="${service}"\n    "acct"<blob>="dori"\n`,
+        )
+        .join("");
+      return { code: 0, out: dump, err: "" } as Ran;
+    },
+    script: (text) => {
+      lines.push(text);
+      const add = text.match(/add-generic-password -U -a dori -s (\S+) -X ([0-9a-f]*)/);
+      if (!add) return { code: 1, out: "", err: "bad line" } as Ran;
+      stored[add[1] ?? ""] = Buffer.from(add[2] ?? "", "hex").toString("utf8");
+      return { code: 0, out: "", err: "" } as Ran;
+    },
+  };
+};
+
+test("the keychain is read before the file, and the file is the fallback", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  writeFileSync(join(dir, "discord-token"), `${FAKE}-file\n`);
+  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(), "darwin"))).toBe(`${FAKE}-file`);
+  const stored = { "dori-discord-token": "from-keychain" };
+  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "darwin"))).toBe("from-keychain");
+  expect(readSecretValue(dir, "missing", keychainVault(fakeSecurity(), "darwin"))).toBeUndefined();
+  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "linux"))).toBe(`${FAKE}-file`);
+});
+
+test("a value goes to security -i as hex on stdin, never on a command line", () => {
+  const stored: Record<string, string> = {};
+  const security = fakeSecurity(stored);
+  writeSecret(security, "cheapllm-key", FAKE);
+  expect(stored["dori-cheapllm-key"]).toBe(FAKE);
+  expect(security.lines).toHaveLength(1);
+  expect(security.lines[0]).toContain(`-X ${Buffer.from(FAKE).toString("hex")}`);
+  expect(security.calls).toEqual([]);
+  expect(hasSecret(security, "cheapllm-key")).toBe(true);
+  expect(hasSecret(security, "nope")).toBe(false);
+  expect(() => writeSecret(security, "empty", "")).toThrow();
+});
+
+test("a -g answer is read as text or as the hex security uses for anything else", () => {
+  expect(parseFindPassword(`password: "${FAKE}"\n`)).toBe(FAKE);
+  expect(parseFindPassword(`password: 0x${Buffer.from("a\nb").toString("hex")}  "a\\012b"\n`)).toBe("a\nb");
+  expect(parseFindPassword(`password: "${FAKE.replace("-", "\\134")}"\n`)).toBe(FAKE.replace("-", "\\"));
+  expect(parseFindPassword("no password line")).toBeUndefined();
+});
+
+test("the keychain lists dori-* services and leaves other items alone", () => {
+  const dump = [
+    `keychain: "/x/login.keychain-db"`,
+    `    0x00000007 <blob>="dori-discord-token"`,
+    `    0x00000008 <blob>=<NULL>`,
+    `    "acct"<blob>="dori"`,
+    `    "desc"<blob>="a token"`,
+    `    "svce"<blob>="dori-discord-token"`,
+    `keychain: "/x/login.keychain-db"`,
+    `    0x00000007 <blob>="com.apple.something"`,
+    `    "acct"<blob>="dori"`,
+    `    "svce"<blob>="com.apple.something"`,
+    `keychain: "/x/login.keychain-db"`,
+    `    0x00000007 <blob>="7B3C2F10-0A4D-4E5F-9A6B-1C2D3E4F5A6B"`,
+    `    "acct"<blob>="dori"`,
+    `    "svce"<blob>="7B3C2F10-0A4D-4E5F-9A6B-1C2D3E4F5A6B"`,
+  ].join("\n");
+  expect(keychainItems(dump)).toEqual([
+    ["dori-discord-token", "dori"],
+    ["com.apple.something", "dori"],
+    ["7B3C2F10-0A4D-4E5F-9A6B-1C2D3E4F5A6B", "dori"],
+  ]);
+  const { names, unread } = vaultNames(fakeSecurity({ "dori-browser-bridge.token": "x", other: "y" }));
+  expect(names).toEqual(["browser-bridge.token"]);
+  expect(unread).toBe(0);
+});
+
+test("migrate sees regular files only, never a backup or a half-written temp", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  mkdirSync(join(dir, "nested"));
+  for (const name of ["b-key", "a-key.bak-vault", "c.tmp", "youtube-token.json", "nested"])
+    if (name !== "nested") writeFileSync(join(dir, name), "x");
+  expect(vaultFiles(dir)).toEqual(["b-key", "youtube-token.json"]);
+  expect(vaultFiles(join(dir, "absent"))).toEqual([]);
+});

@@ -5,8 +5,8 @@
  * to post and the owner's account was banned twice, so a Cue token that is byte-for-byte another bot's token, or
  * that belongs to another bot on Discord, is refused before anything is sent. Nothing here logs a token value.
  */
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readSecretValue } from "../vault.ts";
 
 export type DiscordCreds = {
   readonly cueToken: string;
@@ -31,11 +31,8 @@ export class CredentialError extends Error {
 }
 
 const readSecret = (path: string): string | undefined => {
-  try {
-    return readFileSync(path, "utf8").trim() || undefined;
-  } catch {
-    return undefined;
-  }
+  const parts = path.split("/");
+  return readSecretValue(parts.slice(0, -1).join("/"), parts.at(-1) ?? "");
 };
 
 export type TokenIdentity = { readonly id: string; readonly bot: boolean };

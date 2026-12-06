@@ -8,6 +8,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { readSecretValue } from "../../../../src/vault.ts";
 import type { DoriConfig } from "./config.ts";
 
 export const BRIDGE_PORT = 47613;
@@ -34,6 +35,8 @@ export const tokenPath = (config: DoriConfig, name = "browser-bridge"): string =
 
 /** A shared token, made once (random, 0600): `browser-bridge` for commands, `browser-hand` for the extension. */
 export const bridgeToken = (config: DoriConfig, name = "browser-bridge"): string => {
+  const stored = readSecretValue(dirname(tokenPath(config)), `${name}.token`);
+  if (stored) return stored;
   const f = tokenPath(config, name);
   if (!existsSync(f)) {
     mkdirSync(dirname(f), { recursive: true });

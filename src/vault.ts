@@ -1,0 +1,155 @@
+/**
+ * The Mac keychain as dori's one place for secrets (지브 2026-12-06). A secret is named by its file's name in a secrets
+ * directory (`secrets/discord-token` -> `discord-token`) and lives in the login keychain as the generic password whose
+ * service is `dori-<name>` and whose account is `dori`. Readers ask the keychain first and fall back to the file, so a
+ * half-done move never leaves a token unread; `security` never gets a secret on its command line (ps, logs), only hex on
+ * its stdin. Nothing here prints a value: errors name the service and the path.
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+/** The generic password's service prefix and account, fixed so every reader looks in the same place. */
+export const SERVICE_PREFIX = "dori-";
+export const ACCOUNT = "dori";
+
+export type Ran = { readonly code: number; readonly out: string; readonly err: string };
+
+/** How the keychain is reached: the real `security`, or a recorder that stands in for it in tests. */
+export type Security = {
+  readonly call: (args: readonly string[]) => Ran;
+  readonly script: (lines: string) => Ran;
+};
+
+const text = (b: Uint8Array | null): string => (b ? new TextDecoder().decode(b) : "");
+
+export const realSecurity: Security = {
+  call: (args) => {
+    const r = Bun.spawnSync(["security", ...args], { stdout: "pipe", stderr: "pipe" });
+    return { code: r.exitCode ?? 127, out: text(r.stdout), err: text(r.stderr) };
+  },
+  script: (lines) => {
+    const r = Bun.spawnSync(["security", "-i"], { stdin: new Blob([lines]), stdout: "pipe", stderr: "pipe" });
+    return { code: r.exitCode ?? 127, out: text(r.stdout), err: text(r.stderr) };
+  },
+};
+
+/** The keychain a process reads through: keychain first, file second. DORI_VAULT=off (tests) keeps it to the file. */
+export type Vault = {
+  readonly get: (service: string) => string | undefined;
+};
+
+export const vaultOff = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  (env["DORI_VAULT"] ?? "").trim().toLowerCase() === "off";
+
+export const keychainVault = (security: Security, platform: string = process.platform): Vault => ({
+  get: (service) => {
+    if (platform !== "darwin") return undefined;
+    const r = security.call(["find-generic-password", "-a", ACCOUNT, "-s", service, "-g"]);
+    return r.code === 0 ? parseFindPassword(r.err) : undefined;
+  },
+});
+
+/** `-g`'s answer, on stderr: `"text"` for a printable value, `0x6162  "ab"` when it has anything else. */
+export const parseFindPassword = (out: string): string | undefined => {
+  const line = out.split("\n").find((l) => l.startsWith("password: "));
+  if (!line) return undefined;
+  const rest = line.slice("password: ".length);
+  const hex = rest.match(/^0x([0-9A-Fa-f]*) /);
+  if (hex) return Buffer.from(hex[1] ?? "", "hex").toString("utf8");
+  const plain = rest.match(/^"(.*)"$/s);
+  return plain ? unescapeC(plain[1] ?? "") : undefined;
+};
+
+const unescapeC = (s: string): string =>
+  s.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
+
+const defaultVault = (): Vault =>
+  vaultOff(process.env) || process.platform !== "darwin" ? { get: () => undefined } : keychainVault(realSecurity);
+
+/**
+ * The secret named `name` in `dir`: the keychain's `dori-<name>` first, else the file `dir/<name>` read as text
+ * (trimmed), else undefined. `vault` is injectable for tests.
+ */
+export const readSecretValue = (dir: string, name: string, vault: Vault = defaultVault()): string | undefined => {
+  const stored = vault.get(`${SERVICE_PREFIX}${name}`);
+  if (stored !== undefined) return stored || undefined;
+  try {
+    return readFileSync(join(dir, name), "utf8").trim() || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** `security add-generic-password -U` for `dori-<name>`, the value only as hex on `security -i`'s stdin. */
+export const writeSecret = (security: Security, name: string, value: string): void => {
+  if (!value) throw new Error(`a secret cannot be empty (${name})`);
+  const hex = Buffer.from(value, "utf8").toString("hex");
+  const r = security.script(`add-generic-password -U -a ${ACCOUNT} -s ${SERVICE_PREFIX}${name} -X ${hex}\n`);
+  if (r.code !== 0) throw new Error(`security could not store ${SERVICE_PREFIX}${name}: ${r.err.trim().slice(0, 160)}`);
+};
+
+/** Whether `dori-<name>` is in the keychain (its value is not read). */
+export const hasSecret = (security: Security, name: string): boolean =>
+  security.call(["find-generic-password", "-a", ACCOUNT, "-s", `${SERVICE_PREFIX}${name}`]).code === 0;
+
+const DASHED_UUID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+
+/**
+ * The labels of the `dori-<name>` generic passwords in the login keychain, sorted. `security` has no listing by
+ * service, so this reads `dump-keychain` metadata (never a password) for the service and account of every item; a
+ * service that is a UUID (a curated item whose secret the dump withholds) is counted in `unread`.
+ */
+export const vaultNames = (security: Security): { readonly names: readonly string[]; readonly unread: number } => {
+  const names = new Set<string>();
+  let unread = 0;
+  for (const [service, account] of keychainItems(security.call(["dump-keychain"]).out)) {
+    if (account !== ACCOUNT) continue;
+    if (service.startsWith(SERVICE_PREFIX)) names.add(service.slice(SERVICE_PREFIX.length));
+    else if (DASHED_UUID.test(service) || service === "") unread += 1;
+  }
+  return { names: [...names].sort(), unread };
+};
+
+/** Service and account of each item `dump-keychain` printed: the named `"svce"`/`"acct"` lines, or 0x7/0x8 hex in old dumps. */
+export const keychainItems = (dump: string): Array<[string, string]> => {
+  const items: Array<[string, string]> = [];
+  let service: string | undefined;
+  let account: string | undefined;
+  const flush = (): void => {
+    if (service !== undefined && account !== undefined) items.push([service, account]);
+    service = undefined;
+    account = undefined;
+  };
+  for (const line of dump.split("\n")) {
+    if (/^keychain:/.test(line)) flush();
+    const named = line.match(/^\s*"(svce|acct)"<blob>="((?:[^"\\]|\\.)*)"$/);
+    if (named) {
+      const value = (named[2] ?? "").replace(/\\(.)/g, "$1");
+      if (named[1] === "svce") service = value;
+      else account = value;
+      continue;
+    }
+    const numeric = line.match(/^\s*0x0000000([78])\s+(?:(\d+)\s+)?(?:"([^"]*)"|([0-9A-Fa-f]+))\s*$/);
+    if (!numeric) continue;
+    const value = numeric[3] !== undefined ? numeric[3] : Buffer.from(numeric[4] ?? "", "hex").toString("utf8");
+    if (numeric[1] === "7") service = value;
+    else account = value;
+  }
+  flush();
+  return items;
+};
+
+/** A file of a secrets directory that `migrate` may move: a regular file, not a backup or a half-written temp. */
+export const migratable = (path: string): boolean => {
+  const skip = [".bak-vault", ".bak", ".tmp"];
+  const name = path.split("/").pop() ?? "";
+  return !skip.some((suffix) => name.endsWith(suffix)) && statSync(path).isFile();
+};
+
+/** The names a migrate would store under `dir`: every regular file directly in it, sorted. */
+export const vaultFiles = (dir: string): string[] =>
+  existsSync(dir)
+    ? readdirSync(dir)
+        .filter((name) => migratable(join(dir, name)))
+        .sort()
+    : [];
