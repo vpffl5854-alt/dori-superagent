@@ -31,6 +31,7 @@ export const fakeDeps = (route: Route, over: Partial<EvalDeps> = {}) => {
       return r instanceof Response ? r : reply(r);
     },
     now: () => t,
+    random: () => 0.5,
     sleep: async (ms) => {
       t += ms;
     },

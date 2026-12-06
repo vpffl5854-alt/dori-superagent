@@ -55,6 +55,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
   const deps: EvalDeps = {
     fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(30_000) }),
     now: () => Date.now(),
+    random: () => Math.random(),
     sleep: (ms) => Bun.sleep(ms),
     secret: async (name) => {
       if (name.startsWith("env:")) return process.env[name.slice(4)] || undefined;

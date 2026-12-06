@@ -18,6 +18,8 @@ export type EvalResult = {
 export type EvalDeps = {
   readonly fetch: (url: string, init?: RequestInit) => Promise<Response>;
   readonly now: () => number;
+  /** A number in [0, 1) that differs per run, so two checks started in the same second never ask the same sum. */
+  readonly random: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly secret: (name: string) => Promise<string | undefined>;
   readonly browser: (
@@ -75,9 +77,10 @@ export const evalSettings = (config: DoriConfig): EvalSettings => {
 };
 
 /** The question every room scenario asks: a sum no stale answer in the room can match by accident. */
-export const question = (deps: Pick<EvalDeps, "now">): { readonly text: string; readonly answer: string } => {
-  const a = 11 + (deps.now() % 37);
-  const b = 23 + (Math.floor(deps.now() / 1000) % 41);
+export const question = (deps: Pick<EvalDeps, "random">): { readonly text: string; readonly answer: string } => {
+  const r = deps.random();
+  const a = 11 + Math.floor(r * 37);
+  const b = 23 + (Math.floor(r * 37 * 41) % 41);
   return { text: `[회귀 시험] ${a} 더하기 ${b}는? 숫자만 답해.`, answer: String(a + b) };
 };
 

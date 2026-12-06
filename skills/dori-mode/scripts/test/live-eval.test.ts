@@ -189,3 +189,8 @@ test("the nightly fixer leaves out the live check's own 맥손 jobs", async () =
   expect(fixableFailure({ ...e, goal: "[회귀 시험] 사파리 뒤쪽 탭에서 …" })).toBe(false);
   expect(fixableFailure({ ...e, goal: "메모 앱에 장보기 적어" })).toBe(true);
 });
+
+test("two checks started in the same second ask different sums", async () => {
+  const { question } = await import("../src/live-eval.ts");
+  expect(question({ random: () => 0.1 }).text).not.toBe(question({ random: () => 0.7 }).text);
+});
