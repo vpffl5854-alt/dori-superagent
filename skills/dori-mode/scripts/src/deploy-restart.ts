@@ -58,6 +58,8 @@ export const restartAll = async (
   config: DoriConfig,
   labels: readonly string[],
   io: RestartIo = realIo(config),
+  /** Filled with the labels left out (missing on this Mac or turned off), so the owner sees them too. */
+  leftOut: string[] = [],
 ): Promise<string[]> => {
   const uid = process.getuid?.() ?? 501;
   const stuck: string[] = [];
@@ -70,6 +72,7 @@ export const restartAll = async (
     const kind = classifyRestart(label, k.code, printed, disabled);
     if (kind === "restarted") restarted.push(label);
     if (kind === "stuck") stuck.push(label);
+    if (kind === "left-out") leftOut.push(label);
   }
   await restartMac(io, uid, disabled, stuck);
   await io.sleep(5_000);

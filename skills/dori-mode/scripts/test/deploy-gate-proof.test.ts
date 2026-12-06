@@ -80,3 +80,16 @@ test("an error in the middle of the check still rolls the new code back", async 
   expect(r.head()).toBe(OLD);
   expect(r.told[0]).toContain("시험 중 오류: statSync ENOENT");
 });
+
+test("services the restart left out are named to the owner, without failing the deploy", async () => {
+  const r = rig();
+  const deps = { ...r.deps, leftOut: () => ["com.dori.er"] };
+  expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("deployed");
+  expect(r.told[0]).toContain("다시 안 띄움(이 맥에 없거나 꺼 둠): com.dori.er");
+});
+
+test("the merge takes the exact commit the check was decided on", async () => {
+  const r = rig();
+  await go(r);
+  expect(r.git).toContainEqual(["merge", "--ff-only", NEW]);
+});

@@ -14,6 +14,8 @@ export type DeployDeps = {
   readonly git: (args: readonly string[]) => Promise<Ran>;
   /** Restarts the long-running services; returns the ones that would not restart. */
   readonly restart: () => Promise<readonly string[]>;
+  /** Services the last restart left out (not on this Mac, or turned off): shown to the owner, not failed. */
+  readonly leftOut?: () => readonly string[];
   /** Waits for the restarted services to come up before they are asked anything. */
   readonly settle: () => Promise<void>;
   readonly evaluate: () => Promise<readonly EvalResult[]>;
@@ -149,7 +151,8 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   }
   // Marked before the merge: a run that dies anywhere after it leaves code the next run must still check.
   d.state.write(PENDING, `${head} ${to}`);
-  const ff = await d.git(["merge", "--ff-only", `${o.remote}/${o.branch}`]);
+  // The commit checked above, not whatever the branch points at a moment later.
+  const ff = await d.git(["merge", "--ff-only", to]);
   if (ff.code !== 0) {
     d.state.write(PENDING, "");
     await d.tell(`[배포] ${short(head)} → ${short(to)} 를 못 받았어요(앞으로 감기 안 됨): ${ff.err.slice(0, 160)}`);
@@ -189,6 +192,7 @@ const keepOrRollBack = async (
     ...results.map(evalLine),
     ...stuck.map((s) => (s.startsWith("패키지") ? s : `다시 못 띄움: ${s}`)),
     ...(broke ? [broke] : []),
+    ...(d.leftOut?.().length ? [`다시 안 띄움(이 맥에 없거나 꺼 둠): ${d.leftOut().join(", ")}`] : []),
   ];
   // No evidence is not a pass: nothing passed at all, or the scenario of a service this change touched was skipped.
   const missed = [...required].filter(

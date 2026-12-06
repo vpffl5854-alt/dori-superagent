@@ -23,7 +23,7 @@ export const decideFix = async (
   config: DoriConfig,
   key: string,
   go: boolean,
-): Promise<{ done: boolean; line: string }> => {
+): Promise<{ done: boolean; line: string; deploy?: boolean }> => {
   const c = cfgOf(config);
   const path = resultPath(c.dir, key);
   const r = parseResult(existsSync(path) ? readFileSync(path, "utf8") : "");
@@ -33,6 +33,7 @@ export const decideFix = async (
   const h = harnessOf(config);
   const pr = r.pr ? /\/pull\/(\d+)$/.exec(r.pr)?.[1] : undefined;
   let line: string;
+  let deploy = false;
   if (go && a === "merge" && pr) {
     const checks = await run(["gh", "pr", "checks", pr, "--repo", c.repo], { timeoutMs: 60_000 });
     if (checks.code !== 0)
@@ -40,26 +41,16 @@ export const decideFix = async (
     const m = await run(["gh", "pr", "merge", pr, "--repo", c.repo, "--merge", "--delete-branch"], {
       timeoutMs: 120_000,
     });
-    if (m.code !== 0) return not(`${key}: 합치기 실패 — ${(m.err || m.out).trim().slice(0, 200)}`);
-    // The live checkout takes the merge through the deploy gate (live check, rollback on failure), never a bare pull.
-    // It runs for minutes, so it goes to the background and reports to 도리방 itself.
-    // `--background` returns at once and runs the deploy in a session of its own, so restarting this listener
-    // (com.dori.dorichat is one of the services it restarts) cannot kill it midway.
-    const started = await run([process.execPath, join(import.meta.dir, "cli.ts"), "deploy", "--background"], {
-      timeoutMs: 30_000,
-    });
-    line =
-      started.code === 0
-        ? `${key}: 합쳤고 배포 시험을 시작했어요(결과는 도리방으로) ${r.pr}`
-        : `${key}: 합쳤지만 배포를 시작하지 못했어요(리드가 받게 할게요) ${r.pr}`;
-    if (started.code !== 0)
-      await run([
-        ...h,
-        "send",
-        "lead",
-        "--text",
-        `[밤 점검] ${r.pr} 합쳐짐. 배포를 시작하지 못했다(${(started.err || started.out).slice(0, 120)}): dori-skill deploy --background 를 돌려 줘.`,
-      ]);
+    // A press killed after the merge (the listener restarted) is pressed again: an already-merged PR is a success.
+    const merged =
+      m.code === 0 ||
+      (await run(["gh", "pr", "view", pr, "--repo", c.repo, "--json", "state", "-q", ".state"])).out.trim() ===
+        "MERGED";
+    if (!merged) return not(`${key}: 합치기 실패 — ${(m.err || m.out).trim().slice(0, 200)}`);
+    // The live checkout takes the merge through the deploy gate, never a bare pull. The caller starts it once its own
+    // handling is over (`startDeploy`): the deploy restarts the 도리방 listener, which may be the caller.
+    line = `${key}: 합쳤고 배포 시험을 시작해요(결과는 도리방으로) ${r.pr}`;
+    deploy = true;
   } else if (go && a === "open" && r.repo && r.head && r.title && r.bodyFile) {
     const o = await run(
       ["gh", "pr", "create", "--repo", r.repo, "--head", r.head, "--title", r.title, "--body-file", r.bodyFile],
@@ -76,7 +67,7 @@ export const decideFix = async (
   if (existsSync(wt)) await run(["git", "-C", c.live, "worktree", "remove", "--force", wt], { timeoutMs: 60_000 });
   writeFileSync(join(c.dir, `${key}.done.json`), JSON.stringify({ ...r, decided: go ? "go" : "drop", line }));
   rmSync(path, { force: true });
-  return { done: true, line };
+  return { done: true, line, ...(deploy ? { deploy } : {}) };
 };
 
 /** One 도리방 message per waiting result, with its buttons (fixer.ts fixButtons). */
@@ -91,4 +82,23 @@ export const sendFixes = async (config: DoriConfig): Promise<number> => {
       reply_markup: { inline_keyboard: [fixButtons(p.key, p.result)] },
     });
   return pending.length;
+};
+
+/**
+ * Starts the deploy in a session of its own and returns at once; a launch that fails goes to the lead. Called after the
+ * press is answered, because the deploy restarts the 도리방 listener that may be the one calling.
+ */
+export const startDeploy = async (config: DoriConfig, why: string): Promise<boolean> => {
+  const started = await run([process.execPath, join(import.meta.dir, "cli.ts"), "deploy", "--background"], {
+    timeoutMs: 30_000,
+  });
+  if (started.code !== 0)
+    await run([
+      ...harnessOf(config),
+      "send",
+      "lead",
+      "--text",
+      `[밤 점검] ${why}. 배포를 시작하지 못했다(${(started.err || started.out).slice(0, 120)}): dori-skill deploy --background 를 돌려 줘.`,
+    ]);
+  return started.code === 0;
 };

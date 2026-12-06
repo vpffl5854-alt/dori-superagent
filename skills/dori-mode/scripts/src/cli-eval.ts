@@ -147,12 +147,17 @@ const deployCmd: Command = async ({ values, config }) => {
   const c = config as DeployConfig;
   const fx = cfgOf(config);
   const lockPath = join(config.stateDir, "eval", "deploy.lock");
+  const leftOut: string[] = [];
   mkdirSync(join(config.stateDir, "eval"), { recursive: true });
   try {
     const r = await deploy(
       {
         git: (args) => run(["git", "-C", c.liveRepo ?? fx.live, ...args], { timeoutMs: 120_000 }),
-        restart: () => restartAll(config, c.liveEval?.restart ?? RESTART),
+        restart: () => {
+          leftOut.length = 0;
+          return restartAll(config, c.liveEval?.restart ?? RESTART, undefined, leftOut);
+        },
+        leftOut: () => leftOut,
         install: () => installIn(c.liveRepo ?? fx.live),
         settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
         evaluate: () => runEval(realDeps(config), evalSettings(config), DEPLOY_SCENARIOS, SHARES_SAFARI),
