@@ -2,6 +2,8 @@ import { Refusal } from "./refusal.ts";
 
 export const USAGE = `dori - a proactive multi-session harness on herdr or hc + omo
 
+  dori --help                                 this list
+
   dori up [--cwd DIR]                         open lead, duty, duty loop and hourly loop sessions
   dori role <lead|duty> [REF]                 register a session (w1:p3, herdr:w1:p3, hc:t7) as lead or duty (default: this one)
   dori start <key> --brief FILE [--cwd DIR] [--budget-min N]
@@ -53,7 +55,9 @@ export type Args = { pos: string[]; flags: Map<string, string[]> };
 
 // Flags that never take a value. Every other flag takes the next argument verbatim, even one starting with "--", so a
 // relayed value such as `--from "$SENDER"` or `--text "$MSG"` can never turn into a flag like --to-shell (#66).
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
+// ops/hooks/pre-push skips a flag's value by the same list, read from the block below: a flag added here is a flag it
+// knows, without a second copy to drift. Keep the list one flag per quoted line.
+export const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "once",
   "force",
   "dry-run",

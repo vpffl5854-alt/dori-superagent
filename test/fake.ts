@@ -33,6 +33,7 @@ export class World {
   /** The hc terminals, for deps({ runtime: "hc" }); its calls are recorded in `calls` too. */
   hc = new FakeHc();
   calls: { cmd: string; argv: readonly string[]; cwd?: string }[] = [];
+  fg = new Map<string, string>();
   clock = 1_000_000;
   host: HostLoad = { load1: 1, cores: 8, memFreePct: 50 };
   next = 1;
@@ -83,6 +84,13 @@ export class World {
     return p;
   }
 
+  /** The tab each pane was opened in, so a tab close can end its root pane and nothing else. */
+  paneTab = new Map<string, string>();
+
+  forgetPane(id: string): void {
+    for (const table of [this.panes, this.gets, this.getHook, this.paneTab]) table.delete(id);
+  }
+
   exec: Exec = async (cmd, argv, options) => {
     this.calls.push({ cmd, argv, ...(options?.cwd === undefined ? {} : { cwd: options.cwd }) });
     if (cmd === "slow-hook" && this.hang) {
@@ -122,12 +130,20 @@ export class World {
     }
     if ((group === "tab" || group === "workspace") && verb === "create") {
       const pane = `w1:p${++this.next}`;
+      const tab = `w1:t${this.next}`;
       this.addPane(pane, "shell");
-      return ok({ root_pane: { pane_id: pane, tab_id: `w1:t${this.next}`, workspace_id: "w1" } });
+      this.paneTab.set(pane, tab);
+      return ok({ root_pane: { pane_id: pane, tab_id: tab, workspace_id: "w1" } });
+    }
+    // Closing a tab closes the pane it held, the tab's root pane, the way herdr does it.
+    if (group === "tab" && verb === "close") {
+      for (const [pane, tab] of this.paneTab) if (tab === id) this.forgetPane(pane);
+      return ok({});
     }
     if (group === "pane" && verb === "split") {
       const pane = `w1:p${++this.next}`;
       this.addPane(pane, "shell");
+      this.paneTab.set(pane, "w1:t1");
       return ok({ pane: { pane_id: pane, tab_id: "w1:t1", workspace_id: "w1" } });
     }
     const pane = id ? this.panes.get(id) : undefined;
@@ -167,7 +183,7 @@ export class World {
       return ok({});
     }
     if (group === "pane" && verb === "close") {
-      this.panes.delete(id!);
+      this.forgetPane(id!);
       return ok({});
     }
     return { code: 1, stdout: "", stderr: `unhandled ${argv.join(" ")}` };
