@@ -32,14 +32,16 @@ for root in "${roots[@]}"; do
   mkdir -p "$dest_dir"
   dest="$dest_dir/pre-push"
 
-  # An earlier version of this guard lived only in .git/hooks and is already installed on the machines this runs on, so
-  # upgrading there must replace it. That 2026-12-04 copy tested the whole expansion inside one bracket test; the
-  # sentinels are those two spellings, fixed strings, because a bare `"${VAR:-}"` fragment also sits in any unrelated
-  # hook that reads the same variable. A user's unrelated hook is left in place with a message instead of being
-  # silently clobbered.
-  if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" \
-      && ! grep -qF -e '# dori pre-push guard' "$dest" \
-      && ! { grep -qF -e '[ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]' "$dest" && grep -qx -e '  *exit 0' "$dest"; }; then
+  # An earlier version of this guard lives only in .git/hooks on the machines this runs on, and an upgrade there must
+  # replace it; the README's absolute install path re-runs this over such a checkout. A hook is ours when it carries this
+  # guard's header, this guard's own test line, or the legacy 2026-12-04 guard line (that copy built on that line);
+  # anything else is left alone.
+  ours() {
+    grep -qF -e '# dori pre-push guard' "$dest" && return 0
+    grep -qF -e 'if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then' "$dest" && return 0
+    grep -qF -e '[ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]' "$dest" && grep -qx -e '  *exit 0' "$dest"
+  }
+  if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" && ! ours; then
     echo "install-hooks: $dest exists and is not this guard; leaving it alone" >&2
     failed+=("$root")
     continue

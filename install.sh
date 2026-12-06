@@ -83,19 +83,21 @@ mkdir -p "$HOME/.dori"
 # so; that is reported here without failing an install that otherwise worked.
 live=""
 live_problem=""
-if [ -f "$HOME/.dori/config.json" ]; then
-  live=$(bun -e 'try { const c = JSON.parse(await Bun.file(process.env.HOME + "/.dori/config.json").text()); if (typeof c.liveRepo === "string") console.log(c.liveRepo) } catch {}' 2>/dev/null || true)
-  # The harness reads liveRepo the same way (src/live-repo.ts): a leading "~/" is $HOME. A relative path is refused, not
-  # resolved against this script's cwd, which is wherever the operator ran it, not where they meant.
+# The store root is $DORI_HOME when set (src/store.ts), else ~/.dori.
+config="${DORI_HOME:-$HOME/.dori}/config.json"
+if [ -f "$config" ]; then
+  live=$(KEY="$config" bun -e 'try { const c = JSON.parse(await Bun.file(process.env.KEY).text()); if (typeof c.liveRepo === "string") console.log(c.liveRepo) } catch {}' 2>/dev/null || true)
+  # The harness reads liveRepo the same way (src/live-repo.ts): a leading "~/" is $HOME. A relative path is refused
+  # rather than guessed: the harness resolves it against its own cwd, which this script cannot know.
   case "$live" in
     "~/") live="$HOME/" ;;
     "~/"*) live="$HOME/${live#\~/}" ;;
     ""|/*) ;;
-    *) live_problem="liveRepo $live is a relative path: the harness does not know which directory to resolve it against, so no checkout is guarded. Write it absolute (or ~/...)" ;;
+    *) live_problem="liveRepo $live is a relative path, and this script will not guess the directory it is relative to (the harness resolves it against its own cwd). Write it absolute (or ~/...)" ;;
   esac
 fi
 if [ -n "$live_problem" ]; then
-  echo "Pre-push guard: NOT installed in liveRepo. $live_problem; install.sh left it unguarded: its worktrees push from its .git/hooks. Fix config.json and run install.sh again." >&2
+  echo "Pre-push guard: NOT installed in liveRepo. $live_problem; install.sh left it unguarded: its worktrees push from its .git/hooks. Fix $config and run install.sh again." >&2
   live=""
 fi
 if [ ! -x "$src/ops/hooks/install-hooks" ]; then

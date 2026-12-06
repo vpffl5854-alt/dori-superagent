@@ -57,13 +57,15 @@ function setup() {
   git(root, "clone", "-q", upstream, src);
   mkdirSync(home);
   mkdirSync(bin);
+  // DORI_HOME from the developer's shell would otherwise point this install at their real config.
+  const { DORI_HOME: _ambientHome, ...fixtureEnv } = process.env;
   const realBun = Bun.which("bun") ?? "/usr/local/bin/bun";
   writeFileSync(join(bin, "bun"), `#!/bin/sh\n[ "$1" = "-e" ] || exit 0\nshift\nexec '${realBun}' -e "$1"\n`);
   chmodSync(join(bin, "bun"), 0o755);
   const install = () => {
     const r = Bun.spawnSync(["bash", script], {
       env: {
-        ...gitEnv,
+        ...fixtureEnv,
         HOME: home,
         XDG_STATE_HOME: join(home, ".local/state"),
         XDG_CONFIG_HOME: join(home, ".config"),

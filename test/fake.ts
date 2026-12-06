@@ -125,6 +125,11 @@ export class World {
       this.addPane(pane, "shell");
       return ok({ root_pane: { pane_id: pane, tab_id: `w1:t${this.next}`, workspace_id: "w1" } });
     }
+    // Closing a tab closes the pane it held; the fake keeps no tab list, so any pane counts as in a tab.
+    if (group === "tab" && verb === "close") {
+      for (const table of [this.panes, this.gets, this.getHook]) table.delete(id!);
+      return ok({});
+    }
     if (group === "pane" && verb === "split") {
       const pane = `w1:p${++this.next}`;
       this.addPane(pane, "shell");

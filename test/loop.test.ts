@@ -14,10 +14,7 @@ describe("hourly loop", () => {
     w.clock += 1000;
     add("urgent", { priority: 1 });
     w.clock += 1000;
-    add("new-five");
-    add("aaa-five");
-    lead.received.length = 0;
-
+    for (const id of ["new-five", "aaa-five"]) add(id);
     const run = await loopTick(d, { maxLanes: 3, maxStarts: 2 });
     expect(run.started).toEqual(["urgent (p1)", "old-five (p5)"]);
     expect(run.held).toEqual(["2 item(s) waiting: 1 free of 3 lanes, max 2/run"]);
@@ -42,8 +39,19 @@ describe("hourly loop", () => {
     expect(forced.started).toEqual(["aaa-five (p5)"]);
     expect(forced.held).toEqual(["1 item(s) waiting: 0 free of 3 lanes, max 2/run"]);
     w.clock += HOUR;
-    expect((await loopTick(d, { maxLanes: 3 })).started).toEqual([]);
-    expect(destructive()).toEqual([]);
+    expect([(await loopTick(d, { maxLanes: 3 })).started, destructive()]).toEqual([[], []]);
+  });
+
+  test("destructive() reports a pane or tab close, a `gh pr merge` and a push, and nothing else", async () => {
+    const { d, destructive } = setup();
+    const rt = d.runtimes.for({ runtime: "herdr", id: "w1:p1" });
+    await rt.close({ runtime: "herdr", id: "w1:p1" });
+    await rt.close({ runtime: "herdr", id: "w1:p2", container: "w1:t2" }, "container");
+    await d.exec("gh", ["pr", "merge", "9"]);
+    await d.exec("git", ["push", "origin", "main"]);
+    await d.exec("herdr", ["pane", "get", "w1:p1"]);
+    const verbs = (c: { argv: readonly string[] }) => c.argv.slice(0, 2).join(" ");
+    expect(destructive().map(verbs)).toEqual(["pane close", "tab close", "pr merge", "push origin"]);
   });
 
   test("destructive() counts a push behind -C <dir>, -c k=v or --no-pager, and not a commit that only quotes push", async () => {
@@ -59,8 +67,7 @@ describe("hourly loop", () => {
     const { w, d, brief, add, tick } = setup();
     add("next");
     add("blocked", { priority: 1, decision: "which database?" });
-    await startLane(d, "hand-a", brief, { group: "w1" });
-    await startLane(d, "hand-b", brief, { group: "w1" });
+    for (const key of ["hand-a", "hand-b"]) await startLane(d, key, brief, { group: "w1" });
     const full = await tick({ maxLanes: 2 });
     expect(full.started).toEqual([]);
     expect(full.held[0]).toContain("0 free of 2 lanes");
@@ -68,7 +75,8 @@ describe("hourly loop", () => {
 
     w.host = { load1: 20, cores: 8, memFreePct: 50 };
     expect((await tick({ maxLanes: 5 })).held[0]).toBe("host busy: load 20.0 (limit 8), mem free 50%");
-    expect((await tick({ maxLanes: 5, maxLoad: 10 })).held[0]).toBe("host busy: load 20.0 (limit 10), mem free 50%");
+    const strict = (await tick({ maxLanes: 5, maxLoad: 10 })).held[0];
+    expect(strict).toBe("host busy: load 20.0 (limit 10), mem free 50%");
     w.host = { load1: 1, cores: 8, memFreePct: 5 };
     expect((await tick({ maxLanes: 5 })).held[0]).toContain("mem free 5%");
     w.host = { load1: 1, cores: 8, memFreePct: 50 };
@@ -82,12 +90,10 @@ describe("hourly loop", () => {
     add("item-b");
     add("item-c");
     await tick({ maxStarts: 3 });
-
     const a = d.store.lane("item-a")!;
     await ready(d, "item-a", "fixed", ["note.txt"]);
     w.panes.get(a.paneId)!.status = "idle";
     await done(d, "item-a");
-
     w.panes.delete(d.store.lane("item-b")!.paneId);
     const lost = d.store.lane("item-b")!;
     lost.status = "lost";
@@ -142,9 +148,9 @@ describe("hourly loop", () => {
     w.clock += 4 * HOUR;
     await dutyTick(d);
     expect(d.store.lane("busy")!.lastActivityAt).toBe(w.clock);
-    const lanesBefore = readdirSync(join(d.store.root, "lanes")).map((f) =>
-      readFileSync(join(d.store.root, "lanes", f), "utf8"),
-    );
+    const byPane = (f: string) => readFileSync(join(d.store.root, "lanes", f));
+    const readLanes = () => readdirSync(join(d.store.root, "lanes")).map(byPane);
+    const lanesBefore = readLanes();
     const run = await tick({ maxStarts: 0 });
     expect(run.findings.sort()).toEqual([
       "busy working, no report for 4h",
@@ -153,9 +159,7 @@ describe("hourly loop", () => {
       "quiet working, no report for 4h",
       "wait-ci waiting 4h on: WAITING: CI on acme/app#3",
     ]);
-    const lanesAfter = readdirSync(join(d.store.root, "lanes")).map((f) =>
-      readFileSync(join(d.store.root, "lanes", f), "utf8"),
-    );
+    const lanesAfter = readLanes();
     expect(lanesAfter).toEqual(lanesBefore);
     expect(destructive()).toEqual([]);
   });

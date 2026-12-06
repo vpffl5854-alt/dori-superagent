@@ -8,7 +8,8 @@
 #
 # The body lives here, in the repository, and ops/hooks/install-hooks puts it at .git/hooks/pre-push of every repository
 # it is run in: the install clone, and the liveRepo the lanes push from. The earlier copy lived only in one .git/hooks,
-# which is outside version control: a re-clone, another clone or another machine had no guard at all.
+# which is outside version control: a re-clone, another clone or another machine had no guard at all. That earlier copy
+# opened with the header line below, so install-hooks accepts a file that starts with it as an older guard of ours.
 #
 # DORI_ALLOW_PUSH_DURING_REVIEW=1 overrides this when the operator knows the review is already spent. The override is
 # never silent: it says on stderr that it fired, so a habit of passing it stays visible instead of quietly disabling
@@ -20,11 +21,13 @@ fi
 
 # A review is any dori invocation whose `review` subcommand follows a dori entry point: `bin/dori.js` (the bundle),
 # `<repo>/src/cli.ts`, or the global `dori`. Matching the script name alone missed two of those three shapes, so the
-# guard matches argv order instead: an entry-point token, then the first non-option token after it is `review`, and a
-# later argument is the `owner/repo#N` every review names. That keeps `review --help` and prose that merely contains the
-# word from blocking an unrelated push, and it does not matter how the process was launched (`bun`, `bun run`,
-# `bun --smol`, `bunx`, `timeout 600`, a shell wrapper): argv order is the same in all of the shapes the four READMEs
-# name. A wrapper that quotes the whole command as one argument (`sh -c "dori review o/r#1"`) still escapes it.
+# guard matches argv order instead: the first bare token after an entry point is `review` once every flag and its value
+# is skipped (the CLI's boolean flags take none; see src/cli-args.ts), and a later argument is the `owner/repo#N` every
+# review names. That keeps `review --help` and prose that merely contains the word from blocking an unrelated push, and
+# it does not matter how the process was launched (`bun`, `bun run`, `bun --smol`, `bunx`, `timeout 600`, a shell
+# wrapper) or where the flags sit (`dori --model opus review o/r#1`, `dori o/r#1 review`) — argv order is the same in
+# every shape the four READMEs name. A wrapper that quotes the whole command as one argument (`sh -c "dori review
+# o/r#1"`) still escapes it.
 #
 # -ww because ps truncates long command lines to the terminal width, and a review under an absolute path is exactly
 # that long case. A ps that cannot run (a flag dialect it rejects, or no ps on PATH) leaves the guard blind. It still
@@ -49,18 +52,27 @@ ps_out=$(ps -eo pid=,etime=,args= -ww 2>/dev/null) || {
 # A ps that answers again retires a recorded skip: the next failure is a new one and is said afresh.
 [ -n "$ps_cache" ] && rm -f "$ps_cache" 2>/dev/null
 
-# The matcher prints the line it accepted, then the line's field number for the PR argument, then exits: `review` may
-# come before its `owner/repo#N` (`dori review o/r#1`) or after it (`dori --brief o/r#1 review`), so the PR is the first
-# #N token after the subcommand, which is the `owner/repo#N` every review names.
+# The matcher prints the line it accepted, then the line's field number for the PR argument, then exits. `review` is
+# any bare token after the entry point (flags and their values skipped, exactly as src/cli-args.ts collects positionals),
+# and the PR is the first `owner/repo#N` token after it, in either `dori review o/r#1` or `dori o/r#1 review` order.
 running=$(printf '%s\n' "$ps_out" | awk '
+  BEGIN { split("once force dry-run to-shell all resume reopen help", b, " "); for (n in b) bool[b[n]] = 1 }
   /[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+/ {
     for (i = 3; i < NF; i++) {
       if ($i !~ /(^|\/)(cli\.ts|dori\.js|dori)$/) continue
+      # A flag before `review` takes the next token as its value unless it is one of the CLI boolean flags, so
+      # `dori --model opus review o/r#1` and `dori --brief X review o/r#1` both reach the subcommand.
       j = i + 1
-      while (j <= NF && $j ~ /^-/) j++
+      while (j <= NF && $j ~ /^-/) {
+        nm = $j
+        sub(/^-+/, "", nm)
+        sub(/=.*/, "", nm)
+        if (($j ~ /=/) || (nm in bool)) j += 1
+        else j += 2
+      }
       if ($j != "review") continue
       at = 0
-      for (k = j + 1; k <= NF; k++) if ($k ~ /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+$/) { at = k; break }
+      for (k = j + 1; k <= NF; k++) if ($k ~ /#[0-9]+$/) { at = k; break }
       print $0
       print at
       exit

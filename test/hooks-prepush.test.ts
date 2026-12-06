@@ -19,8 +19,7 @@ function psStub(line: string, exitCode = 0): string {
   roots.push(root);
   const bin = join(root, "bin");
   mkdirSync(bin);
-  // The fixture is read from a file, not interpolated into the script, so `$`, backticks and backslashes reach the hook
-  // byte for byte.
+  // The line is read from a file, so `$`, backticks and backslashes reach the hook byte for byte.
   writeFileSync(join(root, "ps.txt"), `${line}\n`);
   writeFileSync(join(bin, "ps"), `#!/bin/sh\ncat '${join(root, "ps.txt")}'\nexit ${exitCode}\n`);
   chmodSync(join(bin, "ps"), 0o755);
@@ -28,8 +27,6 @@ function psStub(line: string, exitCode = 0): string {
 }
 
 const runHook = (path: string, extra: Record<string, string> = {}) => {
-  // The developer's shell decides neither whether the guard may fire nor which repository it talks to; the hook runs
-  // in a throwaway checkout, so its ps record never lands in this repository's .git.
   const kept = Object.entries(process.env).filter(([k]) => !SCRUBBED.includes(k));
   const env = { ...Object.fromEntries(kept), ...extra, PATH: extra["PATH"] ?? path };
   return Bun.spawnSync(["/bin/bash", hook], { env, cwd: checkout(), stdin: new Uint8Array() });
@@ -38,23 +35,15 @@ const push = (line: string, extra: Record<string, string> = {}) => runHook(`${ps
 
 const review = (launcher: string) => ` 4242  00:03  ${launcher} review vpffl5854-alt/dori-superagent#20`;
 
-test("blocks a review launched through the bin/dori shim", () => {
-  expect(push(review("bun ./bin/dori.js")).exitCode).toBe(1);
+test("blocks a review launched through the bin/dori shim or as bun <repo>/src/cli.ts", () => {
+  const r = push(review("bun ./bin/dori.js"));
+  expect([r.exitCode, r.stderr.toString().includes("push blocked")]).toEqual([1, true]);
+  expect(push(review("bun /Users/jib/dori-superagent/src/cli.ts")).exitCode).toBe(1);
 });
 
-test("blocks a review launched as bun <repo>/src/cli.ts — the documented command", () => {
-  const r = push(review("bun /Users/jib/dori-superagent/src/cli.ts"));
-  expect(r.exitCode).toBe(1);
-  expect(r.stderr.toString()).toContain("push blocked");
-});
-
-test("blocks a review launched through the global dori symlink", () => {
-  const r = push(review("bun /Users/jib/.bun/bin/dori"));
-  expect(r.exitCode).toBe(1);
-});
-
-test("blocks a review launched as a bare dori command", () => {
-  expect(push(" 4242  00:03  dori review vpffl5854-alt/dori-superagent#20").exitCode).toBe(1);
+test("blocks a review launched through the global dori symlink or as a bare dori command", () => {
+  const items = [review("bun /Users/jib/.bun/bin/dori"), " 4242  00:03  dori review vpffl5854-alt/dori-superagent#20"];
+  for (const line of items) expect([line, push(line).exitCode]).toEqual([line, 1]);
 });
 
 test("names the PR, pid and elapsed time it found", () => {
@@ -62,20 +51,11 @@ test("names the PR, pid and elapsed time it found", () => {
   expect(["#20", "4242", "00:03"].map((s) => err.includes(s))).toEqual([true, true, true]);
 });
 
-test("allows a push when nothing is reviewing", () => {
-  const r = push("  101  00:01  -zsh");
-  expect(r.exitCode).toBe(0);
-  expect(r.stderr.toString()).toBe("");
-});
-
-test("allows prose that merely contains the word review", () => {
-  expect(push(" 4242  00:03  bun ./bin/dori.js report x reviewer y").exitCode).toBe(0);
-});
-
-test("allows a command that quotes a review inside another command's argument", () => {
-  expect(
-    push(" 4242  00:03  git commit -m fix-review-of-src/cli.ts-in-vpffl5854-alt/dori-superagent#20").exitCode,
-  ).toBe(0);
+test("allows a push when nothing is reviewing, prose that only says review, and a quoted one", () => {
+  const lines = ["  101  00:01  -zsh", " 4242  00:03  bun ./bin/dori.js report x reviewer y"];
+  for (const line of lines) expect([line, push(line).exitCode, push(line).stderr.toString()]).toEqual([line, 0, ""]);
+  const quoted = " 4242  00:03  git commit -m fix-review-of-src/cli.ts-in-vpffl5854-alt/dori-superagent#20";
+  expect([quoted, push(quoted).exitCode]).toEqual([quoted, 0]);
 });
 
 test("allows a command that is not a review: review --help, or merge on a PR", () => {
@@ -85,8 +65,7 @@ test("allows a command that is not a review: review --help, or merge on a PR", (
 
 test("the override lets the push through and says so on stderr", () => {
   const r = push(review("bun ./bin/dori.js"), { DORI_ALLOW_PUSH_DURING_REVIEW: "1" });
-  expect(r.exitCode).toBe(0);
-  expect(r.stderr.toString()).toContain("DORI_ALLOW_PUSH_DURING_REVIEW=1");
+  expect([r.exitCode, r.stderr.toString().includes("DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, true]);
 });
 
 test("a ps that fails says so on every push, but the same failure only once a day", () => {
@@ -117,29 +96,47 @@ test("a ps that fails says so on every push, but the same failure only once a da
   expect([retires, run().stderr.toString().includes(quiet)]).toEqual([true, true]);
 });
 
+test("a shape that only looks like a review is let through: the subcommand is a flag's value", () => {
+  const lines = [
+    " 4242  00:03  bun ./bin/dori.js --text review o/dori-superagent#20",
+    " 4242  00:03  bun ./bin/dori.js show --review o/dori-superagent#20",
+    // `review` here is the PR slot's successor: the bare token after it is a flag, not the subcommand.
+    " 4242  00:03  bun ./bin/dori.js o/dori-superagent#20 review --model opus",
+  ];
+  for (const line of lines) expect([line, push(line).exitCode]).toEqual([line, 0]);
+});
+
 test("the push message names the PR the review runs, not the first #N on the command line", () => {
   // `review` may come before its PR; a later argument naming another PR must not stand in for it.
-  const r = push(" 4242  00:03  bun /r/src/cli.ts review vpffl5854-alt/dori-superagent#20 --note o/other#7");
-  expect(r.exitCode).toBe(1);
-  const err = r.stderr.toString();
-  expect([err.includes("vpffl5854-alt/dori-superagent#20"), err.includes("o/other#7")]).toEqual([true, false]);
+  const notes = push(" 4242  00:03  bun /r/src/cli.ts review o/r#20 --note o/other#7").stderr.toString();
+  expect([notes.includes("o/r#20"), notes.includes("o/other#7")]).toEqual([true, false]);
 });
 
-test("blocks a review behind interpreter flags, bunx or a timeout wrapper", () => {
-  for (const line of [
+const anchor = (t: string) => ` 4242  00:03  bun ./bin/dori.js ${t} o/dori-superagent#20`;
+test("every way a review is launched is blocked, and each message names its PR", () => {
+  const lines = [
+    anchor("--model opus review"),
+    anchor("--brief X review"),
+    anchor("--text=hi --model=opus review"),
+    anchor("--force review"),
+    anchor("review --brief"),
+    anchor("review"),
     " 4242  00:03  bun run /r/src/cli.ts review o/dori-superagent#20",
-    " 4242  00:03  bun --smol /r/src/cli.ts review o/dori-superagent#20",
     " 4242  00:03  bunx dori review o/dori-superagent#20",
     " 4242  00:03  timeout 600 dori review o/dori-superagent#20",
-    // `dori.js review <pr>`, the document order: the PR follows the subcommand.
-    " 4242  00:03  bun ./bin/dori.js review o/dori-superagent#20",
-    // An option between the subcommand and the PR, and a wrapper path with an earlier #N in it.
-    " 4242  00:03  bun ./bin/dori.js review --brief o/dori-superagent#20",
+    " 4242  00:03  dori review o/dori-superagent#20",
+    " 4242  00:03  bun /Users/jib/.bun/bin/dori review o/dori-superagent#20",
     " 4242  00:03  bun /r/pr-9/jobs/#12/bin/dori.js review o/dori-superagent#20",
-  ])
-    expect([line, push(line).exitCode]).toEqual([line, 1]);
+    " 4242  00:03  bun --smol /r/src/cli.ts --model opus review o/dori-superagent#20",
+  ];
+  for (const line of lines) {
+    const r = push(line);
+    expect([line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")]).toEqual([line, 1, true]);
+  }
 });
 
+// An environment-dependent smoke test (GNU/BSD `ps -eo ... -ww`, no stub): an unusual platform fails here first; the
+// hook contract itself is covered by the stub-`ps` tests above.
 test("the real ps reads the process table without the failure message", () => {
   const r = Bun.spawnSync(["/bin/bash", "ops/hooks/pre-push"], {
     cwd: checkout(),
@@ -222,11 +219,10 @@ test("install-hooks does not mistake a foreign hook that only mentions the overr
 test("install-hooks does not mistake a foreign hook that tests the override variable for ours", () => {
   const repo = checkout();
   // The closest neighbour to that guard: the same test, but the override only short-circuits one step.
-  const foreign = `#!/bin/sh\nif [ "\${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then exit 0; fi\necho foreign\n`;
+  const foreign = `#!/bin/sh\nmake sure: [ "\${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ] && echo\nexit 0\n`;
   writeFileSync(join(repo, ".git", "hooks", "pre-push"), foreign);
   const r = Bun.spawnSync(["/bin/bash", "ops/hooks/install-hooks"], { cwd: repo, env: gitEnv });
-  expect(r.exitCode).toBe(1);
-  expect(readFileSync(join(repo, ".git", "hooks", "pre-push"), "utf8")).toBe(foreign);
+  expect([r.exitCode, readFileSync(join(repo, ".git", "hooks", "pre-push"), "utf8") === foreign]).toEqual([1, true]);
 });
 
 test("install-hooks with several roots writes the guard into each repository", () => {
