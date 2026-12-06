@@ -18,6 +18,7 @@ const mac = (o: {
 }) => {
   const ran: string[][] = [];
   let tab = o.tab === "up";
+  let pid = 100;
   let stale: boolean | undefined;
   const io: RestartIo = {
     run: async (argv) => {
@@ -27,7 +28,10 @@ const mac = (o: {
       if (cmd === "launchctl" && sub === "print-disabled")
         return ok(`"com.dori.off" => disabled${o.hand === "off" ? '\n"com.dori.mac-hand" => disabled' : ""}`);
       if (cmd === "launchctl" && sub === "kickstart" && label === "com.dori.mac-hand") {
-        if (o.comesBack !== false) tab = true;
+        if (o.comesBack !== false) {
+          tab = true;
+          pid++;
+        }
         return ok();
       }
       if (cmd === "launchctl" && sub === "kickstart")
@@ -40,7 +44,7 @@ const mac = (o: {
             ? ok("state = running")
             : ok("state = not running");
       if (cmd === "plutil") return ok();
-      if (cmd === "pgrep") return tab ? ok() : no();
+      if (cmd === "pgrep") return tab ? ok(String(pid)) : no();
       if (cmd === "pkill") {
         tab = false;
         return ok();

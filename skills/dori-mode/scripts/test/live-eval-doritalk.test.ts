@@ -70,3 +70,14 @@ test("도리톡: a room that disappears while the answer is awaited is a skip at
   expect(r[0]?.status).toBe("skip");
   expect(r[0]?.ms).toBeLessThan(SETTINGS.pollMs);
 });
+
+test("도리톡: the hub unreachable while the answer is awaited (the call throws) is a skip", async () => {
+  let n = 0;
+  const f = fakeDeps(() => ({}), {
+    fetch: async () => {
+      if (++n === 1) return reply({ id: 7 });
+      throw new Error("ECONNRESET");
+    },
+  });
+  expect((await doritalkRoom(f.deps, SETTINGS)).detail).toContain("확인 못 함");
+});

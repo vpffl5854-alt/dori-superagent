@@ -34,7 +34,14 @@ export const doritalkRoom: Scenario = async (deps, s) => {
   let hit: DoritalkMessage | undefined;
   try {
     hit = await waitFor(deps, s.answerMs, s.pollMs, async () => {
-      const r = await deps.fetch(`${s.doritalkApi}/msgs?room=${room}&since=${posted.id}`, { headers });
+      // No connection, a timeout or a DNS failure is the hub being away, like a 5xx.
+      const r = await deps
+        .fetch(`${s.doritalkApi}/msgs?room=${room}&since=${posted.id}`, { headers })
+        .catch(() => undefined);
+      if (!r) {
+        hubDown = true;
+        return undefined;
+      }
       hubDown = r.status >= 500;
       if (hubDown) return undefined;
       if (r.status === 404) throw new Error(`HTTP 404 방(${s.doritalkRoom})을 찾을 수 없어요`);

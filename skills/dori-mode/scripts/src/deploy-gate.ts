@@ -61,12 +61,11 @@ type DeployOptions = {
 
 /** Written right after the fast-forward and cleared when the check is over: a run killed in between is resumed next time. */
 const PENDING = "deploy-pending";
-/** Written before the reset of a rollback and cleared once the services run the old code again. */
+/** Set before a rollback's reset, cleared once the services run the old code again. */
 const ROLLBACK = "deploy-rollback";
 /** Scenarios the gate does not run yet; a change that needs one is not deployed without the owner's `--force`. */
 const NOT_IN_GATE: ReadonlySet<string> = new Set(["디코도리", "사파리 확장"]);
-const LOCK_PAUSE_MS = 30_000;
-const LOCK_TRIES = 120;
+const [LOCK_PAUSE_MS, LOCK_TRIES] = [30_000, 120];
 
 export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
   // A deploy started while another runs waits its turn (the running one fixed its target before this merge), then
@@ -133,7 +132,7 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell(`[배포] ${short(to)} 는 전에 시험에 떨어져 되돌린 코드라 받지 않았어요(고친 커밋이 오거나 --force)`);
     return done("blocked", [`${short(to)} 는 전에 시험에 떨어져 되돌린 코드예요`]);
   }
-  // A commit made in the live checkout itself would make the merge a no-op and the check test code nobody deployed.
+  // A commit made in the live checkout itself would make the merge a no-op, testing code nobody deployed.
   const behind = await d.git(["merge-base", "--is-ancestor", "HEAD", `${o.remote}/${o.branch}`]);
   if (behind.code !== 0) {
     const why = `배포본에 ${o.remote}/${o.branch} 에 없는 커밋이 있음(${short(head)})`;
@@ -208,8 +207,16 @@ const keepOrRollBack = async (
         : "시험을 하나도 통과하지 못했어요(전부 건너뜀): 새 코드가 도는지 확인 못 함",
     );
   const failed = broke !== undefined || stuck.length > 0 || results.some((r) => r.status === "fail");
+  // Under --force, say plainly what was not verified instead of calling it a pass.
+  const unchecked = [...required].filter((n) => results.find((r) => r.name === n)?.status !== "pass");
+  const nonePassed = !results.some((r) => r.status === "pass");
+  if (o.force && o.evaluate !== false && (unchecked.length || nonePassed))
+    lines.push(
+      `--force 로 반영: 확인 못 한 시험 ${unchecked.length ? unchecked.join(", ") : "전부"}(지브 확인으로 갈음)`,
+    );
   if (!failed && !unproven) {
-    const how = o.evaluate === false ? "시험 생략" : "시험 통과";
+    const verified = o.evaluate !== false && !unchecked.length && !nonePassed;
+    const how = o.evaluate === false ? "시험 생략" : verified ? "시험 통과" : "확인 못 한 채 --force 로";
     await d.tell(`[배포] ${short(from)} → ${short(to)} 반영, ${how}${lines.length ? `\n${lines.join("\n")}` : ""}`);
     return done("deployed", lines);
   }

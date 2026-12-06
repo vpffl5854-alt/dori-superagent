@@ -3,7 +3,7 @@
  * not by an unrelated one that happened to pass. Paths are repository-relative, as `git diff --name-only` prints them.
  */
 const AREAS: readonly { readonly scenario: string; readonly paths: RegExp }[] = [
-  { scenario: "디코도리", paths: /messenger\/discord|cli-messenger\.ts$/ },
+  { scenario: "디코도리", paths: /messenger\/discord/ },
   { scenario: "도리톡", paths: /messenger\/doritalk|doritalk/ },
   { scenario: "도리 손", paths: /browser-bridge|cli-browser/ },
   // The deploy does not rebuild the Safari extension (safari-ext/build.sh is by hand), so the running hand would be the

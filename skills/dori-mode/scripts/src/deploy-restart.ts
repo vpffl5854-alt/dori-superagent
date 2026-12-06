@@ -110,12 +110,17 @@ const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: s
   if (hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled)) return io.macStale(true);
   for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);
   if (io.macWorking()) return io.macStale(true);
+  // Fresh means the old pid is gone and another one serves: an old process that outlived the stop is not a restart.
+  const pids = async () =>
+    (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).out.split("\n").filter(Boolean);
+  const old = new Set(await pids());
   await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
-  for (let i = 0; i < 20 && (await up()); i++) await io.sleep(500);
+  for (let i = 0; i < 20 && (await pids()).some((p) => old.has(p)); i++) await io.sleep(500);
   for (let i = 0; i < 9; i++) {
     await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
     await io.sleep(10_000);
-    if (await up()) return io.macStale(false);
+    const now = await pids();
+    if (now.length && !now.some((p) => old.has(p))) return io.macStale(false);
   }
   io.macStale(true);
   stuck.push("mac serve (맥손 탭)");

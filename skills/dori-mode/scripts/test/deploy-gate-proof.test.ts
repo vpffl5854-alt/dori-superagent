@@ -114,3 +114,15 @@ test("a Safari extension change, which the deploy does not rebuild, needs the ow
   expect((await go(r)).outcome).toBe("needs-check");
   expect(r.told[0]).toContain("사파리 확장");
 });
+
+test("a --force deploy that verified nothing says so instead of calling it a pass", async () => {
+  const r = rig({ results: [{ name: "도리톡", status: "skip", detail: "x", ms: 1 }] });
+  expect((await go(r, true)).outcome).toBe("deployed");
+  expect(r.told[0]).toContain("확인 못 한 채 --force");
+  expect(r.told[0]).not.toContain("시험 통과");
+});
+
+test("a Slack or Telegram change in cli-messenger.ts does not need the Discord check", async () => {
+  const r = rig({ changed: ["skills/dori-mode/scripts/src/cli-messenger.ts"] });
+  expect((await go(r)).outcome).toBe("deployed");
+});
