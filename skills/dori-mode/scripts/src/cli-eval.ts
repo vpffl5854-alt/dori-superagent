@@ -175,6 +175,7 @@ const startInBackground = (config: DoriConfig): void => {
 };
 
 const deployCmd: Command = async ({ values, config }) => {
+  if (values["only"] !== undefined) die("--only belongs to eval: deploy always runs its own scenarios");
   if (values["background"] === true) return startInBackground(config);
   const c = config as DeployConfig;
   const fx = cfgOf(config);

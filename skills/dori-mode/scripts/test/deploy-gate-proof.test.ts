@@ -216,3 +216,10 @@ test("a dead run's untested code is checked even after the checkout moved on to 
   expect((await go(r)).outcome).toBe("rolled-back");
   expect(r.git).toContainEqual(["reset", "--hard", OLD]);
 });
+
+test("an old 'not covered' note never shows up in a later deploy's result", async () => {
+  const r = rig({ changed: ["README.md"] });
+  r.state.set("deploy-uncovered", "src/old.ts");
+  await go(r);
+  expect(r.told[0]).not.toContain("src/old.ts");
+});

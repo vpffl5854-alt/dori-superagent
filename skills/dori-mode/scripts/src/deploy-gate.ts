@@ -84,6 +84,7 @@ export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployRes
 };
 
 const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
+  d.state.write(UNCOVERED, "");
   const head = await rev(d, "HEAD");
   // A rollback that died after its reset left the old code checked out but the services on the failed code.
   await finishRollback(d, head, o.branch, ROLLBACK);
@@ -153,7 +154,6 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   const loose = uncoveredFiles(files);
   if (loose.length)
     d.state.write(UNCOVERED, loose.slice(0, 6).join(", ") + (loose.length > 6 ? ` 외 ${loose.length - 6}개` : ""));
-  else d.state.write(UNCOVERED, "");
   return await keepOrRollBack(d, o, head, to, requiredScenarios(files));
 };
 
