@@ -82,15 +82,16 @@ test("whitespace from a copied .env line is trimmed, not treated as a bad id", (
   expect(said).toEqual([]);
 });
 
-test("a bot-account owner id (B…) is taken as the owner: a bot's post carries its B… id as the sender", () => {
+test("a bot-account id (B…) is refused at startup: bot posts are filtered before the owner compare", () => {
   const { result, said } = capture("B0AB12CD3");
-  expect(result).toEqual({ kind: "owner", ownerId: "B0AB12CD3" });
+  expect(result).toEqual({ kind: "not-user-id", prefix: "B" });
   expect(said).toEqual([]);
 });
 
-test("a prefix no message carries as its sender (A… app, T… workspace/team) is refused at startup", () => {
+test("a prefix that never reaches the owner compare (A… app, B… bot, T… workspace/team) is refused at startup", () => {
   for (const [raw, prefix] of [
     ["A0AB12CD3", "A"],
+    ["B0AB12CD3", "B"],
     ["T0AB12CD3", "T"],
   ] as const) {
     const { result, said } = capture(raw);
@@ -101,7 +102,7 @@ test("a prefix no message carries as its sender (A… app, T… workspace/team) 
     const line = ownerIdRefusal(prefix);
     expect(line).toContain("DORI_SLACK_OWNER_ID");
     expect(line).toContain(`${prefix}…`);
-    expect(line).toContain("user id (U…");
+    expect(line).toContain("U… id");
     expect(line).toContain("W… on Enterprise Grid");
   }
 });
@@ -115,57 +116,48 @@ test("a prefix whose sender role is unproven (E…) keeps the old warn-and-run p
 test("a non-member id stops the receiver before it takes a single message", async () => {
   for (const [raw, prefix] of [
     ["A0AB12CD3", "A"],
+    ["B0AB12CD3", "B"],
     ["T0AB12CD3", "T"],
   ] as const) {
-    const direct = capture(raw).result;
-    // Driven through the real loop: the first request would be auth.test, so reaching the HTTP stub at all is the failure.
-    // The stop is what keeps a regression here failing instead of polling forever: without the guard this runs a bounded
-    // number of passes and the assertions below go red.
+    // One-shot (`minutes = 0`): the call runs at most one pass and returns, so a regression cannot hang here — without the
+    // guard it reaches the HTTP stub and both assertions below go red, with no stop hook or sleep race to arrange.
     let requests = 0;
     let died: string | undefined;
     const http: Http = async () => {
       requests += 1;
       return { status: 200, headers: {}, body: JSON.stringify({ ok: true, user_id: "U_BOT" }) };
     };
+    const failure: { value?: Error } = {};
     await withState(async (stateDir) => {
-      let stop: () => void = () => {};
-      const until = new Promise<void>((resolve) => {
-        stop = resolve;
-      });
-      let waits = 0;
       await runSlackInbound(
         {
           config: config(stateDir),
           auth: { token: "t" },
-          clock: {
-            now: () => Date.now(),
-            sleep: async () => {
-              if (++waits > 3) stop();
-              await Bun.sleep(2);
-            },
-          },
+          clock: { now: () => Date.now(), sleep: async () => {} },
           run: noRunner,
           http,
           ledger: new ThreadLedger(join(stateDir, "slack-threads.json")),
           rts: quietPane,
           pollMs: 2,
-          until,
-          ownerGate: direct,
+          ownerGate: capture(raw).result,
           log: () => {},
           print: () => {},
           env: {},
-          die: (m: string) => {
+          die: (m: string): never => {
             died = m;
             throw new Error(m);
           },
         },
-        1,
+        0,
       ).catch((e: unknown) => {
-        if (!String(e).includes("DORI_SLACK_OWNER_ID")) throw e;
+        failure.value = e as Error;
       });
     });
-    expect(requests).toBe(0);
+    // The exact line, not "some error mentioning the variable": a different failure must not pass for this refusal.
+    expect(failure.value?.message).toEqual(ownerIdRefusal(prefix));
     expect(died).toBe(ownerIdRefusal(prefix));
+    // Not even `auth.test`: the refusal happens before the receiver talks to Slack at all.
+    expect(requests).toBe(0);
   }
 });
 

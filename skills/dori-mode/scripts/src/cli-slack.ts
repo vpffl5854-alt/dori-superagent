@@ -40,8 +40,10 @@ export type SlackInboundDeps = {
   readonly log?: (line: string) => void;
   readonly print?: (line: string) => void;
   readonly handled?: Set<string>;
-  /** The owner's Slack user id plus the fail-closed flag: only that person's messages are requests. Required — an
-   * omitted gate read as "no filter", which is the fail-open shape this type exists to prevent. */
+  /** The owner gate, resolved once at startup: `owner` (a member id — `U…` or Grid `W…`), `refuse` (unset or not a Slack id:
+   * one warning, takes nothing, keeps running), or `not-user-id` (a prefix that can never match a person's message: the
+   * receiver refuses to start before its first request, in `runSlackInbound`'s first lines). Required — an omitted gate read
+   * as "no filter", which is the fail-open shape this type exists to prevent. */
   readonly ownerGate: OwnerGate;
   /**
    * Ends the watcher from outside, the way a signal would: resolved means stop after the current pass. A test drives
