@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { classifyRestart, replyInto } from "../src/cli-eval.ts";
+import { replyInto } from "../src/cli-eval.ts";
+import { classifyRestart } from "../src/deploy-restart.ts";
 import { run } from "../src/run.ts";
 import { withState } from "./channel-fakes.ts";
 
