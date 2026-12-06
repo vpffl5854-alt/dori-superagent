@@ -51,3 +51,12 @@ test("upstream apply pushes the sync branch onto the deploy branch, then starts 
   expect(await applyUpstream("upstream-ab", "mine", "main", runner(1))).toContain("UPSTREAM_APPLY_FAILED");
   expect(calls).toHaveLength(1);
 });
+
+test("the 맥손 tab pattern matches every documented way it is launched, and nothing else", async () => {
+  const { MAC_SERVE } = await import("../src/deploy-restart.ts");
+  const re = new RegExp(MAC_SERVE);
+  for (const cmd of ["dori-skill mac serve", "dori mac serve", "/Users/x/.bun/bin/bun /x/src/cli.ts mac serve"])
+    expect(re.test(cmd)).toBe(true);
+  expect(re.test("dori-skill mac serve --help")).toBe(false);
+  expect(re.test("dori-skill mac selftest")).toBe(false);
+});

@@ -12,7 +12,7 @@ import { deploy } from "./deploy-gate.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { type EvalDeps, evalLine, evalSettings, runEval, waitFor } from "./live-eval.ts";
 import { DEPLOY_SCENARIOS, SCENARIOS, SHARES_SAFARI } from "./live-eval-scenarios.ts";
-import { installIn, macStalePath, macWorking, restartAll } from "./deploy-restart.ts";
+import { installIn, MAC_SERVE, macStalePath, macWorking, restartAll } from "./deploy-restart.ts";
 import { cfgOf } from "./fixer-places.ts";
 import { enqueue, isStopped, macDir, newId } from "./mac-jobs.ts";
 import { run } from "./run.ts";
@@ -96,7 +96,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
       if (existsSync(macStalePath(config))) return "맥손 탭을 새 코드로 다시 띄우지 못해 옛 코드예요";
       const queued = readdirSync(macDir(config, "queue")).filter((f) => f.endsWith(".json")).length;
       if (queued) return `맥손 줄에 다른 일이 ${queued}개 있어요`;
-      const serving = await run(["pgrep", "-f", "mac serve"], { timeoutMs: 10_000 });
+      const serving = await run(["pgrep", "-f", MAC_SERVE], { timeoutMs: 10_000 });
       return serving.code === 0 ? undefined : "맥손 탭(mac serve)이 안 떠 있어요";
     },
     state,

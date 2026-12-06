@@ -28,6 +28,9 @@ export const macWorking = (config: DoriConfig): boolean => {
   }
 };
 
+/** How the 맥손 tab is found, however it was launched (`dori-skill mac serve`, `dori mac serve`, `bun …/cli.ts mac serve`). */
+export const MAC_SERVE = "mac serve$";
+
 /** What restarting touches, injectable so the tests drive it without launchctl or a real 맥손 tab. */
 export type RestartIo = {
   readonly run: typeof run;
@@ -103,7 +106,7 @@ export const restartAll = async (
  * way the tab is marked as still on the old code, so 맥손 머리 skips rather than passing on old code.
  */
 const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: string[]): Promise<void> => {
-  const pattern = "src/cli.ts mac serve";
+  const pattern = MAC_SERVE;
   const up = async () => (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).code === 0;
   if (!(await up())) return io.macStale(false);
   const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });
