@@ -4,6 +4,8 @@
  * puts the previous commit back, restarts again and tells the owner. A tip that failed is not taken again until the
  * branch moves on (or `--force`), so the next deploy does not bounce the same broken code in and out.
  */
+import { requiredScenarios } from "./deploy-areas.ts";
+import { rev, unsafe } from "./deploy-checks.ts";
 import { type EvalResult, evalLine } from "./live-eval.ts";
 import type { Ran } from "./run.ts";
 
@@ -36,7 +38,8 @@ export type DeployOutcome =
   | "not-ff"
   | "deployed"
   | "rolled-back"
-  | "rollback-failed";
+  | "rollback-failed"
+  | "needs-check";
 export type DeployResult = {
   readonly outcome: DeployOutcome;
   readonly from: string;
@@ -47,12 +50,6 @@ export type DeployResult = {
 const BLOCKED = "deploy-blocked";
 const short = (sha: string): string => sha.slice(0, 7);
 
-const rev = async (d: DeployDeps, ref: string): Promise<string> => {
-  const r = await d.git(["rev-parse", ref]);
-  if (r.code !== 0) throw new Error(`git rev-parse ${ref}: ${r.err}`);
-  return r.out.trim();
-};
-
 type DeployOptions = {
   readonly remote: string;
   readonly branch: string;
@@ -62,6 +59,10 @@ type DeployOptions = {
 
 /** Written right after the fast-forward and cleared when the check is over: a run killed in between is resumed next time. */
 const PENDING = "deploy-pending";
+/** Written before the reset of a rollback and cleared once the services run the old code again. */
+const ROLLBACK = "deploy-rollback";
+/** Scenarios the gate does not run yet; a change that needs one is not deployed without the owner's `--force`. */
+const NOT_IN_GATE: ReadonlySet<string> = new Set(["디코도리"]);
 const LOCK_PAUSE_MS = 30_000;
 const LOCK_TRIES = 120;
 
@@ -86,30 +87,33 @@ export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployRes
   }
 };
 
-/** The checkout is refused when it is off the deploy branch or has tracked edits; returns why, or undefined when safe. */
-const unsafe = async (d: DeployDeps, branch: string): Promise<string | undefined> => {
-  const onR = await d.git(["rev-parse", "--abbrev-ref", "HEAD"]);
-  if (onR.code !== 0) throw new Error(`git rev-parse --abbrev-ref HEAD: ${onR.err}`);
-  const on = onR.out.trim();
-  if (on !== branch) return `브랜치가 ${branch} 가 아니라 ${on}`;
-  const st = await d.git(["status", "--porcelain", "--untracked-files=no"]);
-  if (st.code !== 0) throw new Error(`git status: ${st.err}`);
-  const dirty = st.out.trim();
-  return dirty ? `손댄 파일이 있음: ${dirty.split("\n").slice(0, 3).join(", ")}` : undefined;
-};
-
 const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
   const head = await rev(d, "HEAD");
+  // A rollback that died after its reset left the old code checked out but the services on the failed code.
+  const rb = d.state.read(ROLLBACK)?.split(" ");
+  if (rb?.length === 2 && rb[0] === head) {
+    await d.install();
+    const again = await d.restart();
+    d.state.write(ROLLBACK, "");
+    await d.tell(
+      `[배포] 끊겼던 되돌리기를 마쳤어요: 서비스를 ${short(head)} 로 다시 띄움${again.length ? ` (못 띄움: ${again.join(", ")})` : ""}`,
+    );
+  }
+  const pending = d.state.read(PENDING)?.split(" ");
   // The live checkout must sit on the deploy branch with no tracked edits: a merge would move another branch, and a
-  // rollback would throw the edits away. Refuse and say why instead.
+  // rollback would throw the edits away. Refuse and say why instead, naming untested code if a dead run left some.
   const why = await unsafe(d, o.branch);
   if (why) {
-    await d.tell(`[배포] 배포본을 건드리지 않았어요: ${why}`);
+    const untested =
+      pending?.length === 2 && pending[1] === head ? ` — 그리고 ${short(head)} 는 시험이 안 끝난 코드예요` : "";
+    await d.tell(`[배포] 배포본을 건드리지 않았어요: ${why}${untested}`);
     return { outcome: "unsafe", from: head, to: head, lines: [why] };
   }
   // A run that died after the fast-forward left untested code in: check it now, against the commit it replaced.
-  const pending = d.state.read(PENDING)?.split(" ");
-  if (pending?.length === 2 && pending[1] === head && pending[0]) return await keepOrRollBack(d, o, pending[0], head);
+  if (pending?.length === 2 && pending[1] === head && pending[0]) {
+    const was = (await d.git(["diff", "--name-only", pending[0], head])).out.split("\n").filter(Boolean);
+    return await keepOrRollBack(d, o, pending[0], head, requiredScenarios(was));
+  }
   const fetched = await d.git(["fetch", "-q", o.remote, o.branch]);
   if (fetched.code !== 0) throw new Error(`git fetch: ${fetched.err}`);
   const to = await rev(d, `${o.remote}/${o.branch}`);
@@ -134,6 +138,15 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell(`[배포] 배포본을 건드리지 않았어요: ${why}`);
     return done("unsafe", [why]);
   }
+  const files = (await d.git(["diff", "--name-only", head, to])).out.split("\n").filter(Boolean);
+  const needs = [...requiredScenarios(files)].filter((n) => NOT_IN_GATE.has(n));
+  if (needs.length && !o.force) {
+    const why = `${needs.join(", ")} 쪽 코드가 바뀌었는데 자동 시험이 아직 없어요`;
+    await d.tell(
+      `[배포] ${short(to)} 를 받지 않았어요: ${why}. 직접 확인하고 dori-skill deploy --force 로 반영해 주세요`,
+    );
+    return done("needs-check", [why]);
+  }
   // Marked before the merge: a run that dies anywhere after it leaves code the next run must still check.
   d.state.write(PENDING, `${head} ${to}`);
   const ff = await d.git(["merge", "--ff-only", `${o.remote}/${o.branch}`]);
@@ -142,11 +155,17 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell(`[배포] ${short(head)} → ${short(to)} 를 못 받았어요(앞으로 감기 안 됨): ${ff.err.slice(0, 160)}`);
     return done("not-ff", [ff.err]);
   }
-  return await keepOrRollBack(d, o, head, to);
+  return await keepOrRollBack(d, o, head, to, requiredScenarios(files));
 };
 
 /** Restarts on `to`, runs the check, and keeps `to` only if it passes; otherwise `from` comes back. */
-const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to: string): Promise<DeployResult> => {
+const keepOrRollBack = async (
+  d: DeployDeps,
+  o: DeployOptions,
+  from: string,
+  to: string,
+  required: ReadonlySet<string> = new Set(),
+): Promise<DeployResult> => {
   const done = (outcome: DeployOutcome, lines: readonly string[] = []): DeployResult => {
     d.state.write(PENDING, "");
     return { outcome, from, to, lines };
@@ -171,10 +190,19 @@ const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to:
     ...stuck.map((s) => (s.startsWith("패키지") ? s : `다시 못 띄움: ${s}`)),
     ...(broke ? [broke] : []),
   ];
-  // Every scenario skipped is no evidence the new code works: that counts as a failed check, not a pass.
-  const unproven = !broke && o.evaluate !== false && !results.some((r) => r.status === "pass");
-  if (unproven) lines.push("시험을 하나도 통과하지 못했어요(전부 건너뜀): 새 코드가 도는지 확인 못 함");
-  if (!broke && !results.some((r) => r.status === "fail") && !stuck.length && !unproven) {
+  // No evidence is not a pass: nothing passed at all, or the scenario of a service this change touched was skipped.
+  const missed = [...required].filter(
+    (n) => !NOT_IN_GATE.has(n) && results.find((r) => r.name === n)?.status !== "pass",
+  );
+  const unproven = !broke && o.evaluate !== false && (!results.some((r) => r.status === "pass") || missed.length > 0);
+  if (unproven)
+    lines.push(
+      missed.length
+        ? `바뀐 곳의 시험이 통과하지 못했어요(${missed.join(", ")}): 새 코드가 도는지 확인 못 함`
+        : "시험을 하나도 통과하지 못했어요(전부 건너뜀): 새 코드가 도는지 확인 못 함",
+    );
+  const failed = broke !== undefined || stuck.length > 0 || results.some((r) => r.status === "fail");
+  if (!failed && !unproven) {
     const how = o.evaluate === false ? "시험 생략" : "시험 통과";
     await d.tell(`[배포] ${short(from)} → ${short(to)} 반영, ${how}${lines.length ? `\n${lines.join("\n")}` : ""}`);
     return done("deployed", lines);
@@ -185,17 +213,22 @@ const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to:
     now === to
       ? await unsafe(d, o.branch).catch((e: unknown) => `확인 실패: ${e instanceof Error ? e.message : String(e)}`)
       : `지금 ${short(now)}`;
+  // A tip that could only not be verified is not blocked: the same commit is tried again next time.
+  if (!touched && failed) d.state.write(BLOCKED, to);
+  if (!touched) d.state.write(ROLLBACK, `${from} ${to}`);
   const back = touched ? undefined : await d.git(["reset", "--hard", from]);
   if (!back || back.code !== 0) {
+    d.state.write(ROLLBACK, "");
     await d.tell(
       `[배포] ${short(to)} 시험 실패, 그런데 되돌리지 못했어요(${touched ?? back?.err.slice(0, 120)}). 확인이 필요해요\n${lines.join("\n")}`,
     );
     return done("rollback-failed", lines);
   }
-  d.state.write(BLOCKED, to);
   await d.install();
   const again = await d.restart();
+  d.state.write(ROLLBACK, "");
   const left = again.length ? ` (다시 못 띄운 것: ${again.join(", ")})` : "";
-  await d.tell(`[배포] ${short(to)} 시험 실패 → ${short(from)} 로 되돌렸어요${left}\n${lines.join("\n")}`);
+  const what = failed ? "시험 실패" : "확인 못 함(다음 배포 때 다시 시도해요)";
+  await d.tell(`[배포] ${short(to)} ${what} → ${short(from)} 로 되돌렸어요${left}\n${lines.join("\n")}`);
   return done("rolled-back", lines);
 };

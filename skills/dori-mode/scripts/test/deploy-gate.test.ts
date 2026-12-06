@@ -1,73 +1,9 @@
 /** The deploy gate against a fake git: new code stays only when the live check passes, else the old commit comes back. */
 import { expect, test } from "bun:test";
 
-import { type DeployDeps, deploy } from "../src/deploy-gate.ts";
+import { deploy } from "../src/deploy-gate.ts";
 import type { EvalResult } from "../src/live-eval.ts";
-import type { Ran } from "../src/run.ts";
-
-const OLD = "a".repeat(40);
-const NEW = "b".repeat(40);
-const ok = (out = ""): Ran => ({ code: 0, out, err: "" });
-
-type RigOptions = {
-  tip?: string;
-  ff?: Ran;
-  results?: EvalResult[];
-  stuck?: string[];
-  movedTo?: string;
-  blocked?: string;
-  branch?: string;
-  dirty?: string;
-  locked?: boolean;
-  dirtyAfterMerge?: string;
-  ahead?: boolean;
-  installFails?: string;
-};
-
-const rig = (o: RigOptions = {}) => {
-  let head = OLD;
-  let merged = false;
-  const git: string[][] = [];
-  const told: string[] = [];
-  const state = new Map<string, string>(o.blocked ? [["deploy-blocked", o.blocked]] : []);
-  let restarts = 0;
-  const deps: DeployDeps = {
-    git: async (args) => {
-      git.push([...args]);
-      if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return ok(o.branch ?? "main");
-      if (args[0] === "merge-base") return o.ahead ? { code: 1, out: "", err: "" } : ok();
-      if (args[0] === "status") return ok(merged && o.dirtyAfterMerge ? o.dirtyAfterMerge : (o.dirty ?? ""));
-      if (args[0] === "rev-parse") return ok(args[1] === "HEAD" ? head : (o.tip ?? NEW));
-      if (args[0] === "merge") {
-        if (o.ff && o.ff.code !== 0) return o.ff;
-        head = o.tip ?? NEW;
-        merged = true;
-        if (o.movedTo) head = o.movedTo;
-        return ok();
-      }
-      if (args[0] === "reset") head = args[2] ?? head;
-      return ok();
-    },
-    restart: async () => {
-      restarts++;
-      return o.stuck ?? [];
-    },
-    settle: async () => undefined,
-    evaluate: async () => o.results ?? [{ name: "도리톡", status: "pass", detail: "ok", ms: 1000 }],
-    tell: async (t) => void told.push(t),
-    state: { read: (n) => state.get(n), write: (n, v) => void state.set(n, v) },
-    lock: () => (o.locked ? undefined : () => undefined),
-    install: async () => o.installFails,
-    pause: async () => undefined,
-  };
-  const setHead = (h: string): void => {
-    head = h;
-  };
-  return { deps, git, told, state, head: () => head, setHead, restarts: () => restarts };
-};
-
-const go = (r: ReturnType<typeof rig>, force = false, evaluate = true) =>
-  deploy(r.deps, { remote: "mine", branch: "main", force, evaluate });
+import { go, NEW, OLD, rig } from "./deploy-gate-rig.ts";
 
 test("nothing new on the branch: no restart, no check, and the owner hears there was nothing to take", async () => {
   const r = rig({ tip: OLD });
@@ -182,49 +118,4 @@ test("a live checkout with a commit of its own is refused, not merged and rolled
   expect((await go(r)).outcome).toBe("unsafe");
   expect(r.git.some((a) => a[0] === "merge" && a[1] === "--ff-only")).toBe(false);
   expect(r.told[0]).toContain("없는 커밋");
-});
-
-test("a check where every scenario skipped proves nothing: the new code is rolled back", async () => {
-  const r = rig({ results: [{ name: "디코도리", status: "skip", detail: "권한", ms: 0 }] });
-  expect((await go(r)).outcome).toBe("rolled-back");
-  expect(r.told[0]).toContain("하나도 통과하지 못했어요");
-});
-
-test("packages that will not install roll back at once: no restart onto the new code, no check", async () => {
-  const r = rig({ installFails: "lockfile out of date" });
-  expect((await go(r)).outcome).toBe("rolled-back");
-  expect(r.restarts()).toBe(1);
-  expect(r.told[0]).toContain("패키지 설치 실패: lockfile out of date");
-});
-
-test("the in-progress mark is written before the merge, so a run that dies right after it is resumed", async () => {
-  const r = rig();
-  const marks: string[] = [];
-  const write = r.deps.state.write;
-  const deps = {
-    ...r.deps,
-    state: {
-      ...r.deps.state,
-      write: (n: string, v: string) => void (n === "deploy-pending" && marks.push(v), write(n, v)),
-    },
-    git: async (args: readonly string[]) => {
-      if (args[0] === "merge" && args[1] === "--ff-only") expect(marks.at(-1)).toBe(`${OLD} ${NEW}`);
-      return r.deps.git(args);
-    },
-  };
-  expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("deployed");
-  expect(marks.at(-1)).toBe("");
-});
-
-test("an error in the middle of the check still rolls the new code back", async () => {
-  const r = rig();
-  const deps = {
-    ...r.deps,
-    evaluate: async () => {
-      throw new Error("statSync ENOENT");
-    },
-  };
-  expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("rolled-back");
-  expect(r.head()).toBe(OLD);
-  expect(r.told[0]).toContain("시험 중 오류: statSync ENOENT");
 });

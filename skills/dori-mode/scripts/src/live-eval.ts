@@ -26,6 +26,8 @@ export type EvalDeps = {
   ) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
   /** Queues a 맥손 job and resolves with its answer text, or undefined when none came within the budget. */
   readonly macJob: (goal: string, budgetMs: number) => Promise<string | undefined>;
+  /** Whether a launchd service is running (the 도리톡 bridge must be, or a question in the room reaches nobody). */
+  readonly serviceUp: (label: string) => Promise<boolean>;
   /** Clears one bot's answered-post count in a channel, so the eval webhook never runs out of Dori's bot budget. */
   readonly forgetBotBudget: (channel: string, author: string) => void;
   /** Why 맥손 cannot take a job right now (stop switch on, no `mac serve` running), or undefined when it can. */

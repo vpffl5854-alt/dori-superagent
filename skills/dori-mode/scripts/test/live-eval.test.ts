@@ -199,3 +199,8 @@ test("the deploy gate leaves out 디코도리 until its bot path posts the finis
   expect(Object.keys(SCENARIOS)).toContain("디코도리");
   expect(Object.keys(DEPLOY_SCENARIOS)).toEqual(["도리톡", "도리 손", "맥손 머리"]);
 });
+
+test("도리톡: the Mac bridge down is a skip, not a 20-minute fail", async () => {
+  const { deps } = fakeDeps(() => ({}), { serviceUp: async () => false });
+  expect((await doritalkRoom(deps, SETTINGS)).detail).toContain("맥 다리");
+});

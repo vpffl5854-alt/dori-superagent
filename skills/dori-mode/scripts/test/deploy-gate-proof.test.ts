@@ -1,0 +1,82 @@
+/** The deploy gate's harder cases: what counts as proof, crash recovery, and changes it cannot check yet. */
+import { expect, test } from "bun:test";
+
+import { deploy } from "../src/deploy-gate.ts";
+import type { EvalResult } from "../src/live-eval.ts";
+import { go, NEW, OLD, rig } from "./deploy-gate-rig.ts";
+
+test("a check where every scenario skipped proves nothing: rolled back, but not blocked, so it is tried again", async () => {
+  const r = rig({ results: [{ name: "디코도리", status: "skip", detail: "권한", ms: 0 }] });
+  expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.told[0]).toContain("하나도 통과하지 못했어요");
+  expect(r.told[0]).toContain("다시 시도");
+  expect(r.state.get("deploy-blocked")).toBeUndefined();
+});
+
+test("a change to one service must pass that service's scenario, not just any", async () => {
+  const results: EvalResult[] = [
+    { name: "도리톡", status: "pass", detail: "", ms: 1 },
+    { name: "맥손 머리", status: "skip", detail: "바쁨", ms: 1 },
+  ];
+  const r = rig({ results, changed: ["skills/dori-mode/scripts/src/mac-do.ts"] });
+  expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.told[0]).toContain("맥손 머리");
+  expect((await go(rig({ results, changed: ["README.md"] }))).outcome).toBe("deployed");
+});
+
+test("a Discord change, which the gate cannot check yet, is not taken without --force", async () => {
+  const r = rig({ changed: ["skills/dori-mode/scripts/src/messenger/discord-answers.ts"] });
+  expect((await go(r)).outcome).toBe("needs-check");
+  expect(r.git.some((a) => a[0] === "merge" && a[1] === "--ff-only")).toBe(false);
+  expect(
+    (await go(rig({ changed: ["skills/dori-mode/scripts/src/messenger/discord-answers.ts"] }), true)).outcome,
+  ).toBe("deployed");
+});
+
+test("a rollback that died after its reset is finished first: services restarted on the old code", async () => {
+  const r = rig({ tip: OLD });
+  r.state.set("deploy-rollback", `${OLD} ${NEW}`);
+  await go(r);
+  expect(r.restarts()).toBe(1);
+  expect(r.state.get("deploy-rollback")).toBe("");
+  expect(r.told[0]).toContain("끊겼던 되돌리기");
+});
+
+test("packages that will not install roll back at once: no restart onto the new code, no check", async () => {
+  const r = rig({ installFails: "lockfile out of date" });
+  expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.restarts()).toBe(1);
+  expect(r.told[0]).toContain("패키지 설치 실패: lockfile out of date");
+});
+
+test("the in-progress mark is written before the merge, so a run that dies right after it is resumed", async () => {
+  const r = rig();
+  const marks: string[] = [];
+  const write = r.deps.state.write;
+  const deps = {
+    ...r.deps,
+    state: {
+      ...r.deps.state,
+      write: (n: string, v: string) => void (n === "deploy-pending" && marks.push(v), write(n, v)),
+    },
+    git: async (args: readonly string[]) => {
+      if (args[0] === "merge" && args[1] === "--ff-only") expect(marks.at(-1)).toBe(`${OLD} ${NEW}`);
+      return r.deps.git(args);
+    },
+  };
+  expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("deployed");
+  expect(marks.at(-1)).toBe("");
+});
+
+test("an error in the middle of the check still rolls the new code back", async () => {
+  const r = rig();
+  const deps = {
+    ...r.deps,
+    evaluate: async () => {
+      throw new Error("statSync ENOENT");
+    },
+  };
+  expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("rolled-back");
+  expect(r.head()).toBe(OLD);
+  expect(r.told[0]).toContain("시험 중 오류: statSync ENOENT");
+});

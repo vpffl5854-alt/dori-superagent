@@ -34,6 +34,7 @@ const RESTART = [
   "com.dori.duty",
   "com.dori.watchdog",
   "com.dori.er",
+  "com.dori.doritalk-mac",
 ];
 
 /** The 맥손 job's reply hook: it is handed `… [--photo F] "<text>"`, and the last argument (the answer) lands in `out`. */
@@ -73,6 +74,10 @@ const realDeps = (config: DoriConfig): EvalDeps => {
       );
       rmSync(out, { force: true });
       return text;
+    },
+    serviceUp: async (label) => {
+      const p = await run(["launchctl", "print", `gui/${process.getuid?.() ?? 501}/${label}`], { timeoutMs: 10_000 });
+      return p.code === 0 && /state = running/.test(p.out);
     },
     forgetBotBudget: (channel, author) => {
       const path = join(config.stateDir, "discord-bot-replies.json");

@@ -38,6 +38,7 @@ export const fakeDeps = (route: Route, over: Partial<EvalDeps> = {}) => {
     macJob: async () => undefined,
     macBlocked: async () => undefined,
     forgetBotBudget: () => undefined,
+    serviceUp: async () => true,
     state: { read: (n) => files.get(n), write: (n, v) => void files.set(n, v) },
     ...over,
   };

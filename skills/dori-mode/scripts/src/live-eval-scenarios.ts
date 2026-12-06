@@ -113,6 +113,9 @@ export const discordRoom: Scenario = async (deps, s) => {
 export const doritalkRoom: Scenario = async (deps, s) => {
   const key = await deps.secret("keychain:doritalk-owner-key");
   if (!key) return { status: "skip", detail: "도리톡 주인 열쇠가 없어요" };
+  // The Mac bridge hands room posts to the lead; with it down the question would reach nobody: could-not-run.
+  if (!(await deps.serviceUp("com.dori.doritalk-mac")))
+    return { status: "skip", detail: "도리톡 맥 다리(com.dori.doritalk-mac)가 안 떠 있어요" };
   const q = question(deps);
   const room = encodeURIComponent(s.doritalkRoom);
   const headers = { "x-key": key, "content-type": "application/json" };
