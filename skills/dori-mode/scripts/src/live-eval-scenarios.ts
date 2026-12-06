@@ -208,7 +208,12 @@ export const macHead: Scenario = async (deps, s) => {
     return { status: "skip", detail: `맥손이 지금 못 하는 상태예요: "${(body[0] ?? head).slice(0, 60)}"` };
   if (!head.startsWith("맥 작업 끝"))
     return { status: "fail", detail: `맥손이 일을 끝내지 못했어요: "${head.slice(0, 80)}"` };
-  return said.includes(s.siteMark.toLowerCase())
+  // It must really have opened the site in Safari: an answer guessed from the URL in the goal is not a check.
+  const steps = end < 0 ? [] : rest.slice(end);
+  const host = new URL(s.site).host;
+  if (!steps.some((l) => /사파리 탭: (open|go) /.test(l) && l.includes(host)))
+    return { status: "fail", detail: `맥손이 사파리에서 ${host} 를 열지 않고 답했어요` };
+  return [s.siteMark.toLowerCase(), ...s.siteAliases.map((a) => a.toLowerCase())].some((m) => said.includes(m))
     ? { status: "pass", detail: `맥손이 사이트를 열고 읽었어요: "${body.join(" ").slice(0, 60)}"` }
     : { status: "fail", detail: `맥손 답에 "${s.siteMark}" 가 없어요: "${body.join(" ").slice(0, 80)}"` };
 };

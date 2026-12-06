@@ -9,6 +9,7 @@ export const SETTINGS: EvalSettings = {
   doritalkBot: "도리",
   site: "https://news.hada.io/",
   siteMark: "GeekNews",
+  siteAliases: ["긱뉴스"],
   answerMs: 60_000,
   macMs: 60_000,
   pollMs: 15_000,

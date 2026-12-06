@@ -46,6 +46,8 @@ export type EvalSettings = {
   readonly doritalkBot: string;
   readonly site: string;
   readonly siteMark: string;
+  /** Other names an answer may give the site ("긱뉴스" for GeekNews). */
+  readonly siteAliases: readonly string[];
   /** How long a room answer may take: the lead can be mid-task, so this is minutes, not seconds. */
   readonly answerMs: number;
   readonly macMs: number;
@@ -65,6 +67,7 @@ export const evalSettings = (config: DoriConfig): EvalSettings => {
     doritalkBot: c.doritalkBot ?? "도리",
     site: c.site ?? "https://news.hada.io/",
     siteMark: c.siteMark ?? "GeekNews",
+    siteAliases: c.siteAliases ?? ["긱뉴스"],
     answerMs: c.answerMs ?? 20 * 60_000,
     macMs: c.macMs ?? 6 * 60_000,
     pollMs: c.pollMs ?? 15_000,

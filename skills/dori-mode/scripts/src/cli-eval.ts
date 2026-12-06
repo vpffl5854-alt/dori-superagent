@@ -130,13 +130,16 @@ const evalCmd: Command = async ({ opt, config }) => {
   if (results.some((r) => r.status === "fail") || !results.some((r) => r.status === "pass")) process.exitCode = 1;
 };
 
+/** The command line to run this same deploy again in the foreground: everything after the runtime, minus `--background`. */
+export const backgroundArgv = (argv: readonly string[]): string[] => argv.slice(1).filter((a) => a !== "--background");
+
 /** Runs this same deploy as its own session, detached from the caller: the lead pane stays free to answer the room
  * scenarios, and a restart of the caller's own service (the 도리방 listener) cannot take the deploy down with it. */
 const startInBackground = (config: DoriConfig): void => {
   const log = join(dirname(config.stateDir), "logs", "deploy.log");
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, "a");
-  const args = process.argv.slice(1).filter((a) => a !== "--background");
+  const args = backgroundArgv(process.argv);
   const p = Bun.spawn([process.execPath, ...args], { stdio: ["ignore", fd, fd], detached: true, env: process.env });
   p.unref();
   console.log(`DEPLOY_STARTED pid ${p.pid} (결과는 도리방으로, 기록 ${log})`);

@@ -95,7 +95,14 @@ test("도리 손: an open page without the mark fails", async () => {
 
 test("맥손 머리: the answer must name the site; no answer or a wrong one fails", async () => {
   const ask = (answer: string | undefined) => fakeDeps(() => ({}), { macJob: async () => answer }).deps;
-  expect((await macHead(ask("맥 작업 끝: 목표\nGeekNews\n모델: x"), SETTINGS)).status).toBe("pass");
+  expect(
+    (
+      await macHead(
+        ask("맥 작업 끝: 목표\nGeekNews\n한 일:\n1. 사파리 탭: open https://news.hada.io/ → ok\n모델: x"),
+        SETTINGS,
+      )
+    ).status,
+  ).toBe("pass");
   expect((await macHead(ask("맥 작업 끝: 목표\n모르겠어요\n한 일:\n1. text → GeekNews"), SETTINGS)).status).toBe(
     "fail",
   );
@@ -207,4 +214,17 @@ test("the deploy gate leaves out 디코도리 until its bot path posts the finis
 test("도리톡: the Mac bridge down is a skip, not a 20-minute fail", async () => {
   const { deps } = fakeDeps(() => ({}), { serviceUp: async () => false });
   expect((await doritalkRoom(deps, SETTINGS)).detail).toContain("맥 다리");
+});
+
+test("맥손 머리: an answer guessed without opening the site fails; the Korean name counts as the answer", async () => {
+  const ask = (answer: string) => fakeDeps(() => ({}), { macJob: async () => answer }).deps;
+  expect((await macHead(ask("맥 작업 끝: 목표\nGeekNews\n모델: x"), SETTINGS)).detail).toContain("열지 않고");
+  expect(
+    (
+      await macHead(
+        ask("맥 작업 끝: 목표\n긱뉴스\n한 일:\n1. 사파리 탭: open https://news.hada.io/ → ok\n모델: x"),
+        SETTINGS,
+      )
+    ).status,
+  ).toBe("pass");
 });

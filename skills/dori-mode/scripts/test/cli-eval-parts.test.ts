@@ -3,7 +3,9 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { replyInto } from "../src/cli-eval.ts";
+import { backgroundArgv, replyInto } from "../src/cli-eval.ts";
+import { applyUpstream } from "../src/cli-upstream.ts";
+import type { Ran, Runner } from "../src/run.ts";
 import { classifyRestart } from "../src/deploy-restart.ts";
 import { run } from "../src/run.ts";
 import { withState } from "./channel-fakes.ts";
@@ -23,4 +25,29 @@ test("a restarted label counts; one this Mac lacks or the owner disabled is left
   expect(classifyRestart("com.dori.gone", 113, 113, disabled)).toBe("left-out");
   expect(classifyRestart("com.dori.er", 5, 0, disabled)).toBe("left-out");
   expect(classifyRestart("com.dori.duty", 5, 0, disabled)).toBe("stuck");
+});
+
+test("the background deploy reruns the same command without --background, keeping its other flags", () => {
+  expect(backgroundArgv(["/bun", "/x/cli.ts", "deploy", "--background", "--force"])).toEqual([
+    "/x/cli.ts",
+    "deploy",
+    "--force",
+  ]);
+});
+
+test("upstream apply pushes the sync branch onto the deploy branch, then starts the deploy; a refused push stops", async () => {
+  const calls: string[][] = [];
+  const runner =
+    (push: number): Runner =>
+    async (argv) => {
+      calls.push([...argv]);
+      const r: Ran = { code: argv.includes("push") ? push : 0, out: "", err: "rejected" };
+      return r;
+    };
+  expect(await applyUpstream("upstream-ab", "mine", "main", runner(0))).toContain("UPSTREAM_APPLIED");
+  expect(calls[0]?.slice(-2)).toEqual(["mine", "upstream-ab:main"]);
+  expect(calls[1]?.slice(-2)).toEqual(["deploy", "--background"]);
+  calls.length = 0;
+  expect(await applyUpstream("upstream-ab", "mine", "main", runner(1))).toContain("UPSTREAM_APPLY_FAILED");
+  expect(calls).toHaveLength(1);
 });

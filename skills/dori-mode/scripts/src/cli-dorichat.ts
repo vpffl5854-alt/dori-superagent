@@ -101,10 +101,13 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       console.log(`DORICHAT_FIX ${fp.action} ${fp.key} done=${r.done}`);
       // The owner's answer goes first: clearing the buttons is cosmetic, and a message Telegram refuses to edit
       // (older than 48 hours, or deleted) must not cost them the line they are waiting for.
-      await tg.send({ chatId: cq.message?.chat.id ?? cfg.chatId ?? 0 }, r.line);
-      if (r.done && cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      // Last: the deploy restarts this very listener.
-      if (r.deploy) await startDeploy(config, `${fp.key} 합쳐짐`);
+      try {
+        await tg.send({ chatId: cq.message?.chat.id ?? cfg.chatId ?? 0 }, r.line);
+        if (r.done && cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
+      } finally {
+        // Last, and even if Telegram refused the line: the merge already landed, and the deploy restarts this listener.
+        if (r.deploy) await startDeploy(config, `${fp.key} 합쳐짐`);
+      }
       return;
     }
     const mp = parseMacPress(cq.data);
