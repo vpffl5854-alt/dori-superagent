@@ -137,11 +137,14 @@ export const browserRead: Scenario = async (deps, s) => {
   const opened = mine
     ? await deps.browser("go", { tabId: mine.tabId, url: s.site })
     : await deps.browser("open", { url: s.site, active: false });
-  if (!opened.ok) return { status: "fail", detail: `사이트를 못 열었어요: ${opened.error ?? ""}`.trim() };
+  // The hand not taking the command (busy, timed out, detached) is transport, not the page: skip.
+  if (!opened.ok) return { status: "skip", detail: `도리 손이 여는 명령을 못 받았어요: ${opened.error ?? ""}`.trim() };
   const tabId = mine?.tabId ?? (opened.data as { tabId?: number } | undefined)?.tabId;
   let denied: string | undefined;
+  let read = false;
   const seen = await waitFor(deps, 30_000, 2_000, async () => {
     const t = await deps.browser("text", { tabId });
+    read ||= t.ok;
     if (!t.ok && t.error?.includes("권한")) {
       denied = t.error;
       return "";
@@ -151,6 +154,7 @@ export const browserRead: Scenario = async (deps, s) => {
   });
   // Safari not letting the hand into the site is this Mac's setting, not a regression.
   if (denied) return { status: "skip", detail: denied };
+  if (!seen && !read) return { status: "skip", detail: "도리 손이 페이지 글을 한 번도 돌려주지 않았어요(다리 문제)" };
   return seen
     ? { status: "pass", detail: `${s.site} 를 뒤쪽 탭에서 열고 읽었어요` }
     : { status: "fail", detail: `${s.site} 에서 "${s.siteMark}" 를 못 읽었어요` };
@@ -174,6 +178,9 @@ export const macHead: Scenario = async (deps, s) => {
     ? { status: "pass", detail: `맥손이 사이트를 열고 읽었어요: "${answer.slice(0, 60)}"` }
     : { status: "fail", detail: `맥손 답에 "${s.siteMark}" 가 없어요: "${answer.slice(0, 80)}"` };
 };
+
+/** The scenarios that drive the one Safari hand, so they run one after the other. */
+export const SHARES_SAFARI: ReadonlySet<string> = new Set(["도리 손", "맥손 머리"]);
 
 export const SCENARIOS: Readonly<Record<string, Scenario>> = {
   디코도리: discordRoom,

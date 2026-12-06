@@ -139,25 +139,39 @@ const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to:
     d.state.write(PENDING, "");
     return { outcome, from, to, lines };
   };
-  const installed = await d.install();
-  const stuck = [...(installed ? [`패키지 설치 실패: ${installed}`] : []), ...(await d.restart())];
+  let stuck: string[] = [];
   let results: readonly EvalResult[] = [];
-  if (o.evaluate !== false) {
-    await d.settle();
-    results = await d.evaluate();
+  let broke: string | undefined;
+  // Once the new code is in, nothing may skip the rollback: an error in the check is a failed check.
+  try {
+    const installed = await d.install();
+    stuck = [...(installed ? [`패키지 설치 실패: ${installed}`] : []), ...(await d.restart())];
+    if (o.evaluate !== false) {
+      await d.settle();
+      results = await d.evaluate();
+    }
+  } catch (e) {
+    broke = `시험 중 오류: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
   }
-  const lines = [...results.map(evalLine), ...stuck.map((s) => (s.startsWith("패키지") ? s : `다시 못 띄움: ${s}`))];
+  const lines = [
+    ...results.map(evalLine),
+    ...stuck.map((s) => (s.startsWith("패키지") ? s : `다시 못 띄움: ${s}`)),
+    ...(broke ? [broke] : []),
+  ];
   // Every scenario skipped is no evidence the new code works: that counts as a failed check, not a pass.
-  const unproven = o.evaluate !== false && !results.some((r) => r.status === "pass");
+  const unproven = !broke && o.evaluate !== false && !results.some((r) => r.status === "pass");
   if (unproven) lines.push("시험을 하나도 통과하지 못했어요(전부 건너뜀): 새 코드가 도는지 확인 못 함");
-  if (!results.some((r) => r.status === "fail") && !stuck.length && !unproven) {
+  if (!broke && !results.some((r) => r.status === "fail") && !stuck.length && !unproven) {
     const how = o.evaluate === false ? "시험 생략" : "시험 통과";
     await d.tell(`[배포] ${short(from)} → ${short(to)} 반영, ${how}${lines.length ? `\n${lines.join("\n")}` : ""}`);
     return done("deployed", lines);
   }
   // Put the old code back only if nobody moved the checkout or edited it meanwhile; otherwise leave it and say so.
-  const now = await rev(d, "HEAD");
-  const touched = now === to ? await unsafe(d, o.branch) : `지금 ${short(now)}`;
+  const now = await rev(d, "HEAD").catch((e: unknown) => `? (${e instanceof Error ? e.message : String(e)})`);
+  const touched =
+    now === to
+      ? await unsafe(d, o.branch).catch((e: unknown) => `확인 실패: ${e instanceof Error ? e.message : String(e)}`)
+      : `지금 ${short(now)}`;
   const back = touched ? undefined : await d.git(["reset", "--hard", from]);
   if (!back || back.code !== 0) {
     await d.tell(

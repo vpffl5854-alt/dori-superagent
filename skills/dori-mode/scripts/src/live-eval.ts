@@ -104,22 +104,35 @@ export const waitFor = async <T>(
 
 export type Scenario = (deps: EvalDeps, s: EvalSettings) => Promise<Omit<EvalResult, "name" | "ms">>;
 
-/** Runs the scenarios side by side; one that throws is a `fail` with its message, never a crash of the whole check. */
+/**
+ * Runs the scenarios side by side, except those in `serial`, which share one resource (the single Safari hand) and run
+ * one after another inside that side. One that throws is a `fail` with its message, never a crash of the whole check.
+ */
 export const runEval = async (
   deps: EvalDeps,
   s: EvalSettings,
   scenarios: Readonly<Record<string, Scenario>>,
-): Promise<EvalResult[]> =>
-  Promise.all(
-    Object.entries(scenarios).map(async ([name, sc]) => {
-      const started = deps.now();
-      const r = await sc(deps, s).catch((e: unknown) => ({
-        status: "fail" as const,
-        detail: `오류: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200),
-      }));
-      return { name, ...r, ms: deps.now() - started };
-    }),
-  );
+  serial: ReadonlySet<string> = new Set(),
+): Promise<EvalResult[]> => {
+  const one = async ([name, sc]: [string, Scenario]): Promise<EvalResult> => {
+    const started = deps.now();
+    const r = await sc(deps, s).catch((e: unknown) => ({
+      status: "fail" as const,
+      detail: `오류: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200),
+    }));
+    return { name, ...r, ms: deps.now() - started };
+  };
+  const all = Object.entries(scenarios);
+  const inLine = all.filter(([n]) => serial.has(n));
+  const lined = (async () => {
+    const out: EvalResult[] = [];
+    for (const e of inLine) out.push(await one(e));
+    return out;
+  })();
+  const side = await Promise.all(all.filter(([n]) => !serial.has(n)).map(one));
+  const byName = new Map([...side, ...(await lined)].map((r) => [r.name, r]));
+  return all.map(([n]) => byName.get(n) as EvalResult);
+};
 
 export const evalLine = (r: EvalResult): string =>
   `${r.status === "pass" ? "통과" : r.status === "skip" ? "건너뜀" : "실패"} ${r.name} (${Math.round(r.ms / 1000)}초): ${r.detail}`;

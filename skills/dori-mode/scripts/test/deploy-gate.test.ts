@@ -205,3 +205,16 @@ test("the in-progress mark is written before the merge, so a run that dies right
   expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("deployed");
   expect(marks.at(-1)).toBe("");
 });
+
+test("an error in the middle of the check still rolls the new code back", async () => {
+  const r = rig();
+  const deps = {
+    ...r.deps,
+    evaluate: async () => {
+      throw new Error("statSync ENOENT");
+    },
+  };
+  expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("rolled-back");
+  expect(r.head()).toBe(OLD);
+  expect(r.told[0]).toContain("시험 중 오류: statSync ENOENT");
+});

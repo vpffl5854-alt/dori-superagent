@@ -11,7 +11,7 @@ import type { DoriConfig } from "./config.ts";
 import { deploy } from "./deploy-gate.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { type EvalDeps, evalLine, evalSettings, runEval, waitFor } from "./live-eval.ts";
-import { SCENARIOS } from "./live-eval-scenarios.ts";
+import { SCENARIOS, SHARES_SAFARI } from "./live-eval-scenarios.ts";
 import { cfgOf } from "./fixer-places.ts";
 import { enqueue, isStopped, macDir, newId } from "./mac-jobs.ts";
 import { run } from "./run.ts";
@@ -34,6 +34,21 @@ const RESTART = [
   "com.dori.watchdog",
   "com.dori.er",
 ];
+
+/** The 맥손 job's reply hook: it is handed `… [--photo F] "<text>"`, and the last argument (the answer) lands in `out`. */
+export const replyInto = (out: string): string[] => ["/bin/bash", "-c", 'printf "%s" "${@: -1}" > "$0"', out];
+
+/** One label after `kickstart -k`: restarted, left out (this Mac lacks it or the owner disabled it), or stuck. */
+export const classifyRestart = (
+  label: string,
+  kickCode: number,
+  printCode: number,
+  disabledList: string,
+): "restarted" | "left-out" | "stuck" => {
+  if (kickCode === 0) return "restarted";
+  if (printCode === 113) return "left-out";
+  return new RegExp(`"${label.replace(/\./g, "\\.")}" => (true|disabled)`).test(disabledList) ? "left-out" : "stuck";
+};
 
 const stateIn = (config: DoriConfig) => {
   const dir = join(config.stateDir, "eval");
@@ -62,7 +77,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
       const id = newId();
       const out = join(config.stateDir, "eval", `mac-${id}.txt`);
       // The answer comes back through the job's own reply hook: the last argument it is handed is the answer text.
-      enqueue(config, { id, goal, send: false, reply: ["/bin/bash", "-c", 'printf "%s" "${@: -1}" > "$0"', out] });
+      enqueue(config, { id, goal, send: false, reply: replyInto(out) });
       const text = await waitFor(deps, budgetMs, 5_000, async () =>
         existsSync(out) ? readFileSync(out, "utf8") : undefined,
       );
@@ -109,7 +124,7 @@ const pick = (only: string | undefined) => {
 };
 
 const evalCmd: Command = async ({ opt, config }) => {
-  const results = await runEval(realDeps(config), evalSettings(config), pick(opt("only")));
+  const results = await runEval(realDeps(config), evalSettings(config), pick(opt("only")), SHARES_SAFARI);
   for (const r of results) console.log(evalLine(r));
   // Same rule as the deploy gate: a fail, or nothing that passed, is not a green check.
   if (!results.some((r) => r.status === "pass")) console.log("통과한 시험이 하나도 없어요(확인 못 함)");
@@ -133,29 +148,31 @@ const restartAll = async (config: DoriConfig, labels: readonly string[]): Promis
   for (const label of labels) {
     const target = `gui/${uid}/${label}`;
     const k = await run(["launchctl", "kickstart", "-k", target], { timeoutMs: 30_000 });
-    if (k.code === 0) restarted.push(label);
-    // A service this Mac lacks (113) or the owner turned off on purpose is left out, not counted as failed.
-    else if (
-      (await run(["launchctl", "print", target], { timeoutMs: 10_000 })).code !== 113 &&
-      !new RegExp(`"${label.replace(/\./g, "\\.")}" => (true|disabled)`).test(disabled)
-    )
-      stuck.push(label);
+    const printed = k.code === 0 ? 0 : (await run(["launchctl", "print", target], { timeoutMs: 10_000 })).code;
+    const kind = classifyRestart(label, k.code, printed, disabled);
+    if (kind === "restarted") restarted.push(label);
+    if (kind === "stuck") stuck.push(label);
   }
   // 맥손's queue runs in a terminal tab (`mac serve`), not launchd. A job it is running is waited for (up to 10 minutes),
   // then the tab is stopped and com.dori.mac-hand asked, until it is back on the new code.
   const working = macDir(config, "working");
-  for (let i = 0; i < 120 && existsSync(working) && Date.now() - statSync(working).mtimeMs < 30 * 60_000; i++)
-    await Bun.sleep(5_000);
-  await run(["pkill", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 });
+  const busy = (): boolean => {
+    const st = statSync(working, { throwIfNoEntry: false });
+    return st !== undefined && Date.now() - st.mtimeMs < 30 * 60_000;
+  };
+  for (let i = 0; i < 120 && busy(); i++) await Bun.sleep(5_000);
   const up = async () => (await run(["pgrep", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 })).code === 0;
+  // Only a tab that was up and does not come back is a failure; a Mac without the tab lets 맥손 머리 skip instead.
+  const wasUp = await up();
+  await run(["pkill", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 });
   for (let i = 0; i < 20 && (await up()); i++) await Bun.sleep(500);
   let macUp = false;
-  for (let i = 0; i < 9 && !macUp; i++) {
+  for (let i = 0; i < 9 && wasUp && !macUp; i++) {
     await run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
     await Bun.sleep(10_000);
     macUp = await up();
   }
-  if (!macUp) stuck.push("mac serve (맥손 탭)");
+  if (wasUp && !macUp) stuck.push("mac serve (맥손 탭)");
   await Bun.sleep(5_000);
   for (const label of restarted) if (!(await alive(`gui/${uid}/${label}`))) stuck.push(label);
   return stuck;
@@ -195,7 +212,7 @@ const deployCmd: Command = async ({ values, config }) => {
         restart: () => restartAll(config, c.liveEval?.restart ?? RESTART),
         install: () => installIn(c.liveRepo ?? fx.live),
         settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
-        evaluate: () => runEval(realDeps(config), evalSettings(config), SCENARIOS),
+        evaluate: () => runEval(realDeps(config), evalSettings(config), SCENARIOS, SHARES_SAFARI),
         tell: (text) => tell(config, text),
         state: stateIn(config),
         // A deploy holds it for its whole check (tens of minutes); one left by a dead run is taken over after 2 hours.

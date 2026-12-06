@@ -211,3 +211,29 @@ test("Discord: a channel that does not exist is skipped, and a webhook kept for 
   await discordRoom(moved.deps, { ...SETTINGS, answerMs: 0 });
   expect(made).toBe(1);
 });
+
+test("scenarios that share the Safari hand run one after the other; the rest run beside them", async () => {
+  const log: string[] = [];
+  const { deps } = fakeDeps(() => ({}));
+  const step = (name: string) => async () => {
+    log.push(`${name}+`);
+    await Promise.resolve();
+    log.push(`${name}-`);
+    return { status: "pass" as const, detail: "" };
+  };
+  const results = await runEval(deps, SETTINGS, { a: step("a"), b: step("b"), c: step("c") }, new Set(["a", "b"]));
+  expect(results.map((r) => r.name)).toEqual(["a", "b", "c"]);
+  expect(log.indexOf("a-")).toBeLessThan(log.indexOf("b+"));
+});
+
+test("도리 손: a hand that will not take the command, or never returns the page, is a skip", async () => {
+  const noOpen = async (op: string) => (op === "tabs" ? { ok: true, data: [] } : { ok: false, error: "timed out" });
+  expect((await browserRead(fakeDeps(() => ({}), { browser: noOpen }).deps, SETTINGS)).status).toBe("skip");
+  const noText = async (op: string) =>
+    op === "tabs"
+      ? { ok: true, data: [] }
+      : op === "open"
+        ? { ok: true, data: { tabId: 1 } }
+        : { ok: false, error: "x" };
+  expect((await browserRead(fakeDeps(() => ({}), { browser: noText }).deps, SETTINGS)).status).toBe("skip");
+});
