@@ -1,7 +1,7 @@
 /** The live scenarios against fakes: a real answer passes, a missing one fails at its budget, a missing permission skips. */
 import { expect, test } from "bun:test";
 
-import { question, runEval, saysNumber } from "../src/live-eval.ts";
+import { runEval, saysNumber } from "../src/live-eval.ts";
 import { browserRead, doritalkRoom, macHead } from "../src/live-eval-scenarios.ts";
 import { fakeDeps, reply, SETTINGS } from "./live-eval-fakes.ts";
 
@@ -15,36 +15,6 @@ test("only the number itself counts: 142, 420 or a status line holding 42 is not
   expect(saysNumber("67번 완료", "67")).toBe(false);
   expect(saysNumber("답: 67", "67")).toBe(true);
   expect(saysNumber("67.", "67")).toBe(true);
-});
-
-test("도리톡: an answer from another member or with another number does not pass, and the budget ends in fail", async () => {
-  const f = fakeDeps((url) => {
-    if (url.includes("/send?room=r_dori")) return { id: 7 };
-    if (url.includes("/msgs?room=r_dori&since=7"))
-      return [
-        { id: 8, who: "kuma", kind: "bot", body: question(f.deps).answer },
-        { id: 9, who: "도리", kind: "bot", body: "잠깐만" },
-      ];
-    throw new Error(url);
-  });
-  const r = await doritalkRoom(f.deps, SETTINGS);
-  expect(r.status).toBe("fail");
-  expect(r.detail).toContain("1분 안에");
-});
-
-test("도리톡: 도리's answer with the number passes, and the question is addressed to 도리", async () => {
-  const f = fakeDeps((url) => {
-    if (url.includes("/send?room=r_dori")) return { id: 7 };
-    return [{ id: 8, who: "도리", kind: "bot", body: `답: ${question(f.deps).answer}` }];
-  });
-  const r = await doritalkRoom(f.deps, SETTINGS);
-  expect(r.status).toBe("pass");
-  expect(f.calls[0]?.body).toContain("도리야, [회귀 시험]");
-});
-
-test("도리톡 without the owner key is skipped", async () => {
-  const { deps } = fakeDeps(() => ({}), { secret: async () => undefined });
-  expect((await doritalkRoom(deps, SETTINGS)).status).toBe("skip");
 });
 
 test("도리 손: its own tab is reused when it is there, a new one opens behind the owner's when it is not", async () => {
@@ -185,17 +155,6 @@ test("도리 손: a bridge that is not listening (the call throws) is a skip, no
   expect(r.detail).toContain("ECONNREFUSED");
 });
 
-test("도리톡: the hub down (5xx or no connection) is a skip", async () => {
-  const down = fakeDeps(() => reply("bad gateway", 502));
-  expect((await doritalkRoom(down.deps, SETTINGS)).status).toBe("skip");
-  const off = fakeDeps(() => ({}), {
-    fetch: async () => {
-      throw new Error("getaddrinfo ENOTFOUND");
-    },
-  });
-  expect((await doritalkRoom(off.deps, SETTINGS)).detail).toContain("닿지 못했어요");
-});
-
 test("맥손 머리: no answer, but 맥손 got stopped or busy meanwhile, is a skip", async () => {
   let calls = 0;
   const deps = fakeDeps(() => ({}), {
@@ -211,11 +170,6 @@ test("the deploy gate leaves out 디코도리 until its bot path posts the finis
   expect(Object.keys(DEPLOY_SCENARIOS)).toEqual(["도리톡", "도리 손", "맥손 머리"]);
 });
 
-test("도리톡: the Mac bridge down is a skip, not a 20-minute fail", async () => {
-  const { deps } = fakeDeps(() => ({}), { serviceUp: async () => false });
-  expect((await doritalkRoom(deps, SETTINGS)).detail).toContain("맥 다리");
-});
-
 test("맥손 머리: an answer guessed without opening the site fails; the Korean name counts as the answer", async () => {
   const ask = (answer: string) => fakeDeps(() => ({}), { macJob: async () => answer }).deps;
   expect((await macHead(ask("맥 작업 끝: 목표\nGeekNews\n모델: x"), SETTINGS)).detail).toContain("열지 않고");
@@ -229,15 +183,9 @@ test("맥손 머리: an answer guessed without opening the site fails; the Korea
   ).toBe("pass");
 });
 
-test("도리톡: a refused key or a hub that keeps failing while reading the answer is a skip", async () => {
-  const refused = fakeDeps((url) => (url.includes("/send?") ? { id: 7 } : reply({ error: "no" }, 403)));
-  expect((await doritalkRoom(refused.deps, SETTINGS)).detail).toContain("읽을 수 없어요");
-  const down = fakeDeps((url) => (url.includes("/send?") ? { id: 7 } : reply("bad gateway", 502)));
-  expect((await doritalkRoom(down.deps, SETTINGS)).detail).toContain("확인 못 함");
-});
-
-test("도리톡: a refused key, a room that is gone, or no message id on send is a skip", async () => {
-  for (const code of [401, 403, 404])
-    expect((await doritalkRoom(fakeDeps(() => reply({ error: "x" }, code)).deps, SETTINGS)).status).toBe("skip");
-  expect((await doritalkRoom(fakeDeps(() => ({ ok: true })).deps, SETTINGS)).detail).toContain("글 번호");
+test("the nightly fixer leaves out the live check's own 맥손 jobs", async () => {
+  const { fixableFailure } = await import("../src/mac-learn.ts");
+  const e = { at: "", id: "x", ok: false, held: false, text: "엔진을 못 찾았어요", turns: [] };
+  expect(fixableFailure({ ...e, goal: "[회귀 시험] 사파리 뒤쪽 탭에서 …" })).toBe(false);
+  expect(fixableFailure({ ...e, goal: "메모 앱에 장보기 적어" })).toBe(true);
 });

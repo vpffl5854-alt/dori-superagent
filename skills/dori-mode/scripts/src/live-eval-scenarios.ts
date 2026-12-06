@@ -1,6 +1,7 @@
 /** The live scenarios `dori eval` runs: each asks the real service something and checks the real answer. */
 import { json, question, type Scenario, saysNumber, waitFor } from "./live-eval.ts";
 import { discordRoom } from "./live-eval-discord.ts";
+import { EVAL_GOAL_MARK } from "./mac-learn.ts";
 
 type DoritalkMessage = { readonly id: number; readonly who: string; readonly kind: string; readonly body: string };
 
@@ -98,7 +99,7 @@ const CANNOT_RUN = /잠겨 있거나|꺼져 있어요|멈춰|쓰는 중|엔진�
 
 /** 맥손's head end to end: it plans the steps itself, opens the site through 도리 손 and answers what it read. */
 export const macHead: Scenario = async (deps, s) => {
-  const goal = `[회귀 시험] 사파리 뒤쪽 탭에서 ${s.site} 를 열고, 그 페이지의 사이트 이름만 한 줄로 답해. 다른 건 하지 마.`;
+  const goal = `${EVAL_GOAL_MARK} 사파리 뒤쪽 탭에서 ${s.site} 를 열고, 그 페이지의 사이트 이름만 한 줄로 답해. 다른 건 하지 마.`;
   const blocked = await deps.macBlocked();
   if (blocked) return { status: "skip", detail: `맥손이 지금 일을 받을 수 없어요: ${blocked}` };
   const answer = await deps.macJob(goal, s.macMs);

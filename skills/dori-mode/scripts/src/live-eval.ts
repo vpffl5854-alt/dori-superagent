@@ -98,8 +98,8 @@ export const waitFor = async <T>(
   const end = deps.now() + budgetMs;
   for (;;) {
     const v = await probe().catch((e: unknown) => {
-      // A refused key or permission will not heal by waiting: stop now and say so, instead of a 20-minute "no answer".
-      if (e instanceof Error && /HTTP 40[13]/.test(e.message)) throw e;
+      // A refused key, permission or a room that is gone will not heal by waiting: stop now and say so.
+      if (e instanceof Error && /HTTP 40[134]/.test(e.message)) throw e;
       return undefined;
     });
     if (v !== undefined) return v;

@@ -85,7 +85,7 @@ export const discordRoom: Scenario = async (deps, s) => {
   );
   if (typeof posted === "string") return { status: "skip", detail: posted };
   let other: string | undefined;
-  const hit = await waitFor(deps, s.answerMs, s.pollMs, async () => {
+  const watched = waitFor(deps, s.answerMs, s.pollMs, async () => {
     const ms = await json<DiscordMessage[]>(
       await deps.fetch(`${DISCORD}/channels/${s.discordChannel}/messages?after=${posted.id}&limit=50`, {
         headers: { authorization: auth },
@@ -95,6 +95,9 @@ export const discordRoom: Scenario = async (deps, s) => {
     other ||= mine.find((m) => !saysNumber(m.content, q.answer))?.content;
     return mine.find((m) => saysNumber(m.content, q.answer));
   });
+  // No read permission or a channel that is gone is setup, not the deploy: could not run.
+  const hit = await watched.catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))));
+  if (hit instanceof Error) return { status: "skip", detail: `디코방을 읽을 수 없어요: ${hit.message.slice(0, 80)}` };
   if (hit) return { status: "pass", detail: `디코방에 답이 올라왔어요: "${hit.content.slice(0, 60)}"` };
   if (other)
     return { status: "fail", detail: `디코도리가 숫자(${q.answer}) 대신 다른 글을 올렸어요: "${other.slice(0, 60)}"` };
