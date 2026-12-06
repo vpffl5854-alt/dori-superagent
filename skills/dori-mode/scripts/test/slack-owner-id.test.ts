@@ -1,7 +1,8 @@
 /**
  * With no owner id the receiver hands every member's message to an agent that holds tools; with a malformed one it refuses
- * every message. Both are silent failures unless they are said out loud, so this pins the parse and the warning. An id
- * that is not a user id is refused: it matches no message, so accepting it made the room go quiet for no visible reason.
+ * every message. Both are silent failures unless they are said out loud, so this pins the parse and the warning. An id of
+ * a kind no message carries is refused at startup: it can match nobody, so accepting it made the room go quiet with no
+ * visible reason. A `W…` id is a member id on Enterprise Grid and must keep working.
  */
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -65,31 +66,57 @@ const capture = (raw: string | undefined) => {
 
 test("a well-formed owner id is passed through", () => {
   const { result, said } = capture("U0AB12CD3");
-  expect(result).toEqual({ ownerId: "U0AB12CD3" });
+  expect(result).toEqual({ kind: "owner", ownerId: "U0AB12CD3" });
+  expect(said).toEqual([]);
+});
+
+test("an Enterprise Grid member id (W…) is the owner too: Grid issues user ids with that prefix", () => {
+  const { result, said } = capture("W012A3CDE");
+  expect(result).toEqual({ kind: "owner", ownerId: "W012A3CDE" });
   expect(said).toEqual([]);
 });
 
 test("whitespace from a copied .env line is trimmed, not treated as a bad id", () => {
   const { result, said } = capture("  U0AB12CD3\n");
-  expect(result).toEqual({ ownerId: "U0AB12CD3" });
+  expect(result).toEqual({ kind: "owner", ownerId: "U0AB12CD3" });
   expect(said).toEqual([]);
 });
 
-test("an id that is not a user id (W… workspace, A… app) is refused at startup, not silently accepted", () => {
-  for (const raw of ["W0AB12CD3", "A0AB12CD3"]) {
-    const { result, said } = capture(raw);
-    expect(result).toEqual({ refuseAll: true, notUserId: true });
-    // Refused without echoing the value, and without a warning that would let the receiver keep running and take nothing.
-    expect(said).toEqual([]);
-  }
-  // The one line the receiver dies with names the variable and says a user id is needed.
-  expect(ownerIdRefusal()).toContain("DORI_SLACK_OWNER_ID");
-  expect(ownerIdRefusal()).toContain("user id");
-  expect(ownerIdRefusal()).toContain("member id (U…)");
+test("a bot-account owner id (B…) is taken as the owner: a bot's post carries its B… id as the sender", () => {
+  const { result, said } = capture("B0AB12CD3");
+  expect(result).toEqual({ kind: "owner", ownerId: "B0AB12CD3" });
+  expect(said).toEqual([]);
 });
 
-test("a non-user id stops the receiver before it takes a single message", async () => {
-  for (const raw of ["W0AB12CD3", "A0AB12CD3"]) {
+test("a prefix no message carries as its sender (A… app, T… workspace/team) is refused at startup", () => {
+  for (const [raw, prefix] of [
+    ["A0AB12CD3", "A"],
+    ["T0AB12CD3", "T"],
+  ] as const) {
+    const { result, said } = capture(raw);
+    expect(result).toEqual({ kind: "not-user-id", prefix });
+    // Refused without echoing the value, and without a warning that would let the receiver keep running and take nothing.
+    expect(said).toEqual([]);
+    // The one line the receiver dies with names the variable, the bad prefix, and what to paste instead.
+    const line = ownerIdRefusal(prefix);
+    expect(line).toContain("DORI_SLACK_OWNER_ID");
+    expect(line).toContain(`${prefix}…`);
+    expect(line).toContain("user id (U…");
+    expect(line).toContain("W… on Enterprise Grid");
+  }
+});
+
+test("a prefix whose sender role is unproven (E…) keeps the old warn-and-run path, not a startup refusal", () => {
+  const { result, said } = capture("E0AB12CD3");
+  expect(result).toEqual({ kind: "refuse", why: "malformed" });
+  expect(said).toHaveLength(1);
+});
+
+test("a non-member id stops the receiver before it takes a single message", async () => {
+  for (const [raw, prefix] of [
+    ["A0AB12CD3", "A"],
+    ["T0AB12CD3", "T"],
+  ] as const) {
     const direct = capture(raw).result;
     // Driven through the real loop: the first request would be auth.test, so reaching the HTTP stub at all is the failure.
     // The stop is what keeps a regression here failing instead of polling forever: without the guard this runs a bounded
@@ -138,13 +165,13 @@ test("a non-user id stops the receiver before it takes a single message", async 
       });
     });
     expect(requests).toBe(0);
-    expect(died).toBe(ownerIdRefusal());
+    expect(died).toBe(ownerIdRefusal(prefix));
   }
 });
 
 test("an unset id refuses every message and names the variable", () => {
   const { result, said } = capture(undefined);
-  expect(result).toEqual({ refuseAll: true });
+  expect(result).toEqual({ kind: "refuse", why: "unset" });
   expect(said).toHaveLength(1);
   expect(said[0]).toContain("DORI_SLACK_OWNER_ID");
   expect(said[0]).toContain("refusing every Slack message");
@@ -152,16 +179,24 @@ test("an unset id refuses every message and names the variable", () => {
 
 test("a blank id is treated as unset, not as a filter that drops everyone", () => {
   const { result, said } = capture("   ");
-  expect(result).toEqual({ refuseAll: true });
+  expect(result).toEqual({ kind: "refuse", why: "unset" });
   expect(said).toHaveLength(1);
   expect(said[0]).toContain("DORI_SLACK_OWNER_ID");
 });
 
 test("a malformed id refuses every message, and the value is not echoed", () => {
   const { result, said } = capture("xoxp-SECRET-TOKEN");
-  expect(result).toEqual({ refuseAll: true });
+  expect(result).toEqual({ kind: "refuse", why: "malformed" });
   expect(said).toHaveLength(1);
   expect(said[0]).toContain("refusing every message");
   // A mispasted token must never reach the lead pane's transcript.
   expect(said[0]).not.toContain("SECRET");
+});
+
+test("an uppercased word is a malformed id (warn and run), not an id of another kind", () => {
+  for (const raw of ["OWNER", "TODO"]) {
+    const { result, said } = capture(raw);
+    expect(result).toEqual({ kind: "refuse", why: "malformed" });
+    expect(said).toHaveLength(1);
+  }
 });

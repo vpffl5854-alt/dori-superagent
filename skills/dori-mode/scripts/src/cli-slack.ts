@@ -54,9 +54,9 @@ export type SlackInboundDeps = {
 
 export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): Promise<void> => {
   const { config, clock, die: dieOf, env } = deps;
-  // Before the first request: a workspace or app id names nobody, so every message would be held back. Say that once and
-  // stop, rather than running a receiver that looks healthy and answers nothing.
-  if (deps.ownerGate.notUserId === true) dieOf(ownerIdRefusal());
+  // Before the first request: an id that is never a member id names nobody, so every message would be held back. Say that
+  // once and stop, rather than running a receiver that looks healthy and answers nothing.
+  if (deps.ownerGate.kind === "not-user-id") dieOf(ownerIdRefusal(deps.ownerGate.prefix));
   const log = deps.log ?? ((line: string) => console.log(line));
   const print = deps.print ?? ((line: string) => console.log(line));
   const slack = new Slack(deps.http ?? fetchHttp, clock, deps.auth, undefined, deps.ledger);
