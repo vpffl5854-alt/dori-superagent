@@ -59,7 +59,7 @@ export const evalSettings = (config: DoriConfig): EvalSettings => {
     doritalkBot: c.doritalkBot ?? "도리",
     site: c.site ?? "https://news.hada.io/",
     siteMark: c.siteMark ?? "GeekNews",
-    answerMs: c.answerMs ?? 10 * 60_000,
+    answerMs: c.answerMs ?? 20 * 60_000,
     macMs: c.macMs ?? 6 * 60_000,
     pollMs: c.pollMs ?? 15_000,
   };
