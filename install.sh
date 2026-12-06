@@ -108,25 +108,31 @@ if [ ! -x "$src/ops/hooks/install-hooks" ]; then
   echo " This checkout does not ship ops/hooks, so it is older than the guard. Pull it and run install.sh again." >&2
   exit 1
 fi
-roots=("$src")
-if [ -n "$live" ] && [ -e "$live/.git" ]; then roots+=("$live"); fi
-# ops/hooks/install-hooks tries every root and exits 1 if any failed; its last line names which. A root it could not
-# install into (a foreign pre-push hook in the way) is reported there and here, but does not fail an install that
-# otherwise worked: the operator removes or renames that hook and runs the installer again.
-hooks_out=""
-if ! hooks_out=$(bash "$src/ops/hooks/install-hooks" "${roots[@]}" 2>&1 >/dev/null); then
-  if printf '%s' "$hooks_out" | grep -q '^install-hooks: failed in '; then
-    echo "The pre-push guard was not installed in every checkout: $(printf '%s' "$hooks_out" | grep '^install-hooks: failed in ')" >&2
-    echo " Each message above names why; a pre-push hook this project did not write is left alone rather than replaced. Remove or rename that hook and run: bash '$src/ops/hooks/install-hooks' '<liveRepo>'" >&2
-  else
-    echo "Could not install the pre-push guard: $hooks_out" >&2
-    exit 1
+# Each root is installed on its own, for the same reason: a foreign hook in one checkout must not keep the others
+# unguarded. A root that fails (a foreign pre-push hook in the way) is named as it fails, the roots that were written
+# are said to have been written, and the summary at the end never claims a failed root. A failure here does not fail an
+# install that otherwise worked: the operator removes or renames that hook and runs the installer again.
+not_installed=""
+guarded=""
+for root in "$src" $live; do
+  [ "$root" = "$src" ] || [ -e "$root/.git" ] || continue
+  if hooks_err=$(bash "$src/ops/hooks/install-hooks" "$root" 2>&1 >/dev/null); then
+    guarded="$guarded $root"
+    continue
   fi
+  not_installed="$not_installed $root"
+  echo "The pre-push guard was not installed in $root: $hooks_err" >&2
+done
+if [ -n "$not_installed" ]; then
+  echo " A pre-push hook this project did not write is left alone rather than replaced. Remove or rename it and run:" >&2
+  echo " bash '$src/ops/hooks/install-hooks'$not_installed" >&2
 fi
-if [ -n "$live" ] && [ -e "$live/.git" ]; then
-  echo "Pre-push guard: installed in $src and in liveRepo $live."
+if [ -n "$live" ] && [ ! -e "$live/.git" ]; then
+  echo "Pre-push guard: liveRepo $live is not a git checkout, so it has no guard to install.$([ -n "$guarded" ] && echo " Installed in:$guarded")" >&2
+elif [ -n "$not_installed" ]; then
+  echo "Pre-push guard: NOT installed in:$not_installed (see above).$([ -n "$guarded" ] && echo " Installed in:$guarded")" >&2
 elif [ -n "$live" ]; then
-  echo "Pre-push guard: installed in $src. liveRepo $live is not a git checkout, so it has no guard to install." >&2
+  echo "Pre-push guard: installed in $src and in liveRepo $live."
 else
   echo "Pre-push guard: installed in $src. Once config.json names liveRepo, run install.sh again (or bash '$src/ops/hooks/install-hooks' '<liveRepo>') so the lanes' pushes are covered too."
 fi
