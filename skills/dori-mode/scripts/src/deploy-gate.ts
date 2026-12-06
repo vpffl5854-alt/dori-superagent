@@ -184,11 +184,12 @@ const keepOrRollBack = async (
   } catch (e) {
     broke = `시험 중 오류: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
   }
+  const skipped = [...(d.leftOut?.() ?? [])];
   const lines = [
     ...results.map(evalLine),
     ...stuck.map((s) => (s.startsWith("패키지") ? s : `다시 못 띄움: ${s}`)),
     ...(broke ? [broke] : []),
-    ...(d.leftOut?.().length ? [`다시 안 띄움(이 맥에 없거나 꺼 둠): ${d.leftOut().join(", ")}`] : []),
+    ...(skipped.length ? [`다시 안 띄움(이 맥에 없거나 꺼 둠): ${skipped.join(", ")}`] : []),
     ...(d.state.read(UNCOVERED) ? [`시험이 따로 없는 곳도 바뀜(전체 시험만 통과): ${d.state.read(UNCOVERED)}`] : []),
   ];
   // No evidence is not a pass: nothing passed at all, or the scenario of a service this change touched was skipped.
