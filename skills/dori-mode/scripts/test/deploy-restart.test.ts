@@ -20,6 +20,7 @@ const mac = (o: {
   const ran: string[][] = [];
   let tab = o.tab === "up";
   let pid = 100;
+  let loopRuns = 0;
   let stale: boolean | undefined;
   const io: RestartIo = {
     run: async (argv) => {
@@ -36,14 +37,16 @@ const mac = (o: {
         return ok();
       }
       if (cmd === "launchctl" && sub === "kickstart")
-        return o.labels[label] === "ok" || o.labels[label] === "dies" ? ok() : no(5);
+        return ["ok", "dies", "loops"].includes(o.labels[label] ?? "") ? ok() : no(5);
       if (cmd === "launchctl" && sub === "print" && label === "com.dori.mac-hand") return ok("state = not running");
       if (cmd === "launchctl" && sub === "print")
         return o.labels[label] === "gone"
           ? no(113)
           : o.labels[label] === "ok"
-            ? ok("state = running")
-            : ok("state = not running");
+            ? ok("state = running\nruns = 3")
+            : o.labels[label] === "loops"
+              ? ok(`state = running\nruns = ${++loopRuns}`)
+              : ok("state = not running");
       if (cmd === "plutil") return argv.includes("raw") ? ok(o.keepAlive ?? "true") : ok();
       if (cmd === "pgrep") return tab ? ok(String(pid)) : no();
       if (cmd === "pkill") {
@@ -107,4 +110,9 @@ test("no 맥손 tab on this Mac: nothing to restart, nothing stuck", async () =>
 test("an interval job (KeepAlive false) that ran and exited after the restart is not stuck", async () => {
   const m = mac({ labels: { "com.dori.dies": "dies" }, keepAlive: "false" });
   expect(await restartAll(cfg, ["com.dori.dies"], m.io)).toEqual([]);
+});
+
+test("a service that keeps restarting on the new code (crash loop) is stuck, not up", async () => {
+  const m = mac({ labels: { "com.dori.loops": "loops" } });
+  expect(await restartAll(cfg, ["com.dori.loops"], m.io)).toEqual(["com.dori.loops (계속 다시 켜짐)"]);
 });

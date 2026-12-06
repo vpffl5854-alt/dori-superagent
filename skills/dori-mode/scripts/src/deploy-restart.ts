@@ -90,8 +90,19 @@ export const restartAll = async (
         : (await io.run(["plutil", "-extract", "KeepAlive", "xml1", "-o", "-", plist], { timeoutMs: 10_000 })).code ===
           0;
     if (!kept) continue;
-    const p = await io.run(["launchctl", "print", `gui/${uid}/${label}`], { timeoutMs: 10_000 });
-    if (!(p.code === 0 && /state = running/.test(p.out))) stuck.push(label);
+    // Running now, and not crash-looping on the new code: launchd's run count must not climb over ten seconds.
+    const runs = async () => {
+      const p = await io.run(["launchctl", "print", `gui/${uid}/${label}`], { timeoutMs: 10_000 });
+      return { up: p.code === 0 && /state = running/.test(p.out), n: Number(/\bruns = (\d+)/.exec(p.out)?.[1] ?? 0) };
+    };
+    const first = await runs();
+    if (!first.up) {
+      stuck.push(label);
+      continue;
+    }
+    await io.sleep(10_000);
+    const later = await runs();
+    if (!later.up || later.n > first.n) stuck.push(`${label} (계속 다시 켜짐)`);
   }
   return stuck;
 };
