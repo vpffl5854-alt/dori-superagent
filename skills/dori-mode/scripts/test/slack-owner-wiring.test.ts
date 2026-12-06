@@ -42,7 +42,7 @@ test("a refused owner id stops `dori inbound slack` before it calls Slack", asyn
   } finally {
     state.done();
   }
-}, 60_000);
+});
 
 test("a grid member owner id gets past the gate and on to Slack", async () => {
   const state = withState();
@@ -53,4 +53,4 @@ test("a grid member owner id gets past the gate and on to Slack", async () => {
   } finally {
     state.done();
   }
-}, 60_000);
+});
