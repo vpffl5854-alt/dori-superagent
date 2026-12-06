@@ -46,6 +46,8 @@ export type RestartIo = {
   readonly macWorking: () => boolean;
   /** Marks the 맥손 tab as still on the old code (or clears the mark), so 맥손 머리 skips instead of testing old code. */
   readonly macStale: (stale: boolean) => void;
+  /** Stops the 맥손 tab and opens a fresh one running `mac serve`; a throw means it could not. */
+  readonly macTab: () => Promise<void>;
 };
 
 /** Where the "맥손 tab was not restarted on the new code" mark lives; `macBlocked` reads it. */
@@ -56,6 +58,7 @@ const realIo = (config: DoriConfig): RestartIo => ({
   sleep: (ms) => Bun.sleep(ms),
   now: () => Date.now(),
   macWorking: () => macWorking(config),
+  macTab,
   macStale: (stale) =>
     stale
       ? writeFileSync(macStalePath(config), new Date().toISOString())
@@ -86,7 +89,10 @@ export const restartAll = async (
     if (kind === "stuck") stuck.push(label);
     if (kind === "left-out") leftOut.push(label);
   }
-  await restartMac(io, uid, disabled, stuck);
+  // A tab that cannot be reopened is a failed check, not a crash that skips the 맥손 mark and every service after it.
+  await restartMac(io, uid, disabled, stuck).catch((e: unknown) =>
+    stuck.push(`mac serve (맥손 탭): ${e instanceof Error ? e.message : String(e)}`),
+  );
   await io.sleep(5_000);
   // Only a job launchd keeps alive must be running now; an interval job that ran and exited is fine.
   for (const label of restarted) {
@@ -116,6 +122,52 @@ export const restartAll = async (
   return stuck;
 };
 
+/** The Herdr app and the space/tab 맥손 lives in, the same two `bin/mac-hand` drives. */
+const HERDR_APP = join(process.env["HOME"] ?? "", ".local/bin/herdr-app");
+const MAC_SPACE = "슈퍼도리";
+const MAC_TAB = "맥손";
+const MAC_CMD = "dori-skill mac serve";
+
+/** The app's tab commands, parsed here so a failed `tab.close` is a throw rather than a silent "no tab found". */
+const tab = async (verb: "close" | "new", args: readonly string[]): Promise<void> => {
+  const r = await Bun.spawn([HERDR_APP, "do", `tab.${verb}`, ...args], { stdout: "pipe", stderr: "pipe" });
+  const out = (await new Response(r.stderr).text()) || (await new Response(r.stdout).text());
+  if ((await r.exited) !== 0) throw new Error(`herdr-app tab.${verb}: ${out.trim().slice(0, 160)}`);
+};
+
+/** The 맥손 tabs in `space`, settled ones included; throws when there is no such space. */
+const macTabs = async (space: string): Promise<{ id: string; name: string }[]> => {
+  const r = await Bun.spawn([HERDR_APP, "ls"], { stdout: "pipe", stderr: "pipe" });
+  const raw = await new Response(r.stdout).text();
+  if ((await r.exited) !== 0) throw new Error("herdr-app ls failed");
+  const spaces = (JSON.parse(raw) as { spaces?: { id: string; name: string; tabs?: { id: string; name: string }[] }[] })
+    .spaces;
+  const found = spaces?.find((s) => s.name === space || s.id === space);
+  if (!found) throw new Error(`no ${space} space`);
+  return (found.tabs ?? []).filter((t) => t.name === MAC_TAB);
+};
+
+/**
+ * Stops the 맥손 tab and opens a fresh one: `tab.close` ends its terminal and what runs in it (bun `mac serve`
+ * included), and only then `tab.new` puts the tab back in the space running `mac serve`. A settled tab (`tab.settle`,
+ * out of sight but still serving) is found by name here too, where the space's selected tab would miss it.
+ */
+const macTab = async (): Promise<void> => {
+  for (const t of await macTabs(MAC_SPACE)) await tab("close", ["--id", t.id, "--confirmed", "true"]);
+  // Closing may take a moment to leave the list; a tab left behind would make the new one the second 맥손.
+  for (let i = 0; i < 20 && (await macTabs(MAC_SPACE)).length > 0; i++) await Bun.sleep(250);
+  await tab("new", [
+    "--space",
+    MAC_SPACE,
+    "--name",
+    MAC_TAB,
+    "--folder",
+    join(process.env["HOME"] ?? "", ".dori-superagent"),
+    "--task",
+    MAC_CMD,
+  ]);
+};
+
 /**
  * 맥손's queue runs in a terminal tab (`mac serve`), not launchd. A job it is running is waited for (up to 10 minutes)
  * and never killed; a tab that cannot be brought back (com.dori.mac-hand missing or off) is not stopped at all. Either
@@ -133,7 +185,18 @@ const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: s
   const pids = async () =>
     (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).out.split("\n").filter(Boolean);
   const old = new Set(await pids());
-  await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
+  // The tab itself is stopped and reopened: killing the serve alone leaves the tab's shell, and every mac-hand run then
+  // sees a tab it already has and types into it, so nothing ever starts a new `mac serve`. mac-hand's kickstart stays as
+  // the fallback for a tab this cannot close (closed by hand, or an app that no longer takes the command).
+  let closed: string | undefined;
+  let reopened = false;
+  try {
+    await io.macTab();
+    reopened = true;
+  } catch (e) {
+    closed = e instanceof Error ? e.message : String(e);
+    await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
+  }
   for (let i = 0; i < 20 && (await pids()).some((p) => old.has(p)); i++) await io.sleep(500);
   // mac-hand may first have to open Herdr or a new tab: wait up to MAC_WAIT_MS of wall-clock time (a kickstart runs the
   // script, which can itself take a while), kickstarting again once MAC_KICK_MS has passed since the last one.
@@ -145,12 +208,14 @@ const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: s
       await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: MAC_KICK_MS });
     }
     await io.sleep(MAC_POLL_MS);
+    // The new page this opened is the one answer that counts: whatever serves there runs the new code, and a serve that
+    // starts during the kickstarts (mac-hand opening its own tab then) is new code too.
     const now = await pids();
-    if (now.length && !now.some((p) => old.has(p))) return io.macStale(false);
+    if (reopened || now.some((p) => !old.has(p))) return io.macStale(false);
   }
   io.macStale(true);
   const survived = (await pids()).some((p) => old.has(p));
-  stuck.push(`mac serve (맥손 탭: ${survived ? "옛 serve 가 안 꺼짐" : "새로 안 뜸"})`);
+  stuck.push(`mac serve (맥손 탭: ${survived ? "옛 serve 가 안 꺼짐" : "새로 안 뜸"})${closed ? `: ${closed}` : ""}`);
 };
 
 /** `bun install` in the live checkout and the skill, as the upstream sync does after a merge. */
