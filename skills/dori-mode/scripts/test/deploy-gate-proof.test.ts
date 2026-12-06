@@ -183,3 +183,10 @@ test("the fixer opens its PRs on, and the deploy watches, the same branch: deplo
   expect(cfgOf(c as never).branch).toBe("main");
   expect(cfgOf(c as never).live).toBe("/live");
 });
+
+test("the same code under another commit id (a rebase) is nothing to take, not a no-op merge", async () => {
+  const r = rig({ sameTree: true });
+  expect((await go(r)).outcome).toBe("nothing");
+  expect(r.git.some((a) => a[0] === "merge" && a[1] === "--ff-only")).toBe(false);
+  expect(r.told[0]).toContain("내용이 같음");
+});

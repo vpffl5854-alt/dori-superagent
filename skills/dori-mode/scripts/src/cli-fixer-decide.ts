@@ -47,7 +47,10 @@ export const decideFix = async (
       m.code === 0 ||
       (await run(["gh", "pr", "view", pr, "--repo", c.repo, "--json", "state", "-q", ".state"])).out.trim() ===
         "MERGED";
-    if (!merged) return not(`${key}: 합치기 실패 — ${(m.err || m.out).trim().slice(0, 200)}`);
+    if (!merged)
+      return not(
+        `${key}: 합치기 실패(또는 상태 확인 실패, 다시 눌러도 돼요) — ${(m.err || m.out).trim().slice(0, 200)}`,
+      );
     // The live checkout takes the merge through the deploy gate, never a bare pull. The caller starts it once its own
     // handling is over (`startDeploy`): the deploy restarts the 도리방 listener, which may be the caller.
     line = `${key}: 합쳤고 배포 시험을 시작해요(결과는 도리방으로) ${r.pr}`;

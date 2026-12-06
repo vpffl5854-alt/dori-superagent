@@ -21,6 +21,7 @@ export type RigOptions = {
   ahead?: boolean;
   installFails?: string;
   changed?: string[];
+  sameTree?: boolean;
 };
 
 export const rig = (o: RigOptions = {}) => {
@@ -34,6 +35,7 @@ export const rig = (o: RigOptions = {}) => {
     git: async (args) => {
       git.push([...args]);
       if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return ok(o.branch ?? "main");
+      if (args[0] === "diff" && args[1] === "--quiet") return o.sameTree ? ok() : { code: 1, out: "", err: "" };
       if (args[0] === "diff") return ok((o.changed ?? []).join("\n"));
       if (args[0] === "merge-base") return o.ahead ? { code: 1, out: "", err: "" } : ok();
       if (args[0] === "status") return ok(merged && o.dirtyAfterMerge ? o.dirtyAfterMerge : (o.dirty ?? ""));

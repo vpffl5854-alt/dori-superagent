@@ -124,6 +124,11 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell(`[배포] ${short(to)} 는 전에 시험에 떨어져 되돌린 코드라 받지 않았어요(고친 커밋이 오거나 --force)`);
     return done("blocked", [`${short(to)} 는 전에 시험에 떨어져 되돌린 코드예요`]);
   }
+  // The same code under another commit id (a rebase or squash of what is checked out): nothing to take.
+  if ((await d.git(["diff", "--quiet", head, to])).code === 0) {
+    await d.tell(`[배포] 받을 새 코드가 없어요(${short(to)} 는 배포본 ${short(head)} 와 내용이 같음)`);
+    return done("nothing");
+  }
   // A commit made in the live checkout itself would make the merge a no-op, testing code nobody deployed.
   const behind = await d.git(["merge-base", "--is-ancestor", "HEAD", `${o.remote}/${o.branch}`]);
   if (behind.code !== 0) {
