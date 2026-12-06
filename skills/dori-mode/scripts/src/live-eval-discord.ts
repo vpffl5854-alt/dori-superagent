@@ -64,7 +64,7 @@ const askThroughHook = async (
     }
     return json<{ id: string }>(r);
   }
-  throw new Error("webhook could not be made again");
+  return "디코 웹후크를 다시 만들어도 쓸 수 없어요(봇 토큰·권한 확인)";
 };
 
 export const discordRoom: Scenario = async (deps, s) => {

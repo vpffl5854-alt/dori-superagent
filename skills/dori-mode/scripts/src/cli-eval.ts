@@ -148,6 +148,18 @@ export const backgroundArgv = (argv: readonly string[]): string[] => argv.slice(
 /** Runs this same deploy as its own session, detached from the caller: the lead pane stays free to answer the room
  * scenarios, and a restart of the caller's own service (the 도리방 listener) cannot take the deploy down with it. */
 const startInBackground = (config: DoriConfig): void => {
+  // A deploy already running answers now, instead of a second one queueing behind it for up to an hour.
+  try {
+    const held = JSON.parse(readFileSync(join(config.stateDir, "eval", "deploy.lock"), "utf8")) as { pid?: number };
+    if (held.pid) {
+      process.kill(held.pid, 0);
+      console.log(`DEPLOY_BUSY pid ${held.pid}: 이미 배포가 돌고 있어요(그 결과가 도리방과 리드에게 와요)`);
+      process.exitCode = 1;
+      return;
+    }
+  } catch {
+    // no lock, or its holder is gone: start
+  }
   const log = join(dirname(config.stateDir), "logs", "deploy.log");
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, "a");

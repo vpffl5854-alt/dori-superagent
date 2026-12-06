@@ -190,3 +190,12 @@ test("the same code under another commit id (a rebase) is nothing to take, not a
   expect(r.git.some((a) => a[0] === "merge" && a[1] === "--ff-only")).toBe(false);
   expect(r.told[0]).toContain("내용이 같음");
 });
+
+test("--force with the changed area's scenario failing, beside another that passed, still rolls back", async () => {
+  const results: EvalResult[] = [
+    { name: "도리톡", status: "fail", detail: "x", ms: 1 },
+    { name: "도리 손", status: "pass", detail: "", ms: 1 },
+  ];
+  const r = rig({ results, changed: ["skills/dori-mode/scripts/src/messenger/doritalk-channel.ts"] });
+  expect((await go(r, true)).outcome).toBe("rolled-back");
+});
