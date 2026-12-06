@@ -173,3 +173,29 @@ test("도리 손: a bridge that is not listening (the call throws) is a skip, no
   expect(r.status).toBe("skip");
   expect(r.detail).toContain("ECONNREFUSED");
 });
+
+test("도리톡: the hub down (5xx or no connection) is a skip", async () => {
+  const down = fakeDeps(() => reply("bad gateway", 502));
+  expect((await doritalkRoom(down.deps, SETTINGS)).status).toBe("skip");
+  const off = fakeDeps(() => ({}), {
+    fetch: async () => {
+      throw new Error("getaddrinfo ENOTFOUND");
+    },
+  });
+  expect((await doritalkRoom(off.deps, SETTINGS)).detail).toContain("닿지 못했어요");
+});
+
+test("맥손 머리: no answer, but 맥손 got stopped or busy meanwhile, is a skip", async () => {
+  let calls = 0;
+  const deps = fakeDeps(() => ({}), {
+    macBlocked: async () => (++calls > 1 ? "멈춤 스위치가 켜져 있어요" : undefined),
+    macJob: async () => undefined,
+  }).deps;
+  expect((await macHead(deps, SETTINGS)).status).toBe("skip");
+});
+
+test("the deploy gate leaves out 디코도리 until its bot path posts the finished answer", async () => {
+  const { DEPLOY_SCENARIOS, SCENARIOS } = await import("../src/live-eval-scenarios.ts");
+  expect(Object.keys(SCENARIOS)).toContain("디코도리");
+  expect(Object.keys(DEPLOY_SCENARIOS)).toEqual(["도리톡", "도리 손", "맥손 머리"]);
+});

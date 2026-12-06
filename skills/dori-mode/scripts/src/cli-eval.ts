@@ -11,8 +11,8 @@ import type { DoriConfig } from "./config.ts";
 import { deploy } from "./deploy-gate.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { type EvalDeps, evalLine, evalSettings, runEval, waitFor } from "./live-eval.ts";
-import { SCENARIOS, SHARES_SAFARI } from "./live-eval-scenarios.ts";
-import { installIn, macWorking, restartAll } from "./deploy-restart.ts";
+import { DEPLOY_SCENARIOS, SCENARIOS, SHARES_SAFARI } from "./live-eval-scenarios.ts";
+import { installIn, macStalePath, macWorking, restartAll } from "./deploy-restart.ts";
 import { cfgOf } from "./fixer-places.ts";
 import { enqueue, isStopped, macDir, newId } from "./mac-jobs.ts";
 import { run } from "./run.ts";
@@ -88,6 +88,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     macBlocked: async () => {
       if (isStopped(config)) return "멈춤 스위치가 켜져 있어요(dori-skill mac resume)";
       if (macWorking(config)) return "맥손이 다른 일을 하는 중이에요";
+      if (existsSync(macStalePath(config))) return "맥손 탭을 새 코드로 다시 띄우지 못해 옛 코드예요";
       const queued = readdirSync(macDir(config, "queue")).filter((f) => f.endsWith(".json")).length;
       if (queued) return `맥손 줄에 다른 일이 ${queued}개 있어요`;
       const serving = await run(["pgrep", "-f", "mac serve"], { timeoutMs: 10_000 });
@@ -149,7 +150,7 @@ const deployCmd: Command = async ({ values, config }) => {
         restart: () => restartAll(config, c.liveEval?.restart ?? RESTART),
         install: () => installIn(c.liveRepo ?? fx.live),
         settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
-        evaluate: () => runEval(realDeps(config), evalSettings(config), SCENARIOS, SHARES_SAFARI),
+        evaluate: () => runEval(realDeps(config), evalSettings(config), DEPLOY_SCENARIOS, SHARES_SAFARI),
         tell: (text) => tell(config, text),
         state: stateIn(config),
         // A deploy holds it for its whole check (tens of minutes); one left by a dead run is taken over after 2 hours.

@@ -151,14 +151,15 @@ const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to:
     d.state.write(PENDING, "");
     return { outcome, from, to, lines };
   };
-  let stuck: string[] = [];
+  let stuck: readonly string[] = [];
   let results: readonly EvalResult[] = [];
   let broke: string | undefined;
   // Once the new code is in, nothing may skip the rollback: an error in the check is a failed check.
   try {
+    // Packages that will not install mean the new code cannot load: roll back now, without restarting onto it.
     const installed = await d.install();
-    stuck = [...(installed ? [`패키지 설치 실패: ${installed}`] : []), ...(await d.restart())];
-    if (o.evaluate !== false) {
+    stuck = installed ? [`패키지 설치 실패: ${installed}`] : await d.restart();
+    if (!installed && o.evaluate !== false) {
       await d.settle();
       results = await d.evaluate();
     }

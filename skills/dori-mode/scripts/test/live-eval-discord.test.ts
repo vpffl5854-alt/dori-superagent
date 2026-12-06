@@ -85,7 +85,7 @@ test("Discord: a channel that does not exist is skipped, and a webhook kept for 
   expect(made).toBe(1);
 });
 
-test("Discord: Dori posting only a first line, never the number, is a skip; silence is a fail", async () => {
+test("Discord: Dori posting something other than the number is a fail, and so is silence", async () => {
   const room = (posts: { content: string }[]) =>
     fakeDeps((url) => {
       if (url.endsWith("/channels/C1/webhooks")) return { id: "W", token: "T" };
@@ -93,7 +93,7 @@ test("Discord: Dori posting only a first line, never the number, is a skip; sile
       if (url.includes("/webhooks/W/T")) return { id: "100" };
       return posts.map((p, i) => ({ id: `${101 + i}`, content: p.content, author: { id: "DORI" } }));
     }).deps;
-  expect((await discordRoom(room([{ content: "본문 확인하고 바로 답할게" }]), SETTINGS)).status).toBe("skip");
+  expect((await discordRoom(room([{ content: "본문 확인하고 바로 답할게" }]), SETTINGS)).status).toBe("fail");
   expect((await discordRoom(room([]), SETTINGS)).status).toBe("fail");
 });
 

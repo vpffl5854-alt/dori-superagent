@@ -1,5 +1,5 @@
 /** The service side of `dori deploy`: restart the long-running services and 맥손's tab on new code, and install packages. */
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { macDir } from "./mac-jobs.ts";
@@ -28,61 +28,94 @@ export const macWorking = (config: DoriConfig): boolean => {
   }
 };
 
-const keptAlive = async (label: string): Promise<boolean> => {
-  const plist = join(process.env["HOME"] ?? "", "Library/LaunchAgents", `${label}.plist`);
-  return (await run(["plutil", "-extract", "KeepAlive", "xml1", "-o", "-", plist], { timeoutMs: 10_000 })).code === 0;
+/** What restarting touches, injectable so the tests drive it without launchctl or a real 맥손 tab. */
+export type RestartIo = {
+  readonly run: typeof run;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly macWorking: () => boolean;
+  /** Marks the 맥손 tab as still on the old code (or clears the mark), so 맥손 머리 skips instead of testing old code. */
+  readonly macStale: (stale: boolean) => void;
 };
 
-const alive = async (target: string): Promise<boolean> => {
-  const p = await run(["launchctl", "print", target], { timeoutMs: 10_000 });
-  return p.code === 0 && /state = running/.test(p.out);
-};
+/** Where the "맥손 tab was not restarted on the new code" mark lives; `macBlocked` reads it. */
+export const macStalePath = (config: DoriConfig): string => macDir(config, "stale");
+
+const realIo = (config: DoriConfig): RestartIo => ({
+  run,
+  sleep: (ms) => Bun.sleep(ms),
+  macWorking: () => macWorking(config),
+  macStale: (stale) =>
+    stale
+      ? writeFileSync(macStalePath(config), new Date().toISOString())
+      : rmSync(macStalePath(config), { force: true }),
+});
 
 /**
- * Restarts each service and checks it is running again; one this Mac does not have (launchctl 113) is left out, not
- * counted as failed. A service the gate restarted that is not up afterwards is a failure.
+ * Restarts each service and checks it is running again; one this Mac does not have (launchctl 113) or the owner turned
+ * off is left out, not counted as failed. A service the gate restarted that is not up afterwards is a failure.
  */
-export const restartAll = async (config: DoriConfig, labels: readonly string[]): Promise<string[]> => {
+export const restartAll = async (
+  config: DoriConfig,
+  labels: readonly string[],
+  io: RestartIo = realIo(config),
+): Promise<string[]> => {
   const uid = process.getuid?.() ?? 501;
   const stuck: string[] = [];
   const restarted: string[] = [];
-  const disabled = (await run(["launchctl", "print-disabled", `gui/${uid}`], { timeoutMs: 10_000 })).out;
+  const disabled = (await io.run(["launchctl", "print-disabled", `gui/${uid}`], { timeoutMs: 10_000 })).out;
   for (const label of labels) {
     const target = `gui/${uid}/${label}`;
-    const k = await run(["launchctl", "kickstart", "-k", target], { timeoutMs: 30_000 });
-    const printed = k.code === 0 ? 0 : (await run(["launchctl", "print", target], { timeoutMs: 10_000 })).code;
+    const k = await io.run(["launchctl", "kickstart", "-k", target], { timeoutMs: 30_000 });
+    const printed = k.code === 0 ? 0 : (await io.run(["launchctl", "print", target], { timeoutMs: 10_000 })).code;
     const kind = classifyRestart(label, k.code, printed, disabled);
     if (kind === "restarted") restarted.push(label);
     if (kind === "stuck") stuck.push(label);
   }
-  // 맥손's queue runs in a terminal tab (`mac serve`), not launchd. A job it is running is waited for (up to 10 minutes),
-  // then the tab is stopped and com.dori.mac-hand asked, until it is back on the new code.
-  // A job 맥손 is running is waited for (up to 10 minutes) and never killed: if it is still going, the tab is left
-  // on the old code and 맥손 머리 skips ("다른 일을 하는 중") rather than losing the owner's job.
-  for (let i = 0; i < 120 && macWorking(config); i++) await Bun.sleep(5_000);
-  if (macWorking(config)) {
-    await Bun.sleep(5_000);
-    for (const label of restarted)
-      if ((await keptAlive(label)) && !(await alive(`gui/${uid}/${label}`))) stuck.push(label);
-    return stuck;
-  }
-  const up = async () => (await run(["pgrep", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 })).code === 0;
-  // Only a tab that was up and does not come back is a failure; a Mac without the tab lets 맥손 머리 skip instead.
-  const wasUp = await up();
-  await run(["pkill", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 });
-  for (let i = 0; i < 20 && (await up()); i++) await Bun.sleep(500);
-  let macUp = false;
-  for (let i = 0; i < 9 && wasUp && !macUp; i++) {
-    await run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
-    await Bun.sleep(10_000);
-    macUp = await up();
-  }
-  if (wasUp && !macUp) stuck.push("mac serve (맥손 탭)");
-  await Bun.sleep(5_000);
+  await restartMac(io, uid, disabled, stuck);
+  await io.sleep(5_000);
   // Only a job launchd keeps alive must be running now; an interval job that ran and exited is fine.
-  for (const label of restarted)
-    if ((await keptAlive(label)) && !(await alive(`gui/${uid}/${label}`))) stuck.push(label);
+  for (const label of restarted) {
+    const keep = await io.run(
+      [
+        "plutil",
+        "-extract",
+        "KeepAlive",
+        "xml1",
+        "-o",
+        "-",
+        join(process.env["HOME"] ?? "", "Library/LaunchAgents", `${label}.plist`),
+      ],
+      { timeoutMs: 10_000 },
+    );
+    if (keep.code !== 0) continue;
+    const p = await io.run(["launchctl", "print", `gui/${uid}/${label}`], { timeoutMs: 10_000 });
+    if (!(p.code === 0 && /state = running/.test(p.out))) stuck.push(label);
+  }
   return stuck;
+};
+
+/**
+ * 맥손's queue runs in a terminal tab (`mac serve`), not launchd. A job it is running is waited for (up to 10 minutes)
+ * and never killed; a tab that cannot be brought back (com.dori.mac-hand missing or off) is not stopped at all. Either
+ * way the tab is marked as still on the old code, so 맥손 머리 skips rather than passing on old code.
+ */
+const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: string[]): Promise<void> => {
+  const pattern = "src/cli.ts mac serve";
+  const up = async () => (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).code === 0;
+  if (!(await up())) return io.macStale(false);
+  const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });
+  if (hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled)) return io.macStale(true);
+  for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);
+  if (io.macWorking()) return io.macStale(true);
+  await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
+  for (let i = 0; i < 20 && (await up()); i++) await io.sleep(500);
+  for (let i = 0; i < 9; i++) {
+    await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
+    await io.sleep(10_000);
+    if (await up()) return io.macStale(false);
+  }
+  io.macStale(true);
+  stuck.push("mac serve (맥손 탭)");
 };
 
 /** `bun install` in the live checkout and the skill, as the upstream sync does after a merge. */

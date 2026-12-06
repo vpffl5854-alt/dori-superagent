@@ -190,9 +190,10 @@ test("a check where every scenario skipped proves nothing: the new code is rolle
   expect(r.told[0]).toContain("하나도 통과하지 못했어요");
 });
 
-test("packages that will not install for the new code roll it back, with the reason", async () => {
+test("packages that will not install roll back at once: no restart onto the new code, no check", async () => {
   const r = rig({ installFails: "lockfile out of date" });
   expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.restarts()).toBe(1);
   expect(r.told[0]).toContain("패키지 설치 실패: lockfile out of date");
 });
 
