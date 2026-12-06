@@ -20,6 +20,9 @@ const roots: string[] = [];
 afterEach(() => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 });
+/** A pre-push for `shell` whose first statement is the override if line, then `body`. */
+const guardHook = (shell: string, body: string) =>
+  `#!/bin/${shell}\nif [ "\${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then\n${body}`;
 const git = (cwd: string, ...argv: string[]): string => {
   const r = Bun.spawnSync(["git", ...argv], { cwd, env: gitEnv });
   if (r.exitCode !== 0) throw new Error(`git ${argv.join(" ")}: ${r.stderr}`);
@@ -94,6 +97,17 @@ const withLive = (liveRepo: string) => {
   return { ...fixture, live };
 };
 
+test("install-hooks does not take the override test for ours without the exit that follows it", () => {
+  // A foreign hook that only mentions the variable, in the if shape of the legacy guard but warning and carrying on:
+  // replacing it would drop another tool's guard for the window it covers.
+  const { src, install } = setup();
+  const foreign = `#!/bin/sh\nif [ "\${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then\n  echo warning: the review guard is off\nfi\nexit 0\n`;
+  const hook = join(git(src, "rev-parse", "--absolute-git-dir"), "hooks", "pre-push");
+  writeFileSync(hook, foreign);
+  const kept = readFileSync(hook, "utf8") === foreign;
+  expect([install().code, kept]).toEqual([0, true]);
+});
+
 test("a fresh install carries the pre-push guard: the clone, and the liveRepo when config.json already names it", () => {
   // Given a home whose config.json already names the lanes' liveRepo; when install.sh runs, then the guard is in the
   // install clone and in liveRepo, where the lanes push from.
@@ -112,6 +126,22 @@ test("a liveRepo written as ~/... gets the guard too, the way the harness reads 
   expect([readHook(src), readHook(live)].map((h) => h.includes("push blocked"))).toEqual([true, true]);
 });
 
+test("a liveRepo with a space gets the guard, and is not read as two roots", () => {
+  // Given config.json naming liveRepo under "My Projects"; when install.sh runs, then the unquoted expansion that
+  // split it into two roots is gone: the one checkout is guarded and nothing says it is not a checkout.
+  const { home, install } = setup();
+  const live = join(home, "My Projects", "live");
+  mkdirSync(live, { recursive: true });
+  git(live, "init", "-q", "-b", "main");
+  writeConfig(home, live);
+  const r = install();
+  expect([r.code, r.err.includes("is not a git checkout"), readHook(live).includes("push blocked")]).toEqual([
+    0,
+    false,
+    true,
+  ]);
+});
+
 test("a relative liveRepo is refused by name, not resolved against wherever install.sh was run", () => {
   // Given config.json naming liveRepo as a relative path; then the checkout is still guarded and the relative value
   // is named, unguarded.
@@ -123,6 +153,33 @@ test("a relative liveRepo is refused by name, not resolved against wherever inst
     true,
     false,
   ]);
+});
+
+test("install-hooks takes the if form for ours only with the exit that follows it", () => {
+  // A foreign hook with the legacy if line but no exit 0 after it (here a warning that carries on) is not this guard:
+  // replacing it would drop another tool's guard for the window it covers. The if form with the exit 0 is replaced.
+  const installOver = (content: string): [number, string] => {
+    const { src } = setup();
+    const hook = join(git(src, "rev-parse", "--absolute-git-dir"), "hooks", "pre-push");
+    writeFileSync(hook, content);
+    const r = Bun.spawnSync(["bash", "ops/hooks/install-hooks"], { cwd: src, env: gitEnv });
+    return [r.exitCode, readFileSync(hook, "utf8")];
+  };
+  const foreign = guardHook("sh", "  echo warning: off\nfi\nexit 0\n");
+  const legacy = guardHook("bash", "  exit 0\nfi\n");
+  const [theirs, kept] = installOver(foreign);
+  const [ours, now] = installOver(legacy);
+  expect([theirs, kept, ours, now.includes("push blocked")]).toEqual([1, foreign, 0, true]);
+});
+
+test("install-hooks replaces this repository's own guard, header and all", () => {
+  // A clone of this repo already carries the guard; a re-install over it must not refuse its own file.
+  const { src, live, install } = withLive("live");
+  const hooks = join(git(src, "rev-parse", "--absolute-git-dir"), "hooks");
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(join(hooks, "pre-push"), readFileSync(join(realHooks, "pre-push")), { mode: 0o755 });
+  expect([readHook(src).includes("# dori pre-push guard"), install().code]).toEqual([true, 0]);
+  expect([readHook(src), readHook(live)].map((h) => h.includes("push blocked"))).toEqual([true, true]);
 });
 
 test("a foreign pre-push hook in liveRepo is not replaced, and the install still finishes with the clone's guard", () => {

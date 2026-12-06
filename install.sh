@@ -114,7 +114,12 @@ fi
 # install that otherwise worked: the operator removes or renames that hook and runs the installer again.
 not_installed=""
 guarded=""
-for root in "$src" $live; do
+# An array, expanded word by word only when set: an unquoted $live would let the shell split a liveRepo with a space
+# ("My Projects") into two roots, and glob a liveRepo holding * against whatever happens to be in the installer's cwd.
+# Both would install into the wrong checkout, or report the right one as not a git checkout.
+roots=("$src")
+[ -n "$live" ] && roots+=("$live")
+for root in "${roots[@]}"; do
   [ "$root" = "$src" ] || [ -e "$root/.git" ] || continue
   if hooks_err=$(bash "$src/ops/hooks/install-hooks" "$root" 2>&1 >/dev/null); then
     guarded="$guarded $root"

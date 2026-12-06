@@ -33,7 +33,6 @@ export class World {
   /** The hc terminals, for deps({ runtime: "hc" }); its calls are recorded in `calls` too. */
   hc = new FakeHc();
   calls: { cmd: string; argv: readonly string[]; cwd?: string }[] = [];
-  fg = new Map<string, string>();
   clock = 1_000_000;
   host: HostLoad = { load1: 1, cores: 8, memFreePct: 50 };
   next = 1;

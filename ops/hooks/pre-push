@@ -62,6 +62,16 @@ ps_out=$(ps -eo pid=,etime=,args= -ww 2>/dev/null) || {
 # added there cannot turn into one this matcher takes a value for. Read from the checkout this hook lives in, whatever
 # the caller cwd. A missing bun leaves this empty, and the matcher then skips values positionally.
 booleans=$(cd "$(dirname "$0")/../.." && "${BUN:-bun}" -e 'import("./src/cli-args.ts").then((m) => console.log([...m.BOOLEAN_FLAGS].join(" ")))' 2>/dev/null)
+# git hands a hook PATH=/usr/bin:/bin, where bun (usually ~/.bun/bin) is not; a checkout without bun reads empty. An
+# empty list is not a smaller list: with no boolean known, the matcher gives every flag a value, so `--force review`
+# looks like a flag and its value and the real review at `review` walks through. So a run that got no list says so on
+# stderr (the same never-silent rule as a ps that cannot run), and the matcher reads the same BOOLEAN_FLAGS from the
+# block in src/cli-args.ts below. This is the one copy of that list such a hook can have: bun is what avoids it, and
+# here there is no bun. test/hooks-prepush.test.ts runs without bun on PATH and fails if either list drifts.
+if [ -z "$booleans" ]; then
+  echo "pre-push: no list from bun (not on PATH here; set BUN or put bun on PATH), so the review matcher reads its built-in copy of the CLI boolean flags." >&2
+  booleans="once force dry-run to-shell all resume reopen help"
+fi
 
 # The matcher prints the line it accepted, then the line field number for the PR argument, then exits. `review` is
 # any bare token after the entry point (flags and their values skipped, exactly as src/cli-args.ts collects positionals),
