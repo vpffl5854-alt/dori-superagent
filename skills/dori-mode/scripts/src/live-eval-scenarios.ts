@@ -131,11 +131,18 @@ export const browserRead: Scenario = async (deps, s) => {
     : await deps.browser("open", { url: s.site, active: false });
   if (!opened.ok) return { status: "fail", detail: `사이트를 못 열었어요: ${opened.error ?? ""}`.trim() };
   const tabId = mine?.tabId ?? (opened.data as { tabId?: number } | undefined)?.tabId;
+  let denied: string | undefined;
   const seen = await waitFor(deps, 30_000, 2_000, async () => {
     const t = await deps.browser("text", { tabId });
+    if (!t.ok && t.error?.includes("권한")) {
+      denied = t.error;
+      return "";
+    }
     const text = (t.data as { text?: string } | undefined)?.text ?? "";
     return t.ok && text.includes(s.siteMark) ? text : undefined;
   });
+  // Safari not letting the hand into the site is this Mac's setting, not a regression.
+  if (denied) return { status: "skip", detail: denied };
   return seen
     ? { status: "pass", detail: `${s.site} 를 뒤쪽 탭에서 열고 읽었어요` }
     : { status: "fail", detail: `${s.site} 에서 "${s.siteMark}" 를 못 읽었어요` };
@@ -147,6 +154,8 @@ const CANNOT_RUN = /잠겨 있거나|꺼져 있어요|멈춰|쓰는 중/;
 /** 맥손's head end to end: it plans the steps itself, opens the site through 도리 손 and answers what it read. */
 export const macHead: Scenario = async (deps, s) => {
   const goal = `[회귀 시험] 사파리 뒤쪽 탭에서 ${s.site} 를 열고, 그 페이지의 사이트 이름만 한 줄로 답해. 다른 건 하지 마.`;
+  const blocked = await deps.macBlocked();
+  if (blocked) return { status: "skip", detail: `맥손이 지금 일을 받을 수 없어요: ${blocked}` };
   const answer = await deps.macJob(goal, s.macMs);
   if (answer === undefined)
     return { status: "fail", detail: `맥손이 ${Math.round(s.macMs / 60_000)}분 안에 답하지 않았어요` };

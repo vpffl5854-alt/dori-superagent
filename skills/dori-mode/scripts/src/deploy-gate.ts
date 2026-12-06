@@ -49,12 +49,22 @@ const rev = async (d: DeployDeps, ref: string): Promise<string> => {
   return r.out.trim();
 };
 
-export const deploy = async (
-  d: DeployDeps,
-  o: { readonly remote: string; readonly branch: string; readonly force?: boolean; readonly evaluate?: boolean },
-): Promise<DeployResult> => {
+type DeployOptions = {
+  readonly remote: string;
+  readonly branch: string;
+  readonly force?: boolean;
+  readonly evaluate?: boolean;
+};
+
+/** Written right after the fast-forward and cleared when the check is over: a run killed in between is resumed next time. */
+const PENDING = "deploy-pending";
+
+export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
   const release = d.lock();
-  if (!release) return { outcome: "busy", from: "", to: "", lines: ["다른 배포가 돌고 있어요"] };
+  if (!release) {
+    await d.tell("[배포] 다른 배포가 돌고 있어서 이번 것은 건너뛰었어요(그 배포가 끝나면 결과가 와요)");
+    return { outcome: "busy", from: "", to: "", lines: ["다른 배포가 돌고 있어요"] };
+  }
   try {
     return await gated(d, o);
   } finally {
@@ -62,37 +72,58 @@ export const deploy = async (
   }
 };
 
-const gated = async (
-  d: DeployDeps,
-  o: { readonly remote: string; readonly branch: string; readonly force?: boolean; readonly evaluate?: boolean },
-): Promise<DeployResult> => {
-  const from = await rev(d, "HEAD");
+/** The checkout is refused when it is off the deploy branch or has tracked edits; returns why, or undefined when safe. */
+const unsafe = async (d: DeployDeps, branch: string): Promise<string | undefined> => {
+  const on = (await d.git(["rev-parse", "--abbrev-ref", "HEAD"])).out.trim();
+  if (on !== branch) return `브랜치가 ${branch} 가 아니라 ${on}`;
+  const dirty = (await d.git(["status", "--porcelain", "--untracked-files=no"])).out.trim();
+  return dirty ? `손댄 파일이 있음: ${dirty.split("\n").slice(0, 3).join(", ")}` : undefined;
+};
+
+const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
+  const head = await rev(d, "HEAD");
   // The live checkout must sit on the deploy branch with no tracked edits: a merge would move another branch, and a
   // rollback would throw the edits away. Refuse and say why instead.
-  const on = (await d.git(["rev-parse", "--abbrev-ref", "HEAD"])).out.trim();
-  const dirty = (await d.git(["status", "--porcelain", "--untracked-files=no"])).out.trim();
-  if (on !== o.branch || dirty) {
-    const why =
-      on !== o.branch
-        ? `브랜치가 ${o.branch} 가 아니라 ${on}`
-        : `손댄 파일이 있음: ${dirty.split("\n").slice(0, 3).join(", ")}`;
+  const why = await unsafe(d, o.branch);
+  if (why) {
     await d.tell(`[배포] 배포본을 건드리지 않았어요: ${why}`);
-    return { outcome: "unsafe", from, to: from, lines: [why] };
+    return { outcome: "unsafe", from: head, to: head, lines: [why] };
   }
+  // A run that died after the fast-forward left untested code in: check it now, against the commit it replaced.
+  const pending = d.state.read(PENDING)?.split(" ");
+  if (pending?.length === 2 && pending[1] === head && pending[0]) return await keepOrRollBack(d, o, pending[0], head);
   const fetched = await d.git(["fetch", "-q", o.remote, o.branch]);
   if (fetched.code !== 0) throw new Error(`git fetch: ${fetched.err}`);
   const to = await rev(d, `${o.remote}/${o.branch}`);
-  const done = (outcome: DeployOutcome, lines: readonly string[] = []): DeployResult => ({ outcome, from, to, lines });
-  if (to === from) return done("nothing");
+  const done = (outcome: DeployOutcome, lines: readonly string[] = []): DeployResult => ({
+    outcome,
+    from: head,
+    to,
+    lines,
+  });
+  if (to === head) {
+    await d.tell(`[배포] 받을 새 코드가 없어요(배포본이 이미 ${short(head)})`);
+    return done("nothing");
+  }
   if (!o.force && d.state.read(BLOCKED) === to) {
     await d.tell(`[배포] ${short(to)} 는 전에 시험에 떨어져 되돌린 코드라 받지 않았어요(고친 커밋이 오거나 --force)`);
     return done("blocked", [`${short(to)} 는 전에 시험에 떨어져 되돌린 코드예요`]);
   }
   const ff = await d.git(["merge", "--ff-only", `${o.remote}/${o.branch}`]);
   if (ff.code !== 0) {
-    await d.tell(`[배포] ${short(from)} → ${short(to)} 를 못 받았어요(앞으로 감기 안 됨): ${ff.err.slice(0, 160)}`);
+    await d.tell(`[배포] ${short(head)} → ${short(to)} 를 못 받았어요(앞으로 감기 안 됨): ${ff.err.slice(0, 160)}`);
     return done("not-ff", [ff.err]);
   }
+  d.state.write(PENDING, `${head} ${to}`);
+  return await keepOrRollBack(d, o, head, to);
+};
+
+/** Restarts on `to`, runs the check, and keeps `to` only if it passes; otherwise `from` comes back. */
+const keepOrRollBack = async (d: DeployDeps, o: DeployOptions, from: string, to: string): Promise<DeployResult> => {
+  const done = (outcome: DeployOutcome, lines: readonly string[] = []): DeployResult => {
+    d.state.write(PENDING, "");
+    return { outcome, from, to, lines };
+  };
   const stuck = await d.restart();
   let results: readonly EvalResult[] = [];
   if (o.evaluate !== false) {
@@ -101,24 +132,23 @@ const gated = async (
   }
   const lines = [...results.map(evalLine), ...stuck.map((s) => `다시 못 띄움: ${s}`)];
   if (!results.some((r) => r.status === "fail") && !stuck.length) {
-    await d.tell(
-      `[배포] ${short(from)} → ${short(to)} 반영, ${o.evaluate === false ? "시험 생략" : "시험 통과"}${lines.length ? `\n${lines.join("\n")}` : ""}`,
-    );
+    const how = o.evaluate === false ? "시험 생략" : "시험 통과";
+    await d.tell(`[배포] ${short(from)} → ${short(to)} 반영, ${how}${lines.length ? `\n${lines.join("\n")}` : ""}`);
     return done("deployed", lines);
   }
-  // Put the old code back only if nobody moved the checkout meanwhile; otherwise leave it and say so.
+  // Put the old code back only if nobody moved the checkout or edited it meanwhile; otherwise leave it and say so.
   const now = await rev(d, "HEAD");
-  const back = now === to ? await d.git(["reset", "--hard", from]) : undefined;
+  const touched = now === to ? await unsafe(d, o.branch) : `지금 ${short(now)}`;
+  const back = touched ? undefined : await d.git(["reset", "--hard", from]);
   if (!back || back.code !== 0) {
     await d.tell(
-      `[배포] ${short(to)} 시험 실패, 그런데 되돌리지 못했어요(지금 ${short(now)}). 확인이 필요해요\n${lines.join("\n")}`,
+      `[배포] ${short(to)} 시험 실패, 그런데 되돌리지 못했어요(${touched ?? back?.err.slice(0, 120)}). 확인이 필요해요\n${lines.join("\n")}`,
     );
     return done("rollback-failed", lines);
   }
   d.state.write(BLOCKED, to);
   const again = await d.restart();
-  await d.tell(
-    `[배포] ${short(to)} 시험 실패 → ${short(from)} 로 되돌렸어요${again.length ? ` (다시 못 띄운 것: ${again.join(", ")})` : ""}\n${lines.join("\n")}`,
-  );
+  const left = again.length ? ` (다시 못 띄운 것: ${again.join(", ")})` : "";
+  await d.tell(`[배포] ${short(to)} 시험 실패 → ${short(from)} 로 되돌렸어요${left}\n${lines.join("\n")}`);
   return done("rolled-back", lines);
 };

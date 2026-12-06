@@ -97,6 +97,16 @@ test("도리 손: a bridge with no Safari hand attached is skipped, not a regres
   expect(r.detail).toContain("bridge down");
 });
 
+test("도리 손: Safari not letting the hand into the site is a skip", async () => {
+  const browser = async (op: string) =>
+    op === "tabs"
+      ? { ok: true, data: [] }
+      : op === "open"
+        ? { ok: true, data: { tabId: 1 } }
+        : { ok: false, error: "도리 손이 이 사이트에 들어갈 권한이 없어요" };
+  expect((await browserRead(fakeDeps(() => ({}), { browser }).deps, SETTINGS)).status).toBe("skip");
+});
+
 test("도리 손: an open page without the mark fails", async () => {
   const browser = async (op: string) =>
     op === "tabs"
@@ -112,6 +122,17 @@ test("맥손 머리: the answer must name the site; no answer or a wrong one fai
   expect((await macHead(ask("GeekNews"), SETTINGS)).status).toBe("pass");
   expect((await macHead(ask("모르겠어요"), SETTINGS)).status).toBe("fail");
   expect((await macHead(ask(undefined), SETTINGS)).detail).toContain("답하지 않았어요");
+  // A stopped 맥손 or no 맥손 tab: the job is never queued, so there is no six-minute wait ending in a fail.
+  let queued = false;
+  const off = fakeDeps(() => ({}), {
+    macBlocked: async () => "멈춤 스위치가 켜져 있어요",
+    macJob: async () => {
+      queued = true;
+      return "GeekNews";
+    },
+  }).deps;
+  expect((await macHead(off, SETTINGS)).status).toBe("skip");
+  expect(queued).toBe(false);
   // A locked screen or the owner at the keyboard: 맥손 could not run, so the deploy is not rolled back for it.
   expect((await macHead(ask("맥 화면이 잠겨 있거나 꺼져 있어요"), SETTINGS)).status).toBe("skip");
 });

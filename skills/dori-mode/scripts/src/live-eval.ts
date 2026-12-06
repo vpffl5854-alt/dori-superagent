@@ -26,6 +26,8 @@ export type EvalDeps = {
   ) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
   /** Queues a 맥손 job and resolves with its answer text, or undefined when none came within the budget. */
   readonly macJob: (goal: string, budgetMs: number) => Promise<string | undefined>;
+  /** Why 맥손 cannot take a job right now (stop switch on, no `mac serve` running), or undefined when it can. */
+  readonly macBlocked: () => Promise<string | undefined>;
   readonly state: {
     readonly read: (name: string) => string | undefined;
     readonly write: (name: string, v: string) => void;

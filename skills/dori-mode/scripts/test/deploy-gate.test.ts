@@ -19,10 +19,12 @@ type RigOptions = {
   branch?: string;
   dirty?: string;
   locked?: boolean;
+  dirtyAfterMerge?: string;
 };
 
 const rig = (o: RigOptions = {}) => {
   let head = OLD;
+  let merged = false;
   const git: string[][] = [];
   const told: string[] = [];
   const state = new Map<string, string>(o.blocked ? [["deploy-blocked", o.blocked]] : []);
@@ -31,11 +33,12 @@ const rig = (o: RigOptions = {}) => {
     git: async (args) => {
       git.push([...args]);
       if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return ok(o.branch ?? "main");
-      if (args[0] === "status") return ok(o.dirty ?? "");
+      if (args[0] === "status") return ok(merged && o.dirtyAfterMerge ? o.dirtyAfterMerge : (o.dirty ?? ""));
       if (args[0] === "rev-parse") return ok(args[1] === "HEAD" ? head : (o.tip ?? NEW));
       if (args[0] === "merge") {
         if (o.ff && o.ff.code !== 0) return o.ff;
         head = o.tip ?? NEW;
+        merged = true;
         if (o.movedTo) head = o.movedTo;
         return ok();
       }
@@ -52,17 +55,20 @@ const rig = (o: RigOptions = {}) => {
     state: { read: (n) => state.get(n), write: (n, v) => void state.set(n, v) },
     lock: () => (o.locked ? undefined : () => undefined),
   };
-  return { deps, git, told, state, head: () => head, restarts: () => restarts };
+  const setHead = (h: string): void => {
+    head = h;
+  };
+  return { deps, git, told, state, head: () => head, setHead, restarts: () => restarts };
 };
 
 const go = (r: ReturnType<typeof rig>, force = false, evaluate = true) =>
   deploy(r.deps, { remote: "mine", branch: "main", force, evaluate });
 
-test("nothing new on the branch: no restart, no check, nothing said", async () => {
+test("nothing new on the branch: no restart, no check, and the owner hears there was nothing to take", async () => {
   const r = rig({ tip: OLD });
   expect((await go(r)).outcome).toBe("nothing");
   expect(r.restarts()).toBe(0);
-  expect(r.told).toEqual([]);
+  expect(r.told[0]).toContain("새 코드가 없어요");
 });
 
 test("new code that passes the check stays, and the owner hears it with every scenario line", async () => {
@@ -123,10 +129,28 @@ test("a checkout on another branch or with edits is not touched: no fetch, no me
   }
 });
 
-test("a second deploy while one runs does nothing", async () => {
+test("a second deploy while one runs does nothing but says so", async () => {
   const r = rig({ locked: true });
   expect((await go(r)).outcome).toBe("busy");
   expect(r.git).toEqual([]);
+  expect(r.told[0]).toContain("건너뛰었어요");
+});
+
+test("a run killed after the fast-forward is checked next time, against the commit it replaced", async () => {
+  const r = rig({ tip: NEW, results: [{ name: "도리톡", status: "fail", detail: "x", ms: 1 }] });
+  r.state.set("deploy-pending", `${OLD} ${NEW}`);
+  r.setHead(NEW);
+  expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.git).toContainEqual(["reset", "--hard", OLD]);
+  expect(r.git.some((a) => a[0] === "fetch")).toBe(false);
+  expect(r.state.get("deploy-pending")).toBe("");
+});
+
+test("edits made in the checkout during the check are not thrown away by the rollback", async () => {
+  const r = rig({ results: [{ name: "도리톡", status: "fail", detail: "x", ms: 1 }], dirtyAfterMerge: " M src/x.ts" });
+  expect((await go(r)).outcome).toBe("rollback-failed");
+  expect(r.git.some((a) => a[0] === "reset")).toBe(false);
+  expect(r.told[0]).toContain("손댄 파일");
 });
 
 test("without the check, a service that will not restart still rolls back", async () => {

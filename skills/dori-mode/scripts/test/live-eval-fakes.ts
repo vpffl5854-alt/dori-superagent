@@ -36,6 +36,7 @@ export const fakeDeps = (route: Route, over: Partial<EvalDeps> = {}) => {
     secret: async () => "key",
     browser: async () => ({ ok: true, data: [] }),
     macJob: async () => undefined,
+    macBlocked: async () => undefined,
     state: { read: (n) => files.get(n), write: (n, v) => void files.set(n, v) },
     ...over,
   };

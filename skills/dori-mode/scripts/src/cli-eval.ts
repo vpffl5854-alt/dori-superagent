@@ -13,7 +13,7 @@ import { dorichatBot } from "./dorichat-bot.ts";
 import { type EvalDeps, evalLine, evalSettings, runEval, waitFor } from "./live-eval.ts";
 import { SCENARIOS } from "./live-eval-scenarios.ts";
 import { cfgOf } from "./fixer-places.ts";
-import { enqueue, newId } from "./mac-jobs.ts";
+import { enqueue, isStopped, newId } from "./mac-jobs.ts";
 import { run } from "./run.ts";
 import { takeLock } from "../../../../src/inbox-lock.ts";
 
@@ -69,6 +69,11 @@ const realDeps = (config: DoriConfig): EvalDeps => {
       rmSync(out, { force: true });
       return text;
     },
+    macBlocked: async () => {
+      if (isStopped(config)) return "멈춤 스위치가 켜져 있어요(dori-skill mac resume)";
+      const serving = await run(["pgrep", "-f", "mac serve"], { timeoutMs: 10_000 });
+      return serving.code === 0 ? undefined : "맥손 탭(mac serve)이 안 떠 있어요";
+    },
     state,
   };
   return deps;
@@ -82,8 +87,12 @@ const tell = async (config: DoriConfig, text: string): Promise<void> => {
 
 const pick = (only: string | undefined) => {
   if (!only) return SCENARIOS;
-  const names = only.split(",").map((n) => n.trim());
-  const bad = names.filter((n) => !(n in SCENARIOS));
+  const names = only
+    .split(",")
+    .map((n) => n.trim())
+    .filter(Boolean);
+  if (!names.length) die("--only needs scenario names");
+  const bad = names.filter((n) => !Object.hasOwn(SCENARIOS, n));
   if (bad.length) die(`unknown scenario ${bad.join(", ")} (have: ${Object.keys(SCENARIOS).join(", ")})`);
   return Object.fromEntries(names.map((n) => [n, SCENARIOS[n] as (typeof SCENARIOS)[string]]));
 };
