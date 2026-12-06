@@ -10,6 +10,7 @@ import type { Engine } from "./mac-engine.ts";
 import { findRef, type Win } from "./mac.ts";
 import { OWNER_IDLE_MS } from "./mac-run.ts";
 import { run } from "./run.ts";
+import { type SmsFetch, waitSms } from "./sms.ts";
 
 export type LoginDeps = {
   readonly browser: Browser;
@@ -123,6 +124,49 @@ export const handClick = async (x: number, y: number): Promise<void> => {
       timeoutMs: 180_000,
     });
   await run([bin, String(Math.round(x)), String(Math.round(y))], { timeoutMs: 10_000 });
+};
+
+export const CODE_FIELD = /인증|verification|one-time|otp|보안 ?코드/i;
+const isCodeInput = (kind: string): boolean => /input:(text|tel|number|one-time-code)$/.test(kind);
+
+/** 인증번호를 넣을 칸: 이름이 인증·verification 류이고, 암호·검색이 아닌 글자 칸. */
+export const codeField = (page: {
+  readonly items: readonly { readonly ref: string; readonly kind: string; readonly label: string }[];
+}): string | undefined => page.items.find((i) => CODE_FIELD.test(i.label) && isCodeInput(i.kind))?.ref;
+
+export type CodeDeps = {
+  readonly browser: Browser;
+  /** 이 일에서 인증번호를 받기 시작하는 때(ms): 그 전 문자는 쓰지 않는다. */
+  readonly since: number;
+  readonly latest: SmsFetch;
+  readonly ask: (text: string) => Promise<void>;
+};
+
+export const noSmsText = (label: string, secs: number): string =>
+  `맥손이 "${label}" 칸에 넣을 인증번호를 ${secs}초 기다렸는데 문자가 안 왔어요. 아이폰 단축어가 켜져 있는지 보고, 사파리 그 탭의 칸에 번호를 직접 넣어 주세요.`;
+
+/** 인증번호 칸: 이 일을 시작한 뒤 온 문자의 번호를 넣고, 1분 안에 없으면 도리방에 묻고 일을 멈춘다. */
+export const fillCode = async (
+  tabId: number,
+  ref: string,
+  label: string,
+  d: CodeDeps,
+  o: { readonly waitMs?: number; readonly tickMs?: number; readonly sleep?: (ms: number) => Promise<void> } = {},
+): Promise<LoginResult> => {
+  const waitMs = o.waitMs ?? 60_000;
+  const hit = await waitSms(
+    (r) => d.latest(r).then((h) => (h?.code ? h : null)),
+    { since: d.since },
+    { ...o, waitMs },
+  ).catch(() => null);
+  if (!hit?.code) {
+    await d.ask(noSmsText(label, Math.round(waitMs / 1000)));
+    return { ok: false, result: `인증번호 문자가 안 와서 "${label}" 칸은 지브가 넣어야 해요 (도리방에 물었어요)` };
+  }
+  const r = await d.browser({ op: "type", args: { tabId, ref, text: hit.code } });
+  return r.ok
+    ? { ok: true, result: `문자 속 인증번호를 "${label}" 칸에 넣었어요 (${hit.from || "보낸 이 없음"})` }
+    : { ok: false, result: `인증번호 칸에 못 넣었어요: ${r.error ?? ""}`.trim() };
 };
 
 export const loginFront = async (e: Engine, tabId: number, d: LoginDeps): Promise<LoginResult> => {

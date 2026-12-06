@@ -5,10 +5,11 @@
  * press, and only a search box is submitted straight from typing: any other field is sent by its own button.
  */
 import type { BrowserCmd, BrowserResult } from "./browser-bridge.ts";
+import { codeField } from "./mac-login.ts";
 import { dangerousSteps, type MacTask } from "./mac.ts";
 import type { ActResult } from "./mac-acts.ts";
 
-export const WEB_OPS = ["open", "go", "click", "type", "scroll", "back", "login"] as const;
+export const WEB_OPS = ["open", "go", "click", "type", "scroll", "back", "login", "code"] as const;
 export type WebOp = (typeof WEB_OPS)[number];
 export type WebAct = {
   readonly do: "web";
@@ -49,6 +50,8 @@ export const WEB_HELP: readonly string[] = [
   '"do":"web","op":"scroll"   /   "do":"web","op":"back"',
   '"do":"web","op":"login"   a login form on the page: fills it from the owner\'s Apple Passwords (Safari comes to the',
   "   front for that moment); then press the page's login button. Never type a password.",
+  '"do":"web","op":"code"    a verification-code field on the page: types the newest code texted to the owner\'s iPhone',
+  "   (up to 1 minute; with none the owner is asked in 도리방). Never type a code from the page text.",
 ];
 
 /** A web address the model gave, made whole ("news.hada.io" -> "https://news.hada.io"); only http and https, or a
@@ -82,6 +85,7 @@ export const webView = (p: WebPage): string =>
   [
     `Page: ${p.title} <${p.url}>`,
     ...(p.login ? ["(a login form is on this page)"] : []),
+    ...(codeField(p) ? ["(a verification-code field is on this page: use op code)"] : []),
     ...p.items.map(
       (i) => `- ${i.kind} "${i.label}" [${i.ref}]${i.href ? ` -> ${i.href}` : ""}${i.disabled ? " (disabled)" : ""}`,
     ),
@@ -128,11 +132,18 @@ export type WebCtx = {
   readonly page?: WebPage | undefined;
   readonly hold: (task: MacTask) => Promise<void>;
   readonly stopped: () => boolean;
-  /** A login with the owner's Apple Passwords on that tab (mac-login.ts). */
+  /** A login with the owner's Apple Passwords on that tab (mac-login.ts), and the verification code from the owner's SMS. */
   readonly login?: ((tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>) | undefined;
+  readonly code?: ((tabId: number, ref: string, label: string) => Promise<{ ok: boolean; result: string }>) | undefined;
 };
 /** What a web action came to, like an app action's (mac-acts.ts), plus the tab a web open made. */
 export type WebResult = ActResult & { readonly tab?: number };
+
+export const webCtx = (
+  d: WebDeps & Pick<WebCtx, "hold" | "stopped">,
+  tab: number | undefined,
+  page: WebPage | undefined,
+): WebCtx => ({ browser: d.browser, tab, page, hold: d.hold, stopped: d.stopped, login: d.login, code: d.code });
 
 export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (ctx.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
@@ -148,6 +159,14 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (c.tab === undefined)
     return { ok: false, result: "먼저 web open 으로 이 일의 탭을 여세요 (지브가 보는 탭은 안 건드려요)" };
   const tabId = c.tab;
+  if (act.op === "code") {
+    const ref = c.page ? codeField(c.page) : undefined;
+    const item = c.page?.items.find((i) => i.ref === ref);
+    if (!item) return { ok: false, result: "이 페이지엔 인증번호 칸이 없어요" };
+    if (!c.code) return { ok: false, result: "문자 도구가 연결돼 있지 않아요" };
+    const r = await c.code(tabId, item.ref, item.label);
+    return r.ok ? r : { ok: false, result: "", end: { text: r.result, held: false } };
+  }
   if (act.op === "login") {
     if (!c.page?.login) return { ok: false, result: "이 페이지엔 로그인 칸이 없어요" };
     if (!c.login) return { ok: false, result: "로그인 도구가 연결돼 있지 않아요" };
@@ -194,6 +213,7 @@ export type WebDeps = {
   /** The wait on a captcha on the task's page, and a login there with the owner's Apple Passwords (mac-login.ts). */
   readonly waitCaptcha?: WaitCaptcha;
   readonly login?: (tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>;
+  readonly code?: (tabId: number, ref: string, label: string) => Promise<{ ok: boolean; result: string }>;
 };
 
 /** A captcha's wait: the owner is asked and the task goes on once the page shows none (true), or gives up (false). */

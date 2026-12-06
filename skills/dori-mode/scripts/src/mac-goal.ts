@@ -23,7 +23,7 @@ import type { Engine } from "./mac-engine.ts";
 import { photo, type RunOpts } from "./mac-run.ts";
 import type { Thought } from "./mac-think.ts";
 import { askCaptcha, type TabSeen, tabPage } from "./mac-captcha.ts";
-import { doWeb, NO_PAGE, type WebDeps, type WebResult, webTurn, webView } from "./mac-web.ts";
+import { doWeb, NO_PAGE, type WebDeps, type WebResult, webCtx, webTurn, webView } from "./mac-web.ts";
 
 export type GoalDeps = RunOpts &
   WebDeps & {
@@ -91,7 +91,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     ((await e.call("ax.snapshot", { target: id, opts: { all: true, maxNodes: 3000 } })).result as { text?: string })
       ?.text ?? "";
   const finish = async (ok: boolean, text: string, held = false): Promise<GoalResult> => {
-    if (ok && missed && d.learnTip) await d.learnTip(missed, history).catch(() => undefined);
+    if (ok && missed) await d.learnTip?.(missed, history).catch(() => undefined);
     const w = app ? findWindow(await windows(), app, title) : undefined;
     const after = d.photos && w ? await photo(e, w.id) : undefined;
     const apps = new Set(steps.map((s) => s.app));
@@ -232,7 +232,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       title = act.do === "look" ? act.window : undefined;
     if (!web) app = act.app;
     const r: WebResult = web
-      ? await doWeb(act, { browser: d.browser, tab, page: seen.page, hold: d.hold, stopped: d.stopped, login: d.login })
+      ? await doWeb(act, webCtx(d, tab, seen.page))
       : await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
     if (web && r.tab !== undefined) tab = r.tab;
     onWeb = web && tab !== undefined;
