@@ -58,6 +58,7 @@ const rig = (o: RigOptions = {}) => {
     state: { read: (n) => state.get(n), write: (n, v) => void state.set(n, v) },
     lock: () => (o.locked ? undefined : () => undefined),
     install: async () => o.installFails,
+    pause: async () => undefined,
   };
   const setHead = (h: string): void => {
     head = h;
@@ -135,11 +136,19 @@ test("a checkout on another branch or with edits is not touched: no fetch, no me
   }
 });
 
-test("a second deploy while one runs does nothing but says so", async () => {
+test("a deploy started while another runs waits its turn, then takes the tip itself", async () => {
+  const r = rig();
+  let tries = 0;
+  const deps = { ...r.deps, lock: () => (++tries < 3 ? undefined : () => undefined) };
+  expect((await deploy(deps, { remote: "mine", branch: "main" })).outcome).toBe("deployed");
+  expect(tries).toBe(3);
+});
+
+test("a deploy that never gets the lock says nothing was deployed and how to retry", async () => {
   const r = rig({ locked: true });
   expect((await go(r)).outcome).toBe("busy");
   expect(r.git).toEqual([]);
-  expect(r.told[0]).toContain("건너뛰었어요");
+  expect(r.told[0]).toContain("반영하지 못했어요");
 });
 
 test("a run killed after the fast-forward is checked next time, against the commit it replaced", async () => {

@@ -3,7 +3,7 @@
  * dori deploy [--force] [--no-eval]: take the deploy branch into the live checkout only if the scenarios pass, else put
  * the previous commit back (deploy-gate.ts). The restarted services come from `liveEval.restart` in the config.
  */
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
@@ -97,6 +97,8 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     },
     macBlocked: async () => {
       if (isStopped(config)) return "멈춤 스위치가 켜져 있어요(dori-skill mac resume)";
+      const queued = readdirSync(macDir(config, "queue")).filter((f) => f.endsWith(".json")).length;
+      if (queued) return `맥손 줄에 다른 일이 ${queued}개 있어요`;
       const serving = await run(["pgrep", "-f", "mac serve"], { timeoutMs: 10_000 });
       return serving.code === 0 ? undefined : "맥손 탭(mac serve)이 안 떠 있어요";
     },
@@ -129,6 +131,11 @@ const evalCmd: Command = async ({ opt, config }) => {
   // Same rule as the deploy gate: a fail, or nothing that passed, is not a green check.
   if (!results.some((r) => r.status === "pass")) console.log("통과한 시험이 하나도 없어요(확인 못 함)");
   if (results.some((r) => r.status === "fail") || !results.some((r) => r.status === "pass")) process.exitCode = 1;
+};
+
+const keptAlive = async (label: string): Promise<boolean> => {
+  const plist = join(process.env["HOME"] ?? "", "Library/LaunchAgents", `${label}.plist`);
+  return (await run(["plutil", "-extract", "KeepAlive", "xml1", "-o", "-", plist], { timeoutMs: 10_000 })).code === 0;
 };
 
 const alive = async (target: string): Promise<boolean> => {
@@ -174,7 +181,9 @@ const restartAll = async (config: DoriConfig, labels: readonly string[]): Promis
   }
   if (wasUp && !macUp) stuck.push("mac serve (맥손 탭)");
   await Bun.sleep(5_000);
-  for (const label of restarted) if (!(await alive(`gui/${uid}/${label}`))) stuck.push(label);
+  // Only a job launchd keeps alive must be running now; an interval job that ran and exited is fine.
+  for (const label of restarted)
+    if ((await keptAlive(label)) && !(await alive(`gui/${uid}/${label}`))) stuck.push(label);
   return stuck;
 };
 
@@ -217,6 +226,7 @@ const deployCmd: Command = async ({ values, config }) => {
         state: stateIn(config),
         // A deploy holds it for its whole check (tens of minutes); one left by a dead run is taken over after 2 hours.
         lock: () => takeLock(lockPath, Date.now(), 2 * 3_600_000),
+        pause: (ms) => Bun.sleep(ms),
       },
       {
         remote: c.liveEval?.remote ?? fx.remote,

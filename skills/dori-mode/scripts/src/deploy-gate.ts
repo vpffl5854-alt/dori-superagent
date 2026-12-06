@@ -22,6 +22,8 @@ export type DeployDeps = {
   };
   /** Installs the checkout's packages (a merge can change the lockfile); returns why it failed, or undefined. */
   readonly install: () => Promise<string | undefined>;
+  /** Waits between tries for a lock another deploy holds. */
+  readonly pause: (ms: number) => Promise<void>;
   /** Takes the one-deploy-at-a-time lock; undefined when another deploy holds it. */
   readonly lock: () => (() => void) | undefined;
 };
@@ -60,11 +62,21 @@ type DeployOptions = {
 
 /** Written right after the fast-forward and cleared when the check is over: a run killed in between is resumed next time. */
 const PENDING = "deploy-pending";
+const LOCK_PAUSE_MS = 30_000;
+const LOCK_TRIES = 120;
 
 export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
-  const release = d.lock();
+  // A deploy started while another runs waits its turn (the running one fixed its target before this merge), then
+  // takes the branch tip itself; only if the other never ends does the owner hear that nothing was deployed.
+  let release = d.lock();
+  for (let i = 0; !release && i < LOCK_TRIES; i++) {
+    await d.pause(LOCK_PAUSE_MS);
+    release = d.lock();
+  }
   if (!release) {
-    await d.tell("[배포] 다른 배포가 돌고 있어서 이번 것은 건너뛰었어요(그 배포가 끝나면 결과가 와요)");
+    await d.tell(
+      "[배포] 다른 배포가 한 시간 넘게 끝나지 않아 이번 것은 반영하지 못했어요: dori-skill deploy --background 를 다시 돌려 주세요",
+    );
     return { outcome: "busy", from: "", to: "", lines: ["다른 배포가 돌고 있어요"] };
   }
   try {

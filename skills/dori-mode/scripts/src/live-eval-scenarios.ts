@@ -174,9 +174,18 @@ export const macHead: Scenario = async (deps, s) => {
   // A locked or sleeping screen, a stopped 맥손 or the owner at the keyboard means it could not run here, not that it broke.
   if (CANNOT_RUN.test(answer))
     return { status: "skip", detail: `맥손이 지금 못 하는 상태예요: "${answer.slice(0, 60)}"` };
-  return answer.toLowerCase().includes(s.siteMark.toLowerCase())
-    ? { status: "pass", detail: `맥손이 사이트를 열고 읽었어요: "${answer.slice(0, 60)}"` }
-    : { status: "fail", detail: `맥손 답에 "${s.siteMark}" 가 없어요: "${answer.slice(0, 80)}"` };
+  // The report's first line is 맥손's verdict ("맥 작업 끝/실패/승인 대기: <goal>"); only a finished job counts, and
+  // the site name must be in what it answered, not in the goal it repeats.
+  const [head = "", ...rest] = answer.split("\n");
+  // Its answer is the text before the step list ("한 일:") and the model line: a step result naming the site is not it.
+  const end = rest.findIndex((l) => l === "한 일:" || l.startsWith("모델:"));
+  const body = end < 0 ? rest : rest.slice(0, end);
+  const said = body.join("\n").toLowerCase();
+  if (!head.startsWith("맥 작업 끝"))
+    return { status: "fail", detail: `맥손이 일을 끝내지 못했어요: "${head.slice(0, 80)}"` };
+  return said.includes(s.siteMark.toLowerCase())
+    ? { status: "pass", detail: `맥손이 사이트를 열고 읽었어요: "${body.join(" ").slice(0, 60)}"` }
+    : { status: "fail", detail: `맥손 답에 "${s.siteMark}" 가 없어요: "${body.join(" ").slice(0, 80)}"` };
 };
 
 /** The scenarios that drive the one Safari hand, so they run one after the other. */

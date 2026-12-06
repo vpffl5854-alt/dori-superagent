@@ -120,8 +120,15 @@ test("도리 손: an open page without the mark fails", async () => {
 
 test("맥손 머리: the answer must name the site; no answer or a wrong one fails", async () => {
   const ask = (answer: string | undefined) => fakeDeps(() => ({}), { macJob: async () => answer }).deps;
-  expect((await macHead(ask("GeekNews"), SETTINGS)).status).toBe("pass");
-  expect((await macHead(ask("모르겠어요"), SETTINGS)).status).toBe("fail");
+  expect((await macHead(ask("맥 작업 끝: 목표\nGeekNews\n모델: x"), SETTINGS)).status).toBe("pass");
+  expect((await macHead(ask("맥 작업 끝: 목표\n모르겠어요\n한 일:\n1. text → GeekNews"), SETTINGS)).status).toBe(
+    "fail",
+  );
+  // A failed job that names the site in its excuse is not a pass.
+  expect((await macHead(ask("맥 작업 실패: 목표\nGeekNews 페이지를 못 열었어요"), SETTINGS)).status).toBe("fail");
+  expect((await macHead(ask("맥손이 다른 일을 쓰는 중이라 시험 일을 시작하지 못했어요"), SETTINGS)).status).toBe(
+    "skip",
+  );
   expect((await macHead(ask(undefined), SETTINGS)).detail).toContain("답하지 않았어요");
   // A stopped 맥손 or no 맥손 tab: the job is never queued, so there is no six-minute wait ending in a fail.
   let queued = false;
