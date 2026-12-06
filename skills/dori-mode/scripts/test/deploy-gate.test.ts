@@ -9,9 +9,19 @@ const OLD = "a".repeat(40);
 const NEW = "b".repeat(40);
 const ok = (out = ""): Ran => ({ code: 0, out, err: "" });
 
-const rig = (
-  o: { tip?: string; ff?: Ran; results?: EvalResult[]; stuck?: string[]; movedTo?: string; blocked?: string } = {},
-) => {
+type RigOptions = {
+  tip?: string;
+  ff?: Ran;
+  results?: EvalResult[];
+  stuck?: string[];
+  movedTo?: string;
+  blocked?: string;
+  branch?: string;
+  dirty?: string;
+  locked?: boolean;
+};
+
+const rig = (o: RigOptions = {}) => {
   let head = OLD;
   const git: string[][] = [];
   const told: string[] = [];
@@ -20,6 +30,8 @@ const rig = (
   const deps: DeployDeps = {
     git: async (args) => {
       git.push([...args]);
+      if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return ok(o.branch ?? "main");
+      if (args[0] === "status") return ok(o.dirty ?? "");
       if (args[0] === "rev-parse") return ok(args[1] === "HEAD" ? head : (o.tip ?? NEW));
       if (args[0] === "merge") {
         if (o.ff && o.ff.code !== 0) return o.ff;
@@ -38,11 +50,13 @@ const rig = (
     evaluate: async () => o.results ?? [{ name: "도리톡", status: "pass", detail: "ok", ms: 1000 }],
     tell: async (t) => void told.push(t),
     state: { read: (n) => state.get(n), write: (n, v) => void state.set(n, v) },
+    lock: () => (o.locked ? undefined : () => undefined),
   };
   return { deps, git, told, state, head: () => head, restarts: () => restarts };
 };
 
-const go = (r: ReturnType<typeof rig>, force = false) => deploy(r.deps, { remote: "mine", branch: "main", force });
+const go = (r: ReturnType<typeof rig>, force = false, evaluate = true) =>
+  deploy(r.deps, { remote: "mine", branch: "main", force, evaluate });
 
 test("nothing new on the branch: no restart, no check, nothing said", async () => {
   const r = rig({ tip: OLD });
@@ -82,6 +96,7 @@ test("a tip that failed before is not taken again until the branch moves, unless
   const r = rig({ blocked: NEW });
   expect((await go(r)).outcome).toBe("blocked");
   expect(r.head()).toBe(OLD);
+  expect(r.told[0]).toContain("받지 않았어요");
   expect((await go(rig({ blocked: NEW }), true)).outcome).toBe("deployed");
 });
 
@@ -97,4 +112,28 @@ test("a branch that cannot fast-forward is reported and nothing restarts", async
   expect((await go(r)).outcome).toBe("not-ff");
   expect(r.restarts()).toBe(0);
   expect(r.told[0]).toContain("못 받았어요");
+});
+
+test("a checkout on another branch or with edits is not touched: no fetch, no merge, the owner is told why", async () => {
+  for (const o of [{ branch: "lane/oops" }, { dirty: " M src/cli.ts" }]) {
+    const r = rig(o);
+    expect((await go(r)).outcome).toBe("unsafe");
+    expect(r.git.some((a) => a[0] === "fetch" || a[0] === "merge" || a[0] === "reset")).toBe(false);
+    expect(r.told[0]).toContain("건드리지 않았어요");
+  }
+});
+
+test("a second deploy while one runs does nothing", async () => {
+  const r = rig({ locked: true });
+  expect((await go(r)).outcome).toBe("busy");
+  expect(r.git).toEqual([]);
+});
+
+test("without the check, a service that will not restart still rolls back", async () => {
+  const r = rig({ stuck: ["com.dori.dorichat"] });
+  expect((await go(r, false, false)).outcome).toBe("rolled-back");
+  expect(r.head()).toBe(OLD);
+  const fine = rig();
+  expect((await go(fine, false, false)).outcome).toBe("deployed");
+  expect(fine.told[0]).toContain("시험 생략");
 });

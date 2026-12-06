@@ -90,11 +90,21 @@ test("도리 손: its own tab is reused when it is there, a new one opens behind
   expect(ops[2]).toEqual(["text", { tabId: 5 }]);
 });
 
-test("도리 손: a bridge that does not answer fails at once", async () => {
+test("도리 손: a bridge with no Safari hand attached is skipped, not a regression", async () => {
   const { deps } = fakeDeps(() => ({}), { browser: async () => ({ ok: false, error: "bridge down" }) });
   const r = await browserRead(deps, SETTINGS);
-  expect(r.status).toBe("fail");
+  expect(r.status).toBe("skip");
   expect(r.detail).toContain("bridge down");
+});
+
+test("도리 손: an open page without the mark fails", async () => {
+  const browser = async (op: string) =>
+    op === "tabs"
+      ? { ok: true, data: [] }
+      : op === "open"
+        ? { ok: true, data: { tabId: 1 } }
+        : { ok: true, data: { text: "502" } };
+  expect((await browserRead(fakeDeps(() => ({}), { browser }).deps, SETTINGS)).status).toBe("fail");
 });
 
 test("맥손 머리: the answer must name the site; no answer or a wrong one fails", async () => {
@@ -102,6 +112,29 @@ test("맥손 머리: the answer must name the site; no answer or a wrong one fai
   expect((await macHead(ask("GeekNews"), SETTINGS)).status).toBe("pass");
   expect((await macHead(ask("모르겠어요"), SETTINGS)).status).toBe("fail");
   expect((await macHead(ask(undefined), SETTINGS)).detail).toContain("답하지 않았어요");
+  // A locked screen or the owner at the keyboard: 맥손 could not run, so the deploy is not rolled back for it.
+  expect((await macHead(ask("맥 화면이 잠겨 있거나 꺼져 있어요"), SETTINGS)).status).toBe("skip");
+});
+
+test("Discord: a kept webhook that was deleted is made again once, and a broken cache file is ignored", async () => {
+  let made = 0;
+  let asked = { text: "", answer: "" };
+  const f = fakeDeps((url) => {
+    if (url.endsWith("/channels/C1/webhooks")) return { id: `W${++made}`, token: "T" };
+    if (url.endsWith("/users/@me")) return { id: "DORI" };
+    if (url.includes("/webhooks/OLD/T")) return reply({ message: "Unknown Webhook" }, 404);
+    if (url.includes("/webhooks/W1/T")) return { id: "100" };
+    if (url.includes("/messages?after=100")) return [{ id: "101", content: asked.answer, author: { id: "DORI" } }];
+    throw new Error(url);
+  });
+  f.files.set("eval-discord-webhook.json", JSON.stringify({ id: "OLD", token: "T" }));
+  asked = question(f.deps);
+  expect((await discordRoom(f.deps, SETTINGS)).status).toBe("pass");
+  expect(made).toBe(1);
+  f.files.set("eval-discord-webhook.json", "{not json");
+  made = 0;
+  expect((await discordRoom(f.deps, SETTINGS)).status).toBe("pass");
+  expect(made).toBe(1);
 });
 
 test("a scenario that throws is one fail line, and the others still report", async () => {

@@ -12,10 +12,13 @@ import { deploy } from "./deploy-gate.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { type EvalDeps, evalLine, evalSettings, runEval, waitFor } from "./live-eval.ts";
 import { SCENARIOS } from "./live-eval-scenarios.ts";
+import { cfgOf } from "./fixer-places.ts";
 import { enqueue, newId } from "./mac-jobs.ts";
 import { run } from "./run.ts";
+import { takeLock } from "../../../../src/inbox-lock.ts";
 
 type DeployConfig = {
+  /** Default: the fixer's `live`/`remote`/`branch` (`fixer-places.ts`), so both name the same checkout. */
   readonly liveRepo?: string;
   readonly deployBranch?: string;
   readonly liveEval?: { readonly remote?: string; readonly restart?: readonly string[]; readonly settleMs?: number };
@@ -37,7 +40,8 @@ const stateIn = (config: DoriConfig) => {
   mkdirSync(dir, { recursive: true });
   return {
     read: (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : undefined),
-    write: (name: string, v: string) => writeFileSync(join(dir, name), v),
+    // The kept Discord webhook is a credential: owner-only, like the other tokens.
+    write: (name: string, v: string) => writeFileSync(join(dir, name), v, { mode: 0o600 }),
   };
 };
 
@@ -90,36 +94,54 @@ const evalCmd: Command = async ({ opt, config }) => {
   if (results.some((r) => r.status === "fail")) process.exitCode = 1;
 };
 
+/** Restarts each service; one this Mac does not have (launchctl 113) is left out, not counted as failed. */
+const restartAll = async (labels: readonly string[]): Promise<string[]> => {
+  const uid = process.getuid?.() ?? 501;
+  const stuck: string[] = [];
+  for (const label of labels) {
+    const k = await run(["launchctl", "kickstart", "-k", `gui/${uid}/${label}`], { timeoutMs: 30_000 });
+    if (k.code === 0) continue;
+    const known = await run(["launchctl", "print", `gui/${uid}/${label}`], { timeoutMs: 10_000 });
+    if (known.code !== 113) stuck.push(label);
+  }
+  // 맥손's queue runs in a terminal tab (`mac serve`), not launchd: stop it and let com.dori.mac-hand put it back on the
+  // new code, so the 맥손 scenario asks the deployed head and not the old one.
+  await run(["pkill", "-f", "src/cli.ts mac serve"], { timeoutMs: 10_000 });
+  await run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
+  return stuck;
+};
+
 const deployCmd: Command = async ({ values, config }) => {
   const c = config as DeployConfig;
-  const live = c.liveRepo ?? die("no liveRepo in the config");
-  const restartList = c.liveEval?.restart ?? RESTART;
-  const uid = process.getuid?.() ?? 501;
-  const r = await deploy(
-    {
-      git: (args) => run(["git", "-C", live, ...args], { timeoutMs: 120_000 }),
-      restart: async () => {
-        const stuck: string[] = [];
-        for (const label of restartList) {
-          const k = await run(["launchctl", "kickstart", "-k", `gui/${uid}/${label}`], { timeoutMs: 30_000 });
-          if (k.code !== 0) stuck.push(label);
-        }
-        return stuck;
+  const fx = cfgOf(config);
+  const lockPath = join(config.stateDir, "eval", "deploy.lock");
+  mkdirSync(join(config.stateDir, "eval"), { recursive: true });
+  try {
+    const r = await deploy(
+      {
+        git: (args) => run(["git", "-C", c.liveRepo ?? fx.live, ...args], { timeoutMs: 120_000 }),
+        restart: () => restartAll(c.liveEval?.restart ?? RESTART),
+        settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
+        evaluate: () => runEval(realDeps(config), evalSettings(config), SCENARIOS),
+        tell: (text) => tell(config, text),
+        state: stateIn(config),
+        // A deploy holds it for its whole check (tens of minutes); one left by a dead run is taken over after 2 hours.
+        lock: () => takeLock(lockPath, Date.now(), 2 * 3_600_000),
       },
-      settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
-      evaluate: () => runEval(realDeps(config), evalSettings(config), SCENARIOS),
-      tell: (text) => tell(config, text),
-      state: stateIn(config),
-    },
-    {
-      remote: c.liveEval?.remote ?? "mine",
-      branch: c.deployBranch ?? die("no deployBranch in the config"),
-      force: values["force"] === true,
-      evaluate: values["no-eval"] !== true,
-    },
-  );
-  console.log(`DEPLOY ${r.outcome} ${r.from.slice(0, 7)} -> ${r.to.slice(0, 7)}`);
-  if (r.outcome !== "nothing" && r.outcome !== "deployed") process.exitCode = 1;
+      {
+        remote: c.liveEval?.remote ?? fx.remote,
+        branch: c.deployBranch ?? fx.branch,
+        force: values["force"] === true,
+        evaluate: values["no-eval"] !== true,
+      },
+    );
+    console.log(`DEPLOY ${r.outcome} ${r.from.slice(0, 7)} -> ${r.to.slice(0, 7)}`);
+    if (r.outcome !== "nothing" && r.outcome !== "deployed") process.exitCode = 1;
+  } catch (e) {
+    // Run in the background by the fixer, an error here would otherwise reach only a log file.
+    await tell(config, `[배포] 배포 중 오류로 멈췄어요: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400));
+    process.exitCode = 1;
+  }
 };
 
 export const evalCommands: Readonly<Record<string, Command>> = { eval: evalCmd, deploy: deployCmd };

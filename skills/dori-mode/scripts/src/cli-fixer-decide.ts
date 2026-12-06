@@ -44,8 +44,15 @@ export const decideFix = async (
     // The live checkout takes the merge through the deploy gate (live check, rollback on failure), never a bare pull.
     // It runs for minutes, so it goes to the background and reports to 도리방 itself.
     const deployLog = join(c.home, "logs", "deploy.log");
+    // `nohup … &` exits 0 whatever happens next, so what can fail is checked before it: the command and the log folder.
+    // Errors inside the deploy itself are told to 도리방 by the deploy.
     const started = await run(
-      ["/bin/bash", "-c", 'nohup "$HOME/.local/bin/dori-skill" deploy >> "$0" 2>&1 &', deployLog],
+      [
+        "/bin/bash",
+        "-c",
+        'bin="$HOME/.local/bin/dori-skill"; [ -x "$bin" ] && mkdir -p "$(dirname "$0")" && { nohup "$bin" deploy >> "$0" 2>&1 & }',
+        deployLog,
+      ],
       { timeoutMs: 30_000 },
     );
     line =
