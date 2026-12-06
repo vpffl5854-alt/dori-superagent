@@ -231,6 +231,7 @@ const keepOrRollBack = async (
     await d.tell(
       `[배포] ${short(to)} 시험 실패, 그런데 되돌리지 못했어요(${touched ?? back?.err.slice(0, 120)}). 확인이 필요해요\n${lines.join("\n")}`,
     );
+    if (failed) d.state.write(BLOCKED, to);
     const result = done("rollback-failed", lines);
     // The services run code that did not pass: the next deploy checks what is checked out then, instead of "nothing new".
     if (/^[0-9a-f]{7,40}$/.test(now)) d.state.write(PENDING, `${from} ${now}`);
