@@ -78,32 +78,50 @@ mkdir -p "$HOME/.dori"
 
 # The pre-push guard travels with the code, not just this checkout: .git/hooks is outside version control, so a
 # re-clone, or another clone on another machine, would start with no guard at all. ops/hooks/install-hooks copies it
-# in, and says why if a foreign hook is already there (it leaves that one alone rather than replacing it). When
-# config.json already names the liveRepo the lanes push from, that checkout gets the guard too: nothing else ever runs
-# there, and its worktrees push from its .git/hooks.
+# into $src always, and into the liveRepo the lanes push from (config.json) when that checkout is on this machine: lanes
+# work in its worktrees, whose pushes run that checkout's .git/hooks. The installer leaves a foreign hook alone and says
+# so; that is reported here without failing an install that otherwise worked.
 live=""
+live_problem=""
 if [ -f "$HOME/.dori/config.json" ]; then
   live=$(bun -e 'try { const c = JSON.parse(await Bun.file(process.env.HOME + "/.dori/config.json").text()); if (typeof c.liveRepo === "string") console.log(c.liveRepo) } catch {}' 2>/dev/null || true)
+  # The harness reads liveRepo the same way (src/live-repo.ts): a leading "~/" is $HOME. A relative path is refused, not
+  # resolved against this script's cwd, which is wherever the operator ran it, not where they meant.
+  case "$live" in
+    "~/") live="$HOME/" ;;
+    "~/"*) live="$HOME/${live#\~/}" ;;
+    ""|/*) ;;
+    *) live_problem="liveRepo $live is a relative path: the harness does not know which directory to resolve it against, so no checkout is guarded. Write it absolute (or ~/...)" ;;
+  esac
+fi
+if [ -n "$live_problem" ]; then
+  echo "Pre-push guard: NOT installed in liveRepo. $live_problem; install.sh left it unguarded: its worktrees push from its .git/hooks. Fix config.json and run install.sh again." >&2
+  live=""
 fi
 if [ ! -x "$src/ops/hooks/install-hooks" ]; then
-  echo "Could not install the pre-push guard: $src/ops/hooks/install-hooks is missing or not executable." >&2
+  # A fresh clone always ships ops/hooks. One that does not came from before the guard existed (a fork, a maintenance
+  # branch, or DORI_NO_PULL=1 over an older checkout), which is a state to explain rather than the corruption the
+  # generic message would suggest.
+  echo "The pre-push guard was not installed: $src/ops/hooks/install-hooks is missing or not executable." >&2
+  echo " This checkout does not ship ops/hooks, so it is older than the guard. Pull it and run install.sh again." >&2
   exit 1
 fi
-# A liveRepo that is not a git checkout installs into $src and is named, rather than failing an install that otherwise
-# worked.
 roots=("$src")
 if [ -n "$live" ] && [ -e "$live/.git" ]; then roots+=("$live"); fi
-# Foreign hooks are the one failure the installer is meant to report without fixing (it leaves them in place), so that
-# line asks for the manual run below instead. Anything else fails the install.
-if ! hooks_err=$(bash "$src/ops/hooks/install-hooks" "${roots[@]}" 2>&1 >/dev/null); then
-  if printf '%s' "$hooks_err" | grep -q 'is not this guard'; then
-    echo "The pre-push guard was not installed: $hooks_err" >&2
-    echo " A pre-push hook this project did not write is in the way; $src/ops/hooks/install-hooks says so and leaves it alone." >&2
+# ops/hooks/install-hooks tries every root and exits 1 if any failed; its last line names which. A root it could not
+# install into (a foreign pre-push hook in the way) is reported there and here, but does not fail an install that
+# otherwise worked: the operator removes or renames that hook and runs the installer again.
+hooks_out=""
+if ! hooks_out=$(bash "$src/ops/hooks/install-hooks" "${roots[@]}" 2>&1 >/dev/null); then
+  if printf '%s' "$hooks_out" | grep -q '^install-hooks: failed in '; then
+    echo "The pre-push guard was not installed in every checkout: $(printf '%s' "$hooks_out" | grep '^install-hooks: failed in ')" >&2
+    echo " Each message above names why; a pre-push hook this project did not write is left alone rather than replaced. Remove or rename that hook and run: bash '$src/ops/hooks/install-hooks' '<liveRepo>'" >&2
   else
-    echo "Could not install the pre-push guard: $hooks_err" >&2
+    echo "Could not install the pre-push guard: $hooks_out" >&2
     exit 1
   fi
-elif [ -n "$live" ] && [ -e "$live/.git" ]; then
+fi
+if [ -n "$live" ] && [ -e "$live/.git" ]; then
   echo "Pre-push guard: installed in $src and in liveRepo $live."
 elif [ -n "$live" ]; then
   echo "Pre-push guard: installed in $src. liveRepo $live is not a git checkout, so it has no guard to install." >&2

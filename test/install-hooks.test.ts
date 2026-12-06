@@ -26,7 +26,15 @@ const git = (cwd: string, ...argv: string[]): string => {
   if (r.exitCode !== 0) throw new Error(`git ${argv.join(" ")}: ${r.stderr}`);
   return r.stdout.toString().trim();
 };
-const hooksInstalled = (repo: string) => readFileSync(join(repo, ".git", "hooks", "pre-push"), "utf8");
+const readHook = (repo: string) => {
+  // A bare repo (what `git init <dir>` guesses under GIT_CONFIG_GLOBAL=/dev/null) keeps its hooks inside .git itself.
+  const dir = readFileSync(join(repo, ".git", "config"), "utf8").match(/^\s*bare = true$/m) ? join(repo, ".git") : repo;
+  return readFileSync(join(dir, ".git", "hooks", "pre-push"), "utf8");
+};
+const writeConfig = (home: string, liveRepo: string) => {
+  mkdirSync(join(home, ".dori"), { recursive: true });
+  writeFileSync(join(home, ".dori", "config.json"), `${JSON.stringify({ liveRepo })}\n`);
+};
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "dori-install-hooks-"));
@@ -65,7 +73,7 @@ function setup() {
         DORI_NO_DORITERM: "1",
       },
     });
-    return { code: r.exitCode, err: r.stderr.toString() };
+    return { code: r.exitCode, err: r.stderr.toString(), out: r.stdout.toString() };
   };
   return { upstream, src, home, install };
 }
@@ -79,13 +87,65 @@ test("a fresh install carries the pre-push guard: the clone, and the liveRepo wh
   git(live, "init", "-q", "-b", "main");
   // GIT_CONFIG_GLOBAL=/dev/null makes `git init <dir>` guess bare, so the fixture repo is marked non-bare explicitly.
   git(live, "config", "core.bare", "false");
-  writeFileSync(join(home, ".dori", "config.json"), `{"liveRepo":"${live}"}\n`);
+  writeConfig(home, live);
   // When install.sh runs; then the guard is in the install clone and in liveRepo, where the lanes push from.
   const r = install();
   expect(r.code).toBe(0);
   expect(r.err).not.toContain("pre-push guard was not installed");
-  expect(hooksInstalled(src)).toContain("push blocked");
-  expect(hooksInstalled(live)).toContain("push blocked");
+  expect(readHook(src)).toContain("push blocked");
+  expect(readHook(live)).toContain("push blocked");
+});
+
+test("a liveRepo written as ~/... gets the guard too, the way the harness reads that spelling", () => {
+  // Given config.json naming liveRepo as `~/live`, the spelling src/live-repo.ts expands to $HOME/live.
+  const { home, src, install } = setup();
+  const live = join(home, "live");
+  mkdirSync(live);
+  git(live, "init", "-q", "-b", "main");
+  git(live, "config", "core.bare", "false");
+  writeConfig(home, "~/live");
+  // When install.sh runs; then the guard lands there, and install.sh does not claim it is not a checkout.
+  const r = install();
+  expect(r.code).toBe(0);
+  expect(r.err).not.toContain("is not a git checkout");
+  expect(readHook(src)).toContain("push blocked");
+  expect(readHook(live)).toContain("push blocked");
+});
+
+test("a relative liveRepo is refused by name, not resolved against wherever install.sh was run", () => {
+  // Given config.json naming liveRepo as a relative path.
+  const { home, src, install } = setup();
+  writeConfig(home, "live");
+  // When install.sh runs; then the checkout is still guarded and the relative value is named, unguarded.
+  const r = install();
+  expect(r.code).toBe(0);
+  expect(r.err).toContain("liveRepo live is a relative path");
+  expect(readHook(src)).toContain("push blocked");
+  expect(existsSync(join(home, "live", ".git", "hooks", "pre-push"))).toBe(false);
+});
+
+test("a foreign pre-push hook in liveRepo is not replaced, and the install still finishes with the clone's guard", () => {
+  // Given a liveRepo whose own pre-push belongs to another tool.
+  const { home, src, install } = setup();
+  const live = join(home, "live");
+  mkdirSync(live);
+  git(live, "init", "-q", "-b", "main");
+  // GIT_CONFIG_GLOBAL=/dev/null makes `git init <dir>` guess bare, which creates no hooks/.git/hooks at all, so the
+  // directory a clone would have had is made here; the foreign hook sits where `git rev-parse --git-path hooks` looks.
+  const foreign = "#!/bin/sh\necho foreign\n";
+  const foreignHook = join(live, ".git", "hooks", "pre-push");
+  mkdirSync(dirname(foreignHook), { recursive: true });
+  writeFileSync(foreignHook, foreign);
+  writeConfig(home, live);
+  // When install.sh runs; then it does not claim the checkout is guarded, names the root it could not cover, and
+  // leaves the hook alone.
+  const r = install();
+  expect(r.code).toBe(0);
+  expect(r.err).not.toContain(`installed in ${src} and in liveRepo`);
+  expect(r.err).toContain("The pre-push guard was not installed in every checkout");
+  expect(r.err).toContain("failed in 1 of 2 roots");
+  expect(r.err).toContain(live);
+  expect(readFileSync(foreignHook, "utf8")).toBe(foreign);
 });
 
 test("an install whose guard cannot be installed fails instead of reporting success", () => {
@@ -94,9 +154,10 @@ test("an install whose guard cannot be installed fails instead of reporting succ
   git(upstream, "rm", "-q", "ops/hooks/install-hooks");
   git(upstream, "commit", "-qm", "drop installer");
   const r = install();
-  // Then the install fails and names the missing installer; it does not exit 0 with no guard.
+  // Then the install fails, says the checkout is older than the guard, and leaves no guard claimed.
   expect(r.code).toBe(1);
   expect(r.err).toContain("ops/hooks/install-hooks is missing or not executable");
+  expect(r.err).toContain("does not ship ops/hooks");
   expect(existsSync(join(src, ".git", "hooks", "pre-push"))).toBe(false);
   expect(existsSync(join(home, ".dori/config.json"))).toBe(true);
 });

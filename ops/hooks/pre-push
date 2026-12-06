@@ -28,38 +28,51 @@ fi
 #
 # -ww because ps truncates long command lines to the terminal width, and a review under an absolute path is exactly
 # that long case. A ps that cannot run (a flag dialect it rejects, or no ps on PATH) leaves the guard blind. It still
-# lets the push through, because a guard that blocks every push whenever ps breaks is worse, but it says so on stderr,
-# once per process table (its text is cached in .git/pre-push-ps-warning, so a host where ps never works does not print
-# the same warning on every push and train the operator to ignore it). A cache that cannot be written only brings the
-# warning back on the next push.
+# lets the push through, because a guard that blocks every push whenever ps breaks is worse, but the skip is never
+# silent: the push says on stderr that the guard did not run. The same failure (the same ps message) is not repeated on
+# every push within a day, and never for longer than a day; .git/pre-push-ps-warning records when it was last said.
+# A cache that cannot be written only means the next push says it again.
+ps_cache="$(git rev-parse --git-path pre-push-ps-warning 2>/dev/null)"
 ps_out=$(ps -eo pid=,etime=,args= -ww 2>/dev/null) || {
-  cache="$(git rev-parse --git-path pre-push-ps-warning 2>/dev/null)"
-  invalid=$(ps invalid-flag-for-dori-pre-push 2>&1 | sed -e 's/^ps: *//' -e 's/pid [0-9][0-9]*: *//' | head -1)
-  if [ -n "$cache" ] && [ -f "$cache" ] && [ "$(cat "$cache" 2>/dev/null)" = "$invalid" ]; then
+  invalid=$(ps invalid-flag-for-dori-pre-push 2>&1 | sed -e 's/^ps: *//' -e 's/pid [0-9][0-9]*: *//' | head -1 | tr -d '\n')
+  now=$(date +%s)
+  last_epoch=""
+  last_cause=""
+  [ -n "$ps_cache" ] && [ -f "$ps_cache" ] && read -r last_epoch last_cause <"$ps_cache" 2>/dev/null || true
+  if [ -n "$last_epoch" ] && [ "$last_epoch" -gt $((now - 86400)) ] 2>/dev/null && [ "${last_cause:-}" = "$invalid" ]; then
     exit 0
   fi
-  [ -n "$cache" ] && printf '%s\n' "$invalid" >"$cache" 2>/dev/null
+  [ -n "$ps_cache" ] && printf '%s %s\n' "$now" "$invalid" >"$ps_cache" 2>/dev/null
   echo "pre-push: could not read the process table; the review guard did not run${invalid:+ ($invalid)}" >&2
   exit 0
 }
-# A ps that answers changes nothing about the next push, so the cached warning no longer describes this host.
-rm -f "$(git rev-parse --git-path pre-push-ps-warning 2>/dev/null)" 2>/dev/null
+# A ps that answers again retires a recorded skip: the next failure is a new one and is said afresh.
+[ -n "$ps_cache" ] && rm -f "$ps_cache" 2>/dev/null
 
+# The matcher prints the line it accepted, then the line's field number for the PR argument, then exits: `review` may
+# come before its `owner/repo#N` (`dori review o/r#1`) or after it (`dori --brief o/r#1 review`), so the PR is the first
+# #N token after the subcommand, which is the `owner/repo#N` every review names.
 running=$(printf '%s\n' "$ps_out" | awk '
   /[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+/ {
     for (i = 3; i < NF; i++) {
       if ($i !~ /(^|\/)(cli\.ts|dori\.js|dori)$/) continue
       j = i + 1
       while (j <= NF && $j ~ /^-/) j++
-      if ($j == "review") { print; exit }
+      if ($j != "review") continue
+      at = 0
+      for (k = j + 1; k <= NF; k++) if ($k ~ /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+$/) { at = k; break }
+      print $0
+      print at
+      exit
     }
   }')
 [ -z "$running" ] && exit 0
 
-pid=$(echo "$running" | awk '{print $1}')
-etime=$(echo "$running" | awk '{print $2}')
-# The token the matcher keyed on, so the message names the PR under review and not the first #N on a wrapper's path.
-pr=$(echo "$running" | grep -oE '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+' | head -1)
+pid=$(echo "$running" | awk 'NR == 1 { print $1 }')
+etime=$(echo "$running" | awk 'NR == 1 { print $2 }')
+at=$(echo "$running" | awk 'NR == 2')
+pr=$(echo "$running" | awk -v at="$at" 'NR == 1 { if (at > 0) print $at }')
+[ -z "$pr" ] && pr="(PR not named on the command line)"
 
 cat >&2 <<MSG
 

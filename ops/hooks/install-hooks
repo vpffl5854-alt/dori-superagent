@@ -8,19 +8,22 @@
 # code. A hook already in place is replaced when it is this file (same bytes) or an earlier version of this same guard;
 # anything else is reported and left alone rather than silently overwritten.
 #
-# Several roots install into each one's own hooks dir (their worktrees share it) and all of them must succeed.
+# Several roots install into each one's own hooks dir (their worktrees share it). Every root is attempted even when an
+# earlier one fails: the failing roots are named as they fail, the installs that worked are said to have worked, and the
+# exit is 1 if any root failed.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 roots=("$@")
 [ ${#roots[@]} -gt 0 ] || roots=("$(cd "$here/../.." && pwd)")
 
-# An earlier version of this guard lived only in .git/hooks and is already installed on the machines this runs on, so
-# upgrading there must replace it. That 2026-12-04 copy tested the whole expansion inside one bracket test; the sentinels
-# are those two spellings, fixed strings, because a bare `"${VAR:-}"` fragment also sits in any unrelated hook that reads
-# the same variable. A user's unrelated hook is left in place with a message instead of being silently clobbered.
+failed=()
 for root in "${roots[@]}"; do
-  [ -d "$root/.git" ] || [ -f "$root/.git" ] || { echo "install-hooks: $root is not a git checkout" >&2; exit 1; }
+  if [ ! -d "$root/.git" ] && [ ! -f "$root/.git" ]; then
+    echo "install-hooks: $root is not a git checkout; no guard there" >&2
+    failed+=("$root")
+    continue
+  fi
 
   # --git-path answers relative for the main checkout and absolute inside a worktree (where .git is a file), so an
   # absolute answer must not be prefixed with the root again.
@@ -29,14 +32,25 @@ for root in "${roots[@]}"; do
   mkdir -p "$dest_dir"
   dest="$dest_dir/pre-push"
 
+  # An earlier version of this guard lived only in .git/hooks and is already installed on the machines this runs on, so
+  # upgrading there must replace it. That 2026-12-04 copy tested the whole expansion inside one bracket test; the
+  # sentinels are those two spellings, fixed strings, because a bare `"${VAR:-}"` fragment also sits in any unrelated
+  # hook that reads the same variable. A user's unrelated hook is left in place with a message instead of being
+  # silently clobbered.
   if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" \
       && ! grep -qF -e '# dori pre-push guard' "$dest" \
       && ! { grep -qF -e '[ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]' "$dest" && grep -qx -e '  *exit 0' "$dest"; }; then
     echo "install-hooks: $dest exists and is not this guard; leaving it alone" >&2
-    exit 1
+    failed+=("$root")
+    continue
   fi
 
   cp "$here/pre-push" "$dest"
   chmod +x "$dest"
   echo "install-hooks: wrote $dest"
 done
+
+[ ${#failed[@]} -eq 0 ] && exit 0
+# A one-line machine-readable tail, so a caller reads the outcome instead of re-parsing each root's message.
+echo "install-hooks: failed in ${#failed[@]} of ${#roots[@]} roots: ${failed[*]}" >&2
+exit 1
