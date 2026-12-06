@@ -235,3 +235,9 @@ test("도리톡: a refused key or a hub that keeps failing while reading the ans
   const down = fakeDeps((url) => (url.includes("/send?") ? { id: 7 } : reply("bad gateway", 502)));
   expect((await doritalkRoom(down.deps, SETTINGS)).detail).toContain("확인 못 함");
 });
+
+test("도리톡: a refused key, a room that is gone, or no message id on send is a skip", async () => {
+  for (const code of [401, 403, 404])
+    expect((await doritalkRoom(fakeDeps(() => reply({ error: "x" }, code)).deps, SETTINGS)).status).toBe("skip");
+  expect((await doritalkRoom(fakeDeps(() => ({ ok: true })).deps, SETTINGS)).detail).toContain("글 번호");
+});

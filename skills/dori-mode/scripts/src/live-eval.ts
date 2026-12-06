@@ -142,3 +142,9 @@ export const runEval = async (
 
 export const evalLine = (r: EvalResult): string =>
   `${r.status === "pass" ? "통과" : r.status === "skip" ? "건너뜀" : "실패"} ${r.name} (${Math.round(r.ms / 1000)}초): ${r.detail}`;
+
+/** A response body as JSON, or an error naming the status (the scenarios read 401/403/404/5xx from it). */
+export const json = async <T>(r: Response): Promise<T> => {
+  if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 120)}`);
+  return (await r.json()) as T;
+};

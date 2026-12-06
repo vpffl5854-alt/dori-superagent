@@ -108,3 +108,9 @@ test("a rollback that could not happen leaves a mark, so the next deploy checks 
   expect((await go(r)).outcome).toBe("rollback-failed");
   expect(r.state.get("deploy-pending")).toBe(`${OLD} ${NEW}`);
 });
+
+test("a Safari extension change, which the deploy does not rebuild, needs the owner's check", async () => {
+  const r = rig({ changed: ["skills/dori-mode/scripts/safari-ext/ext/background.js"] });
+  expect((await go(r)).outcome).toBe("needs-check");
+  expect(r.told[0]).toContain("사파리 확장");
+});

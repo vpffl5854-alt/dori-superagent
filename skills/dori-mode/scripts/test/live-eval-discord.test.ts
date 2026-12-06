@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 
 import { question } from "../src/live-eval.ts";
-import { discordRoom } from "../src/live-eval-scenarios.ts";
+import { discordRoom } from "../src/live-eval-discord.ts";
 import { fakeDeps, reply, SETTINGS } from "./live-eval-fakes.ts";
 
 test("Discord without Manage Webhooks is skipped, not failed, and says what the owner can do", async () => {

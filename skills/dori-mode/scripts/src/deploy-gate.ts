@@ -64,7 +64,7 @@ const PENDING = "deploy-pending";
 /** Written before the reset of a rollback and cleared once the services run the old code again. */
 const ROLLBACK = "deploy-rollback";
 /** Scenarios the gate does not run yet; a change that needs one is not deployed without the owner's `--force`. */
-const NOT_IN_GATE: ReadonlySet<string> = new Set(["디코도리"]);
+const NOT_IN_GATE: ReadonlySet<string> = new Set(["디코도리", "사파리 확장"]);
 const LOCK_PAUSE_MS = 30_000;
 const LOCK_TRIES = 120;
 
