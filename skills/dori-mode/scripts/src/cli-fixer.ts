@@ -187,6 +187,9 @@ const fixer: Command = async (ctx) => {
     for (const p of pendingFixes(ctx.config)) console.log(`FIX_PENDING ${p.key} ${JSON.stringify(p.result)}`);
     return;
   }
+  // `--force` is the deploy's flag; here it would silently do nothing, so it is refused.
+  if (ctx.values["force"] !== undefined)
+    die("--force belongs to deploy: after the merge run dori-skill deploy --background --force");
   if ((sub === "go" || sub === "drop") && key) {
     const r = await decideFix(ctx.config, key, sub === "go");
     console.log(r.line);

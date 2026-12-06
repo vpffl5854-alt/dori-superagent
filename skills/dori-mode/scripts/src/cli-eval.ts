@@ -66,7 +66,11 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     browser: (op, args) => sendCmd(config, { op: op as never, args }),
     macJob: async (goal, budgetMs) => {
       const id = newId();
-      const out = join(config.stateDir, "eval", `mac-${id}.txt`);
+      const dir = join(config.stateDir, "eval");
+      // Answers that came too late for an earlier check are leftovers: clear them so they never pile up.
+      for (const f of readdirSync(dir).filter((n) => n.startsWith("mac-") && n.endsWith(".txt")))
+        rmSync(join(dir, f), { force: true });
+      const out = join(dir, `mac-${id}.txt`);
       // The answer comes back through the job's own reply hook: the last argument it is handed is the answer text.
       enqueue(config, { id, goal, send: false, reply: replyInto(out) });
       const text = await waitFor(deps, budgetMs, 5_000, async () =>
@@ -128,7 +132,9 @@ const pick = (only: string | undefined) => {
   return Object.fromEntries(names.map((n) => [n, SCENARIOS[n] as (typeof SCENARIOS)[string]]));
 };
 
-const evalCmd: Command = async ({ opt, config }) => {
+const evalCmd: Command = async ({ opt, values, config }) => {
+  for (const flag of ["force", "background", "no-eval"])
+    if (values[flag] !== undefined) die(`--${flag} belongs to deploy, not eval`);
   const results = await runEval(realDeps(config), evalSettings(config), pick(opt("only")), SHARES_SAFARI);
   for (const r of results) console.log(evalLine(r));
   // Same rule as the deploy gate: a fail, or nothing that passed, is not a green check.
