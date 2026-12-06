@@ -207,3 +207,12 @@ test("changed code no scenario covers is named in the result, so a pass is not r
     "시험이 따로 없는 곳도 바뀜(전체 시험만 통과): skills/dori-mode/scripts/src/heavy-lock.ts",
   );
 });
+
+test("a dead run's untested code is checked even after the checkout moved on to another commit", async () => {
+  const MOVED = "c".repeat(40);
+  const r = rig({ tip: MOVED, results: [{ name: "도리톡", status: "fail", detail: "x", ms: 1 }] });
+  r.state.set("deploy-pending", `${OLD} ${NEW}`);
+  r.setHead(MOVED);
+  expect((await go(r)).outcome).toBe("rolled-back");
+  expect(r.git).toContainEqual(["reset", "--hard", OLD]);
+});

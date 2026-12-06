@@ -17,6 +17,10 @@ test("the 맥손 reply hook writes the last argument it is handed (the answer), 
     expect(readFileSync(out, "utf8")).toBe("맥 작업 끝: GeekNews");
     expect((await run([...replyInto(out), "--photo", "/tmp/x.png", "사진과 답"])).code).toBe(0);
     expect(readFileSync(out, "utf8")).toBe("사진과 답");
+    // The report is one argument with line breaks in it; every line lands, step list included.
+    const report = "맥 작업 끝: 목표\nGeekNews\n한 일:\n1. 사파리 탭: open https://news.hada.io/ → ok\n모델: x";
+    expect((await run([...replyInto(out), "--photo", "/tmp/x.png", report])).code).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe(report);
   }));
 
 test("a restarted label counts; one this Mac lacks or the owner disabled is left out; anything else is stuck", () => {

@@ -98,7 +98,8 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     return { outcome: "unsafe", from: head, to: head, lines: [why] };
   }
   // A run that died after the fast-forward left untested code in: check it now, against the commit it replaced.
-  if (pending?.length === 2 && pending[1] === head && pending[0]) {
+  // Also when the checkout moved on since: what is checked out now replaced the recorded base and was never checked.
+  if (pending?.length === 2 && pending[0] && pending[0] !== head) {
     const was = (await d.git(["diff", "--name-only", pending[0], head])).out.split("\n").filter(Boolean);
     return await keepOrRollBack(d, o, pending[0], head, requiredScenarios(was));
   }
