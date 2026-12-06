@@ -126,9 +126,11 @@ const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: s
   const old = new Set(await pids());
   await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
   for (let i = 0; i < 20 && (await pids()).some((p) => old.has(p)); i++) await io.sleep(500);
-  for (let i = 0; i < 9; i++) {
-    await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
-    await io.sleep(10_000);
+  // A tab that went away with the old serve needs mac-hand to open a new one first: give it up to 4 minutes, kickstarting every 30s.
+  for (let waited = 0; waited < 240_000; waited += 5_000) {
+    if (waited % 30_000 === 0)
+      await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
+    await io.sleep(5_000);
     const now = await pids();
     if (now.length && !now.some((p) => old.has(p))) return io.macStale(false);
   }
