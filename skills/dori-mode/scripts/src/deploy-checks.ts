@@ -35,3 +35,13 @@ export const finishRollback = async (d: DeployDeps, head: string, branch: string
     );
   }
 };
+
+/** The one-deploy lock, waited for in 30-second steps for up to an hour; undefined when it never came free. */
+export const waitForLock = async (d: DeployDeps): Promise<(() => void) | undefined> => {
+  let release = d.lock();
+  for (let i = 0; !release && i < 120; i++) {
+    await d.pause(30_000);
+    release = d.lock();
+  }
+  return release;
+};

@@ -199,3 +199,11 @@ test("--force with the changed area's scenario failing, beside another that pass
   const r = rig({ results, changed: ["skills/dori-mode/scripts/src/messenger/doritalk-channel.ts"] });
   expect((await go(r, true)).outcome).toBe("rolled-back");
 });
+
+test("changed code no scenario covers is named in the result, so a pass is not read as proof of it", async () => {
+  const r = rig({ changed: ["skills/dori-mode/scripts/src/heavy-lock.ts", "README.md"] });
+  expect((await go(r)).outcome).toBe("deployed");
+  expect(r.told[0]).toContain(
+    "시험이 따로 없는 곳도 바뀜(전체 시험만 통과): skills/dori-mode/scripts/src/heavy-lock.ts",
+  );
+});

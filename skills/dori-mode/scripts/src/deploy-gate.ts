@@ -4,8 +4,8 @@
  * puts the previous commit back, restarts again and tells the owner. A tip that failed is not taken again until the
  * branch moves on (or `--force`), so the next deploy does not bounce the same broken code in and out.
  */
-import { requiredScenarios } from "./deploy-areas.ts";
-import { finishRollback, rev, unsafe } from "./deploy-checks.ts";
+import { requiredScenarios, uncoveredFiles } from "./deploy-areas.ts";
+import { finishRollback, rev, unsafe, waitForLock } from "./deploy-checks.ts";
 import { type EvalResult, evalLine } from "./live-eval.ts";
 import type { Ran } from "./run.ts";
 
@@ -65,16 +65,11 @@ const PENDING = "deploy-pending";
 const ROLLBACK = "deploy-rollback";
 /** Scenarios the gate does not run yet; a change that needs one is not deployed without the owner's `--force`. */
 const NOT_IN_GATE: ReadonlySet<string> = new Set(["디코도리", "사파리 확장"]);
-const [LOCK_PAUSE_MS, LOCK_TRIES] = [30_000, 120];
+const UNCOVERED = "deploy-uncovered";
 
 export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
-  // A deploy started while another runs waits its turn (the running one fixed its target before this merge), then
-  // takes the branch tip itself; only if the other never ends does the owner hear that nothing was deployed.
-  let release = d.lock();
-  for (let i = 0; !release && i < LOCK_TRIES; i++) {
-    await d.pause(LOCK_PAUSE_MS);
-    release = d.lock();
-  }
+  // A deploy started while another runs waits its turn (up to an hour), then takes the branch tip itself.
+  const release = await waitForLock(d);
   if (!release) {
     await d.tell(
       "[배포] 다른 배포가 한 시간 넘게 끝나지 않아 이번 것은 반영하지 못했어요: dori-skill deploy --background 를 다시 돌려 주세요",
@@ -124,7 +119,7 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell(`[배포] ${short(to)} 는 전에 시험에 떨어져 되돌린 코드라 받지 않았어요(고친 커밋이 오거나 --force)`);
     return done("blocked", [`${short(to)} 는 전에 시험에 떨어져 되돌린 코드예요`]);
   }
-  // The same code under another commit id (a rebase or squash of what is checked out): nothing to take.
+  // The same code under another commit id (a rebase or squash): nothing to take.
   if ((await d.git(["diff", "--quiet", head, to])).code === 0) {
     await d.tell(`[배포] 받을 새 코드가 없어요(${short(to)} 는 배포본 ${short(head)} 와 내용이 같음)`);
     return done("nothing");
@@ -154,6 +149,10 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell(`[배포] ${short(head)} → ${short(to)} 를 못 받았어요(앞으로 감기 안 됨): ${ff.err.slice(0, 160)}`);
     return done("not-ff", [ff.err]);
   }
+  const loose = uncoveredFiles(files);
+  if (loose.length)
+    d.state.write(UNCOVERED, loose.slice(0, 6).join(", ") + (loose.length > 6 ? ` 외 ${loose.length - 6}개` : ""));
+  else d.state.write(UNCOVERED, "");
   return await keepOrRollBack(d, o, head, to, requiredScenarios(files));
 };
 
@@ -189,12 +188,12 @@ const keepOrRollBack = async (
     ...stuck.map((s) => (s.startsWith("패키지") ? s : `다시 못 띄움: ${s}`)),
     ...(broke ? [broke] : []),
     ...(d.leftOut?.().length ? [`다시 안 띄움(이 맥에 없거나 꺼 둠): ${d.leftOut().join(", ")}`] : []),
+    ...(d.state.read(UNCOVERED) ? [`시험이 따로 없는 곳도 바뀜(전체 시험만 통과): ${d.state.read(UNCOVERED)}`] : []),
   ];
   // No evidence is not a pass: nothing passed at all, or the scenario of a service this change touched was skipped.
   const missed = [...required].filter(
     (n) => !NOT_IN_GATE.has(n) && results.find((r) => r.name === n)?.status !== "pass",
   );
-  // `--force` is the owner saying "I checked it myself": it waives an unverified check (never a real fail).
   const unproven =
     !broke && !o.force && o.evaluate !== false && (!results.some((r) => r.status === "pass") || missed.length > 0);
   if (unproven)
