@@ -1,0 +1,127 @@
+/** The live scenarios `dori eval` runs: each asks the real service something and checks the real answer. */
+import { type EvalDeps, type EvalSettings, question, type Scenario, saysNumber, waitFor } from "./live-eval.ts";
+
+type DiscordMessage = { readonly id: string; readonly content: string; readonly author: { readonly id: string } };
+type DoritalkMessage = { readonly id: number; readonly who: string; readonly kind: string; readonly body: string };
+
+const json = async <T>(r: Response): Promise<T> => {
+  if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 120)}`);
+  return (await r.json()) as T;
+};
+
+const DISCORD = "https://discord.com/api/v10";
+const WEBHOOK_STATE = "eval-discord-webhook.json";
+
+/**
+ * The room is asked by a webhook, not a person: Dori answers a bot post that calls it by name, so the question goes
+ * through the same inbound socket and lane as a person's. Without Manage Webhooks the scenario cannot run: `skip`.
+ */
+const discordHook = async (
+  deps: EvalDeps,
+  s: EvalSettings,
+  auth: string,
+): Promise<{ id: string; token: string } | string> => {
+  const saved = deps.state.read(WEBHOOK_STATE);
+  if (saved) return JSON.parse(saved) as { id: string; token: string };
+  const r = await deps.fetch(`${DISCORD}/channels/${s.discordChannel}/webhooks`, {
+    method: "POST",
+    headers: { authorization: auth, "content-type": "application/json" },
+    body: JSON.stringify({ name: "도리 회귀 시험" }),
+  });
+  if (r.status === 403) return "디코 봇에 '웹후크 관리' 권한이 없어요 (지브가 서버 설정에서 한 번 켜 주면 돌아요)";
+  const h = await json<{ id: string; token: string }>(r);
+  deps.state.write(WEBHOOK_STATE, JSON.stringify({ id: h.id, token: h.token }));
+  return h;
+};
+
+export const discordRoom: Scenario = async (deps, s) => {
+  const token = await deps.secret(s.discordTokenFile);
+  if (!token) return { status: "skip", detail: "디코 봇 토큰이 없어요" };
+  const auth = `Bot ${token}`;
+  const hook = await discordHook(deps, s, auth);
+  if (typeof hook === "string") return { status: "skip", detail: hook };
+  const me = await json<{ id: string }>(await deps.fetch(`${DISCORD}/users/@me`, { headers: { authorization: auth } }));
+  const q = question(deps);
+  const posted = await json<{ id: string }>(
+    await deps.fetch(`${DISCORD}/webhooks/${hook.id}/${hook.token}?wait=true`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: `<@${me.id}> ${q.text}`, allowed_mentions: { users: [me.id] } }),
+    }),
+  );
+  const hit = await waitFor(deps, s.answerMs, s.pollMs, async () => {
+    const ms = await json<DiscordMessage[]>(
+      await deps.fetch(`${DISCORD}/channels/${s.discordChannel}/messages?after=${posted.id}&limit=50`, {
+        headers: { authorization: auth },
+      }),
+    );
+    return ms.find((m) => m.author.id === me.id && saysNumber(m.content, q.answer));
+  });
+  return hit
+    ? { status: "pass", detail: `디코방에 답이 올라왔어요: "${hit.content.slice(0, 60)}"` }
+    : { status: "fail", detail: `디코방에 ${Math.round(s.answerMs / 60_000)}분 안에 답(${q.answer})이 안 올라왔어요` };
+};
+
+export const doritalkRoom: Scenario = async (deps, s) => {
+  const key = await deps.secret("keychain:doritalk-owner-key");
+  if (!key) return { status: "skip", detail: "도리톡 주인 열쇠가 없어요" };
+  const q = question(deps);
+  const room = encodeURIComponent(s.doritalkRoom);
+  const headers = { "x-key": key, "content-type": "application/json" };
+  const posted = await json<{ id: number }>(
+    await deps.fetch(`${s.doritalkApi}/send?room=${room}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text: `${s.doritalkBot}야, ${q.text}` }),
+    }),
+  );
+  const hit = await waitFor(deps, s.answerMs, s.pollMs, async () => {
+    const ms = await json<DoritalkMessage[]>(
+      await deps.fetch(`${s.doritalkApi}/msgs?room=${room}&since=${posted.id}`, { headers }),
+    );
+    return ms.find((m) => m.who === s.doritalkBot && m.kind === "bot" && saysNumber(m.body, q.answer));
+  });
+  return hit
+    ? { status: "pass", detail: `도리톡에 답이 올라왔어요: "${hit.body.slice(0, 60)}"` }
+    : { status: "fail", detail: `도리톡에 ${Math.round(s.answerMs / 60_000)}분 안에 답(${q.answer})이 안 올라왔어요` };
+};
+
+type Tab = { readonly tabId: number; readonly url?: string };
+
+/** 도리 손 without the AI: the Safari bridge opens the site in a background tab (reusing its own tab) and reads it. */
+export const browserRead: Scenario = async (deps, s) => {
+  const tabs = await deps.browser("tabs", {});
+  if (!tabs.ok) return { status: "fail", detail: `도리 손 다리가 답하지 않아요: ${tabs.error ?? ""}`.trim() };
+  const mine = ((tabs.data as Tab[] | undefined) ?? []).find((t) => t.url?.startsWith(s.site));
+  const opened = mine
+    ? await deps.browser("go", { tabId: mine.tabId, url: s.site })
+    : await deps.browser("open", { url: s.site, active: false });
+  if (!opened.ok) return { status: "fail", detail: `사이트를 못 열었어요: ${opened.error ?? ""}`.trim() };
+  const tabId = mine?.tabId ?? (opened.data as { tabId?: number } | undefined)?.tabId;
+  const seen = await waitFor(deps, 30_000, 2_000, async () => {
+    const t = await deps.browser("text", { tabId });
+    const text = (t.data as { text?: string } | undefined)?.text ?? "";
+    return t.ok && text.includes(s.siteMark) ? text : undefined;
+  });
+  return seen
+    ? { status: "pass", detail: `${s.site} 를 뒤쪽 탭에서 열고 읽었어요` }
+    : { status: "fail", detail: `${s.site} 에서 "${s.siteMark}" 를 못 읽었어요` };
+};
+
+/** 맥손's head end to end: it plans the steps itself, opens the site through 도리 손 and answers what it read. */
+export const macHead: Scenario = async (deps, s) => {
+  const goal = `[회귀 시험] 사파리 뒤쪽 탭에서 ${s.site} 를 열고, 그 페이지의 사이트 이름만 한 줄로 답해. 다른 건 하지 마.`;
+  const answer = await deps.macJob(goal, s.macMs);
+  if (answer === undefined)
+    return { status: "fail", detail: `맥손이 ${Math.round(s.macMs / 60_000)}분 안에 답하지 않았어요` };
+  return answer.toLowerCase().includes(s.siteMark.toLowerCase())
+    ? { status: "pass", detail: `맥손이 사이트를 열고 읽었어요: "${answer.slice(0, 60)}"` }
+    : { status: "fail", detail: `맥손 답에 "${s.siteMark}" 가 없어요: "${answer.slice(0, 80)}"` };
+};
+
+export const SCENARIOS: Readonly<Record<string, Scenario>> = {
+  디코도리: discordRoom,
+  도리톡: doritalkRoom,
+  "도리 손": browserRead,
+  "맥손 머리": macHead,
+};

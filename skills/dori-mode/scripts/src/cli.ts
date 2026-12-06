@@ -16,6 +16,7 @@ import { fixerCommands } from "./cli-fixer.ts";
 import { macCommands } from "./cli-mac.ts";
 import { browserCommands } from "./cli-browser.ts";
 import { connectCommands } from "./cli-connect.ts";
+import { evalCommands } from "./cli-eval.ts";
 import { notifyCommands } from "./cli-notify.ts";
 import { routeCommands } from "./cli-route.ts";
 import { shortsCommands } from "./cli-shorts.ts";
@@ -181,6 +182,9 @@ const flags = parseArgs({
     submit: { type: "boolean" },
     "wait-min": { type: "string" },
     "no-room": { type: "boolean" },
+    only: { type: "string" },
+    force: { type: "boolean" },
+    "no-eval": { type: "boolean" },
   },
 });
 
@@ -203,6 +207,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...macCommands,
   ...browserCommands,
   ...connectCommands,
+  ...evalCommands,
   ...fixerCommands,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
