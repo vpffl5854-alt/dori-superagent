@@ -24,25 +24,25 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
   !(self.selfAppId && (m.app_id === self.selfAppId || m.bot_profile?.app_id === self.selfAppId));
 
 /**
- * Slack ids, by what can be the owner. A member id starts `U`, or `W` on Enterprise Grid where the same person is one
- * member across the organisation. `B` (bot), `A` (app), `T` (workspace/team) and `E` (enterprise) are object ids that never
- * pass through the owner comparison as a sender: a bot's post carries `bot_id`, so `slack-inbound` marks it `bot` and
- * `slack-pass` drops it before the owner check — an owner set to a bot id would therefore match nothing. Every Slack id also
- * carries at least one digit, which keeps an uppercased word (`OWNER`) out of this table.
+ * Slack ids, by what can be the owner. A member id starts `U`, or `W` on Enterprise Grid where the same person is one member
+ * across the organisation — and its shape is not checked, because Slack has issued ids without digits (`USLACKBOT`); an id
+ * under one of those prefixes is the owner whatever follows it, which is the original `^[UW][A-Z0-9]+$` rule. `A` (app),
+ * `B` (bot), `T` (workspace/team) and `E` (enterprise) are object ids that never reach the owner comparison as a person's
+ * message: a bot's post carries `bot_id`, so `slack-inbound` marks it `bot` and `slack-pass` drops it before the owner check.
  *
- * Only prefixes proven never to match the gate are refused: an unproven one keeps the old warn-and-run path rather than
- * risking a startup refusal on a configuration that does work.
+ * The digit in `slackObjectIdShape` only decides the *new* refusals: it keeps an uppercased word (`OWNER`) on the older
+ * warn-and-run path instead of a startup refusal it does not deserve.
  */
-const slackIdShape = /^[A-Z][A-Z0-9]*\d[A-Z0-9]*$/;
+const slackObjectIdShape = /^[A-Z][A-Z0-9]*\d[A-Z0-9]*$/;
 const senderPrefixes: ReadonlySet<string> = new Set(["U", "W"]);
-const neverSenderPrefixes: ReadonlySet<string> = new Set(["A", "B", "T"]);
+const neverSenderPrefixes: ReadonlySet<string> = new Set(["A", "B", "T", "E"]);
 
 /** The ids a good `DORI_SLACK_OWNER_ID` looks like, named once so the warnings and the refusal cannot disagree. */
 const OWNER_ID_HINT = "U… id, or W… on Enterprise Grid";
 
 /**
- * Why this id can never be the owner, said once at startup. It either never rides in a message's sender field (`A`, `T`) or
- * is filtered as a bot before the owner compare (`B`), so the gate would hold back every message and the room would stop
+ * Why this id can never be the owner, said once at startup. It either never rides in a message's sender field (`A`, `T`, `E`)
+ * or is filtered as a bot before the owner compare (`B`), so the gate would hold back every message and the room would stop
  * answering with no visible cause. Refusing to start is louder than a warning that can scroll past, and it cannot be
  * mistaken for a receiver that is simply quiet.
  */
@@ -53,17 +53,15 @@ export const ownerIdRefusal = (prefix: string): string =>
   );
 
 /**
- * The owner's Slack member id, or a refusal. A member id is `U…`, or `W…` on Enterprise Grid; whitespace from a copied `.env`
+ * The owner's Slack member id, or a refusal. A member id starts `U`, or `W` on Enterprise Grid; whitespace from a copied `.env`
  * line is trimmed rather than silently dropping every message.
  *
  * Two refusals, told apart by the tag. An id under a prefix that can never match a person's message (`A…` app, `B…` bot,
- * `T…` workspace/team) is tagged `not-user-id` so the caller refuses to start: accepting it would run a receiver that matches
- * nobody, which is the silent failure this type exists to prevent. Anything else that is not a Slack id at all, or not a
- * prefix proven to be one (a pasted token, a placeholder, `E…`), is tagged `refuse`: one warning, receiver keeps running,
- * takes nothing, and the value is never echoed — a mistyped token must not reach the lead pane's transcript, and the operator
- * can paste the right id in and restart.
- *
- * A `W…` value is explicitly *not* refused by shape: Enterprise Grid issues member ids with that prefix.
+ * `T…` workspace/team, `E…` enterprise) is tagged `not-user-id` so the caller refuses to start: accepting it would run a
+ * receiver that matches nobody, which is the silent failure this type exists to prevent. Anything else (a pasted token, a
+ * placeholder such as `OWNER`) is tagged `refuse`: one warning, receiver keeps running, takes nothing, and the value is never
+ * echoed — a mistyped token must not reach the lead pane's transcript, and the operator can paste the right id in and restart.
+ * `refuse.why` chooses which warning is printed (`unset` when the variable is blank), and nothing else depends on it.
  *
  * The gate is a union rather than a bag of optional flags so a caller cannot read `ownerId` and miss the refusal: every
  * consumer has to name the case it handles.
@@ -75,26 +73,20 @@ export type OwnerGate =
 
 export const ownerFrom = (raw: string | undefined): OwnerGate => {
   const id = raw?.trim() ?? "";
-  if (id === "") {
-    console.log(
-      `WARN DORI_SLACK_OWNER_ID is not set: refusing every Slack message (set it to your ${OWNER_ID_HINT} to receive them)`.slice(
-        0,
-        300,
-      ),
-    );
-    return { kind: "refuse", why: "unset" };
-  }
   const prefix = id.charAt(0);
-  if (slackIdShape.test(id) && senderPrefixes.has(prefix)) return { kind: "owner", ownerId: id };
-  // Shaped like a Slack id, under a prefix that never reaches the owner compare from a person: the caller refuses to start.
-  if (slackIdShape.test(id) && neverSenderPrefixes.has(prefix)) return { kind: "not-user-id", prefix };
+  // No shape check here: `U…`/`W…` is the owner whatever follows, including ids Slack issued without a digit (`USLACKBOT`).
+  if (id.length > 1 && senderPrefixes.has(prefix)) return { kind: "owner", ownerId: id };
+  // A Slack object id under a prefix that never reaches the owner compare from a person: the caller refuses to start.
+  if (slackObjectIdShape.test(id) && neverSenderPrefixes.has(prefix)) return { kind: "not-user-id", prefix };
+  // Everything left takes the older fail-closed path; the warning is chosen here so callers need no copy of it.
+  const why = id === "" ? "unset" : "malformed";
   console.log(
-    `WARN DORI_SLACK_OWNER_ID does not look like a Slack user id (${OWNER_ID_HINT}): refusing every message (value not shown, ${id.length} chars)`.slice(
-      0,
-      300,
-    ),
+    (why === "unset"
+      ? `WARN DORI_SLACK_OWNER_ID is not set: refusing every Slack message (set it to your ${OWNER_ID_HINT} to receive them)`
+      : `WARN DORI_SLACK_OWNER_ID does not look like a Slack user id (${OWNER_ID_HINT}): refusing every message (value not shown, ${id.length} chars)`
+    ).slice(0, 300),
   );
-  return { kind: "refuse", why: "malformed" };
+  return { kind: "refuse", why };
 };
 
 /** auth.test identifies the bot; bots.info optionally adds self-app exclusion. */

@@ -88,27 +88,36 @@ test("a bot-account id (B…) is refused at startup: bot posts are filtered befo
   expect(said).toEqual([]);
 });
 
-test("a prefix that never reaches the owner compare (A… app, B… bot, T… workspace/team) is refused at startup", () => {
+test("an id Slack issued without a digit (USLACKBOT) is still the owner", () => {
+  // The owner rule is a prefix, not a shape: requiring a digit here sent a working id down the warn-and-run path, which is
+  // the silent no-answer state this whole check exists to prevent.
+  for (const raw of ["USLACKBOT", "WSLACKBOT"]) {
+    const { result, said } = capture(raw);
+    expect(result).toEqual({ kind: "owner", ownerId: raw });
+    expect(said).toEqual([]);
+  }
+});
+
+test("a prefix that never reaches the owner compare (A… app, B… bot, E… enterprise, T… workspace) is refused at startup", () => {
   for (const [raw, prefix] of [
     ["A0AB12CD3", "A"],
     ["B0AB12CD3", "B"],
+    ["E0AB12CD3", "E"],
     ["T0AB12CD3", "T"],
   ] as const) {
     const { result, said } = capture(raw);
     expect(result).toEqual({ kind: "not-user-id", prefix });
     // Refused without echoing the value, and without a warning that would let the receiver keep running and take nothing.
     expect(said).toEqual([]);
-    // The one line the receiver dies with names the variable, the bad prefix, and what to paste instead.
+    // The line names the variable and never the value; its sentence is free to change.
     const line = ownerIdRefusal(prefix);
     expect(line).toContain("DORI_SLACK_OWNER_ID");
-    expect(line).toContain(`${prefix}…`);
-    expect(line).toContain("U… id");
-    expect(line).toContain("W… on Enterprise Grid");
+    expect(line).not.toContain(raw);
   }
 });
 
-test("a prefix whose sender role is unproven (E…) keeps the old warn-and-run path, not a startup refusal", () => {
-  const { result, said } = capture("E0AB12CD3");
+test("an uppercased word given a digit is still not a Slack object id of a refused prefix", () => {
+  const { result, said } = capture("OWNER1");
   expect(result).toEqual({ kind: "refuse", why: "malformed" });
   expect(said).toHaveLength(1);
 });
