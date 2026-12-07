@@ -50,7 +50,13 @@ test("no 도리방 bot, or a malformed call, is exit 1 and the hand's photo is s
 test("SIGTERM while waiting for 도리방 is exit 1 at once, and the hold is gone", async () => {
   const w = setup();
   const p = w.run("iphone", "결제", "결제 버튼");
-  for (let i = 0; i < 100 && !(existsSync(w.pending) && readdirSync(w.pending).length); i++) await Bun.sleep(50);
+  const reader = p.stdout.getReader();
+  let out = "";
+  while (!out.includes("IPHONE_APPROVE_HELD")) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    out += new TextDecoder().decode(value);
+  }
   expect(readdirSync(w.pending)).toHaveLength(1);
   expect(readFileSync(w.log, "utf8")).toContain("ip:go:");
   const started = Date.now();
