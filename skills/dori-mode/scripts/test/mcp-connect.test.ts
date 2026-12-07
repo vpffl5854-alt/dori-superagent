@@ -167,3 +167,18 @@ test("a missing callback or a door error is not found yet", async () => {
   }) as unknown as typeof fetch;
   expect(await takeCallback("state-abc123", "k", down)).toEqual({ found: false });
 });
+
+test("the key leaves the process on every attempt, including the ones that fail later", async () => {
+  // The 401 short-circuit happens before the swallow, so the earlier test alone would still pass if the header were
+  // dropped on the path a live door takes: a 500 or a thrown fetch must carry the key too (2026-12-08 review).
+  const seen: { url: string; init: RequestInit | undefined }[] = [];
+  await takeCallback("state-abc123", "k-live", fakeDoor(500, {}, seen));
+  expect(new Headers(seen[0]?.init?.headers).get("x-hub")).toBe("k-live");
+  const seen2: { url: string; init: RequestInit | undefined }[] = [];
+  const down = (async (url: string | URL | Request, init?: RequestInit) => {
+    seen2.push({ url: String(url), init });
+    throw new Error("offline");
+  }) as unknown as typeof fetch;
+  await takeCallback("state-abc123", "k-live", down);
+  expect(new Headers(seen2[0]?.init?.headers).get("x-hub")).toBe("k-live");
+});
