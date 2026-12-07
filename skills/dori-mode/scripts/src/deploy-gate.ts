@@ -110,8 +110,10 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     to,
     lines,
   });
+  // --force re-checks a tip already checked out; a failure rolls back to that same commit.
+  if (to === head && o.force) return await keepOrRollBack(d, o, head, head);
   if (to === head) {
-    // --force on a tip already checked out re-runs the check on it without a merge: nothing to roll back to but itself.
+ --force on a tip already checked out re-runs the check on it without a merge: nothing to roll back to but itself.
     if (o.force) return await keepOrRollBack(d, o, head, head, requiredScenarios([]));
     await d.tell({ outcome: "nothing", to: head, text: `[배포] 받을 새 코드가 없어요(배포본이 이미 ${short(head)})` });
     return done("nothing");
@@ -153,8 +155,7 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   }
   // Marked before the merge: a run that dies anywhere after it leaves code the next run must still check.
   d.state.write(PENDING, `${head} ${to}`);
-  // The commit checked above, not whatever the branch points at a moment later.
-  const ff = await d.git(["merge", "--ff-only", to]);
+  const ff = await d.git(["merge", "--ff-only", to]); // the commit checked above, not a later tip
   if (ff.code !== 0) {
     d.state.write(PENDING, "");
     await d.tell({

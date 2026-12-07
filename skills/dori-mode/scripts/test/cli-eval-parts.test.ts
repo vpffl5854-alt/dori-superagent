@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { backgroundArgv, replyInto } from "../src/cli-eval.ts";
+import { backgroundArgv, flagOn, replyInto } from "../src/cli-eval.ts";
 import { applyUpstream } from "../src/cli-upstream.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import { classifyRestart } from "../src/deploy-restart.ts";
@@ -29,6 +29,16 @@ test("a restarted label counts; one this Mac lacks or the owner disabled is left
   expect(classifyRestart("com.dori.gone", 113, 113, disabled)).toBe("left-out");
   expect(classifyRestart("com.dori.er", 5, 0, disabled)).toBe("left-out");
   expect(classifyRestart("com.dori.duty", 5, 0, disabled)).toBe("stuck");
+});
+
+// The live deploy never went to the background: parseArgs in strict:false mode hands "--background true" over as the
+// string "true", which `=== true` missed, so the run sat in the caller's foreground and the lane lost its result.
+test('--background counts whether the flag parsed as true or as the string "true"', () => {
+  expect(flagOn(true)).toBe(true);
+  expect(flagOn("true")).toBe(true);
+  expect(flagOn(undefined)).toBe(false);
+  expect(flagOn("false")).toBe(false);
+  expect(flagOn(["true", false])).toBe(false);
 });
 
 test("the background deploy reruns the same command without --background, keeping its other flags", () => {

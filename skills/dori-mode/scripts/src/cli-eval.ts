@@ -143,6 +143,9 @@ const evalCmd: Command = async ({ opt, values, config }) => {
   if (results.some((r) => r.status === "fail") || !results.some((r) => r.status === "pass")) process.exitCode = 1;
 };
 
+/** A boolean flag is on for `--background` and for the paired value parseArgs leaves in strict:false mode. */
+export const flagOn = (v: string | boolean | (string | boolean)[] | undefined): boolean => v === true || v === "true";
+
 /** The command line to run this same deploy again in the foreground: everything after the runtime, minus `--background`. */
 export const backgroundArgv = (argv: readonly string[]): string[] => argv.slice(1).filter((a) => a !== "--background");
 
@@ -192,7 +195,7 @@ const startInBackground = (config: DoriConfig): void => {
 
 const deployCmd: Command = async ({ values, config }) => {
   if (values["only"] !== undefined) die("--only belongs to eval: deploy always runs its own scenarios");
-  if (values["background"] === true) return startInBackground(config);
+  if (flagOn(values["background"])) return startInBackground(config);
   const c = config as DeployConfig;
   const fx = cfgOf(config);
   const lockPath = lockFile(config);
