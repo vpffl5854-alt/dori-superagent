@@ -111,7 +111,13 @@ const connect: Command = async ({ positionals, opt, values, config }) => {
     const state = required(stateOf(authorizeUrl), "authorize URL has no state");
     // The hub key is needed only here, one step before the door is asked for the callback: a run that never reaches
     // this point (no room, no authorization) must not fail on a missing key (2026-12-08 review).
-    const key = required(await hubKey(keychainRun), `no hub key (keychain ${HUB_KEYCHAIN} or DORITALK_HUB_KEY)`);
+    const key = await hubKey(keychainRun);
+    if (key === undefined) {
+      // The button is already in the room: a silent exit leaves the owner tapping it forever (2026-12-08 review).
+      const why = `허브 열쇠가 없어 콜백을 받을 수 없어요 (키체인 ${HUB_KEYCHAIN} 또는 DORITALK_HUB_KEY)`;
+      await say(`${entry.name}: ${why}`);
+      return die(`${entry.name}: ${why}`);
+    }
     const waitMin = Number(opt("wait-min") ?? 10);
     // A refused hub key is told to the owner and ends the run: an uncaught throw here would leave the room waiting
     // for a button it will never see an answer to, with mcp.json already written (2026-12-08 review).
