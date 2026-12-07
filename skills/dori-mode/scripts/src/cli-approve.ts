@@ -15,7 +15,15 @@ const approve: Command = async ({ config, positionals, opt }) => {
   const shot = opt("shot");
   const kind = opt("kind") || k;
   const target = opt("target") || t;
-  const bot = dorichatBot(config);
+  // askIphone's own failures come back as a rejected promise (caught below); this is the one call outside it.
+  const bot = (() => {
+    try {
+      return dorichatBot(config);
+    } catch (e) {
+      console.log(`IPHONE_APPROVE_ERROR ${String(e).slice(0, 200)}`);
+      return undefined;
+    }
+  })();
   const chatId = bot?.cfg.chatId;
   // Either the flags or the two words after `iphone`, never a mix or extra words (a stray flag's value lands here).
   const words = opt("kind") || opt("target") ? 1 : 3;
