@@ -9,7 +9,7 @@ import {
   type ApproveDeps,
   askIphone,
   decideIphone,
-  inTemp,
+  ownShot,
   iphoneDecided,
   iphonePending,
   pruneIphone,
@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 const world = () => {
-  const home = mkdtempSync(join(tmpdir(), "iphone-approve-"));
+  const home = mkdtempSync(join(tmpdir(), "dori-iphone-test-"));
   homes.push(home);
   const config = { stateDir: join(home, "state"), incidents: { harness: ["true"] } } as unknown as DoriConfig;
   const shot = join(home, "screen.png");
@@ -157,12 +157,34 @@ test("a 도리방 that cannot be reached, 멈춰, or an aborted wait are all a n
   expect(s.sent).toEqual([]);
 });
 
-test("only a photo inside a temp folder is deleted", () => {
+test("only a photo in the hand's own dori-iphone- temp folder is deleted", () => {
   const { shot } = world();
-  expect(inTemp(shot)).toBe(true);
-  expect(inTemp(join(import.meta.dir, "iphone-approve.test.ts"))).toBe(false);
-  expect(inTemp("/nope/missing.png")).toBe(false);
+  expect(ownShot(shot)).toBe(true);
+  const other = mkdtempSync(join(tmpdir(), "someone-else-"));
+  homes.push(other);
+  writeFileSync(join(other, "a.png"), "PNG");
+  expect(ownShot(join(other, "a.png"))).toBe(false);
+  expect(ownShot(join(import.meta.dir, "iphone-approve.test.ts"))).toBe(false);
+  expect(ownShot("/nope/missing.png")).toBe(false);
 });
+
+for (const fail of ["error", "abort"] as const)
+  test(`a 진행 landing while the wait ends on ${fail} is not a yes, and 도리방 is told why`, async () => {
+    const { config } = world();
+    let stop = false;
+    const b = bot(async (sent, tick) => {
+      if (tick !== 1) return;
+      decideIphone(config, idOf(sent), true);
+      if (fail === "abort") stop = true;
+      else throw new Error("socket hang up");
+    });
+    const ok = await quietly(() =>
+      askIphone(config, { kind: "송금", target: "보내기" }, { ...b.deps, aborted: () => stop }),
+    );
+    expect(ok).toBe(false);
+    expect(b.sent.at(-1)?.text).toContain("진행을 받았지만");
+    empty(config);
+  });
 
 test("a 진행 that wins the race against an aborted wait is not a yes, and leaves nothing behind", async () => {
   const { config } = world();

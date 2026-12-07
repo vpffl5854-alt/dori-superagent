@@ -6,7 +6,7 @@
 import { rmSync } from "node:fs";
 import { type Command, die } from "./cli-context.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
-import { askIphone, inTemp } from "./iphone-approve.ts";
+import { askIphone, ownShot } from "./iphone-approve.ts";
 
 const USAGE = "dori approve iphone --kind K --target T [--shot PNG]";
 
@@ -20,7 +20,7 @@ const approve: Command = async ({ config, positionals, opt }) => {
   // Either the flags or the two words after `iphone`, never a mix or extra words (a stray flag's value lands here).
   const words = opt("kind") || opt("target") ? 1 : 3;
   if (what !== "iphone" || !kind || !target || positionals.length > words || !bot || !chatId) {
-    if (shot && inTemp(shot)) rmSync(shot, { force: true });
+    if (shot && ownShot(shot)) rmSync(shot, { force: true });
     return die(
       bot && chatId ? `IPHONE_REFUSED ${USAGE}` : "IPHONE_REFUSED no 도리방 bot (dorichat.tokenFile / chatId)",
     );

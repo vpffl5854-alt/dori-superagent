@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, join, sep } from "node:path";
+import { basename, dirname, extname, join, sep } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { isStopped, newId } from "./mac-jobs.ts";
 
@@ -49,11 +49,17 @@ export type ApproveDeps = {
   readonly aborted?: () => boolean;
 };
 
-/** Only a photo in a temp folder is deleted after sending: a path anywhere else is not ours to remove. */
-export const inTemp = (path: string): boolean => {
+/**
+ * Only a photo the hand put in its own temp folder (`$TMPDIR/dori-iphone-…/`) is deleted after sending: a path
+ * anywhere else, even elsewhere in the temp folder, is not ours to remove.
+ */
+export const ownShot = (path: string): boolean => {
   try {
-    const real = realpathSync(path);
-    return [tmpdir(), "/tmp"].some((d) => real.startsWith(`${realpathSync(d)}${sep}`));
+    const parent = dirname(realpathSync(path));
+    return (
+      basename(parent).startsWith("dori-iphone-") &&
+      [tmpdir(), "/tmp"].some((d) => parent.startsWith(`${realpathSync(d)}${sep}`))
+    );
   } catch {
     return false;
   }
@@ -65,9 +71,10 @@ const takeShot = (path: string | undefined): Uint8Array<ArrayBuffer> | undefined
   try {
     return new Uint8Array(readFileSync(path));
   } catch {
+    console.log(`IPHONE_APPROVE_SHOT_UNREADABLE ${path}`);
     return undefined;
   } finally {
-    if (inTemp(path)) rmSync(path, { force: true });
+    if (ownShot(path)) rmSync(path, { force: true });
   }
 };
 
@@ -147,7 +154,8 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   const decided = iphoneDir(config, "decided", id);
   writeFileSync(pending, JSON.stringify({ id, iphone: { kind: a.kind, target: a.target } }));
   let messageId: number | undefined;
-  let why = "시간이 지나서";
+  const TIMEOUT = "시간이 지나서";
+  let why = TIMEOUT;
   try {
     if (shot)
       await d
@@ -175,9 +183,11 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
     console.log(`IPHONE_APPROVE_ERROR ${String(e).slice(0, 200)}`);
   }
   const late = await withdraw(pending, decided, sleep);
-  // A press that won the race still counts, unless the hand stopped listening or 멈춰 is on.
-  if (late && !d.aborted?.() && !isStopped(config)) return late === "go";
+  // A press that beat the timeout still counts; after 멈춰, an abort or an error nobody will act on it.
+  if (late === "go" && why === TIMEOUT) return true;
   if (late) console.log(`IPHONE_APPROVE_LATE ${id} ${late} ignored`);
+  if (late === "drop") return false;
+  if (late === "go") why = `진행을 받았지만 ${why}`;
   if (messageId !== undefined) {
     await d.clear(messageId).catch(() => undefined);
     await d.say(`${id}: ${why} 거절했어요. 아이폰 손은 하지 않아요`).catch(() => undefined);

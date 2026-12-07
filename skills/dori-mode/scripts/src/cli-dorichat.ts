@@ -118,9 +118,11 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
         r === "decided"
           ? `${ip.id}: ${ip.go ? "진행 — 아이폰 손이 할게요" : "버렸어요"}`
           : `${ip.id}: ${r === "stale" ? "시간이 지나 거절됐어요" : "이미 처리했어요"}`;
+      // The owner's yes on a pay or delete is logged before Telegram is touched, so a network blip cannot lose it.
+      console.log(`DORICHAT_IPHONE ${ip.go ? "go" : "drop"} ${ip.id} ${r ?? "none"}`);
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      return void console.log(`DORICHAT_IPHONE ${ip.go ? "go" : "drop"} ${ip.id} ${r ?? "none"}`);
+      return;
     }
     const mp = parseMacPress(cq.data);
     if (mp?.action === "solved") {
