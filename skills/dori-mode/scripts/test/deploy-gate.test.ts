@@ -119,3 +119,18 @@ test("a live checkout with a commit of its own is refused, not merged and rolled
   expect(r.git.some((a) => a[0] === "merge" && a[1] === "--ff-only")).toBe(false);
   expect(r.told[0]).toContain("없는 커밋");
 });
+
+test("every outcome the gate tells carries its own words; the three that must reach 지브 are told by the gate", async () => {
+  const rolled = rig({ results: [{ name: "도리톡", status: "fail", detail: "x", ms: 1 }] });
+  expect((await go(rolled)).outcome).toBe("rolled-back");
+  expect(rolled.told[0]).toContain("되돌렸어요");
+  const failed = rig({ movedTo: "c".repeat(40), results: [{ name: "도리톡", status: "fail", detail: "x", ms: 1 }] });
+  expect((await go(failed)).outcome).toBe("rollback-failed");
+  expect(failed.told[0]).toContain("되돌리지 못했어요");
+  const check = rig({ changed: ["skills/dori-mode/scripts/src/messenger/discord-answers.ts"] });
+  expect((await go(check)).outcome).toBe("needs-check");
+  expect(check.told[0]).toContain("받지 않았어요");
+  const done = rig();
+  expect((await go(done)).outcome).toBe("deployed");
+  expect(done.told[0]).toContain("반영, 시험 통과");
+});
