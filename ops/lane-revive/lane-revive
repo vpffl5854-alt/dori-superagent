@@ -38,10 +38,13 @@ for path in sorted(glob.glob(os.path.join(home, "lanes", "*.json"))):
     # one mis-send became five "resume" prompts typed into a Devin pane (2026-12-07). So the shell must also be idle:
     # argv is exactly the shell, and that shell is not already running the session's omo.
     argv = fg.get("argv") or []
+    # A bare interactive shell: argv[0] and, at most, login flags (`-l`, `-i`, `--login`). Anything else in argv is a
+    # command it is running — `bash launch.sh`, `sh -c "… devin …"` — and `hc send` would type into that program.
+    rest = [str(a) for a in argv[1:]]
     idle_shell = (
         fg.get("name") in ("zsh", "bash", "sh", "fish")
-        and len(argv) <= 2
-        and not any("omo" in str(a) or "devin" in str(a) for a in argv)
+        and all(a.startswith("-") for a in rest)
+        and not any("omo" in a or "devin" in a for a in rest)
     )
     if not idle_shell:
         print(f"LANE_REVIVE_SKIP {key} {ref['id']}: foreground is {fg.get('name') or 'unknown'}, not an idle shell"); continue

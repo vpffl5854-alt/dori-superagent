@@ -96,6 +96,9 @@ test("a shell already running a command by name is skipped too", () => {
   // `bash -lc "omo --session …"` is a shell whose argv names omo: typing a second omo into it would stack sessions.
   const b = box([{ key: "stacked", fg: { name: "bash", argv: ["bash", "-lc", "/h/omo --session a.jsonl"] } }]);
   expect([b.run().stdout.toString().includes("not an idle shell"), b.sent()]).toEqual([true, []]);
+  // The 2026-12-07 `sh -c "… devin …"` pane reported name=bash; a shell given a script to run is the same shape.
+  const s = box([{ key: "scripted", fg: { name: "bash", argv: ["bash", "launch.sh"] } }]);
+  expect([s.run().stdout.toString().includes("not an idle shell"), s.sent()]).toEqual([true, []]);
 });
 
 test("a working lane with no session file is skipped and named", () => {

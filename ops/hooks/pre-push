@@ -98,17 +98,20 @@ running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
         if (($j ~ /=/) || (nm in bool)) j += 1
         else j += 2
       }
-      if ($j != "review") continue
-      # --help stops the CLI at its usage before any review starts. Before this matcher split flags from their values it
-      # looked anywhere on the line; a help that is itself a value (`--text help` is a different token shape, but
-      # `--text --help`) passes the text on, and the review after it starts.
-      for (k = i + 1; k < j; k++) if ($k ~ /^-{1,2}help(=|$)/ && $k !~ /=/) usage = 1
-      if (usage) continue
-      at = 0
-      for (k = j + 1; k <= NF; k++) if ($k ~ /#[0-9]+$/) { at = k; break }
-      print $0
-      print at
-      exit
+      if ($j == "review") {
+        # --help anywhere on the line ends the CLI at its usage before any review starts: review o/r#20 --help
+        # and review --help o/r#20 both print usage. A help that is a flag value (e.g. --text --help) does not count.
+        # passes the text on, so a token after a value-taking flag is not the own --help and does not count.
+        for (k = i + 1; k <= NF; k++) {
+          if ($k ~ /^-{1,2}help(=|$)/ && $k !~ /=/) { usage = 1; break }
+        }
+        if (usage) continue
+        at = 0
+        for (k = j + 1; k <= NF; k++) if ($k ~ /#[0-9]+$/) { at = k; break }
+        print $0
+        print at
+        exit
+      }
     }
   }')
 [ -z "$running" ] && exit 0
