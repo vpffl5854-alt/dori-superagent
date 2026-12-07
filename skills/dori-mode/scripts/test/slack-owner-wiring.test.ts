@@ -16,7 +16,7 @@ const recorder = join(import.meta.dir, "record-fetch.ts");
 const invokeInbound = async (stateDir: string, ownerId: string) => {
   const config = join(stateDir, "config.json");
   const log = join(stateDir, "fetch.jsonl");
-  writeFileSync(config, JSON.stringify({ stateDir, defaultCwd: stateDir, hooks: {} }));
+  writeFileSync(config, JSON.stringify({ stateDir: join(stateDir, "state"), defaultCwd: stateDir, hooks: {} }));
   const r = await run(
     [
       "env",
@@ -25,7 +25,7 @@ const invokeInbound = async (stateDir: string, ownerId: string) => {
       "-u",
       "DORI_SLACK_TOKEN_FILE",
       `DORI_CONFIG=${config}`,
-      `DORI_STATE_DIR=${stateDir}`,
+      `DORI_STATE_DIR=${join(stateDir, "state")}`,
       `DORI_SLACK_OWNER_ID=${ownerId}`,
       "DORI_SLACK_TOKEN=xoxp-not-a-real-token",
       `DORI_TEST_FETCH_LOG=${log}`,
@@ -61,12 +61,17 @@ test("a refused owner id stops `dori inbound slack` before it calls Slack", asyn
   }
 });
 
-test("a grid member owner id gets past the gate and on to Slack", async () => {
+test("a grid member owner id gets past the gate and runs a whole pass to completion", async () => {
   const state = withState();
   try {
     const r = await invokeInbound(state.dir, "W012A3CDE");
     expect(`${r.out}${r.err}`).toContain("INBOUND_READY slack");
-    expect(r.calls.map((c) => c.url.split("/").pop())).toContain("auth.test");
+    // One-shot exit 0: INBOUND_READY alone would also print for a run that died right after it.
+    expect(r.code).toBe(0);
+    // The three calls a whole pass makes, in a set: `auth.test` for the identity, then the threads view and the unread
+    // counts. A regression that loses either reader answers nobody even though it printed READY.
+    const methods = new Set(r.calls.map((c) => c.url.split("/").pop()));
+    expect([...methods].sort()).toEqual(["auth.test", "client.counts", "subscriptions.thread.getView"]);
     expect(r.calls.every((c) => c.url.startsWith("https://slack.com/api/"))).toBe(true);
   } finally {
     state.done();

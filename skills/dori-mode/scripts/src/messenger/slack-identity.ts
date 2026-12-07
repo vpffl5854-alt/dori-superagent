@@ -27,25 +27,31 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
  * Slack ids, by what can be the owner. A member id matches `^[UW][A-Z0-9]+$`: `U`, or `W` on Enterprise Grid where the same
  * person is one member across the organisation. That shape accepts ids without a digit (`USLACKBOT` is real) while still
  * rejecting a pasted placeholder — `U-REPLACE-ME`, `U0ABC DEF`, the first line of a two-line paste — which would otherwise
- * start a receiver that silently takes nothing. `A` (app), `B` (bot), `T` (workspace/team) and `E` (enterprise) are object ids
- * that never reach the owner comparison as a person's message: a bot's post carries `bot_id`, so `slack-inbound` marks it
- * `bot` and `slack-pass` drops it before the owner check.
+ * start a receiver that silently takes nothing.
+ *
+ * Every other Slack object id is refused at startup instead of taking the quiet `refuse` path, because each one looks like a
+ * valid id and matches no message: `A` app, `B` bot (its post carries `bot_id`, so `slack-pass` drops it before the owner
+ * compare), `C` channel, `D` DM, `G` group DM, `S` user group, `T` workspace/team, `E` enterprise.
+ *
+ * A member id that names a bot account (`USLACKBOT`) is accepted — Slack really does issue it — but the receiver filters bot
+ * posts before the owner compare, so an owner set to it receives nothing. That is the bot filter's contract, not this
+ * check's; the docs say so out loud.
  *
  * The digit in `slackObjectIdShape` decides the *new* refusals only: it keeps an uppercased word (`OWNER`) on the older
  * warn-and-run path instead of a startup refusal it does not deserve.
  */
 const ownerIdShape = /^[UW][A-Z0-9]+$/;
 const slackObjectIdShape = /^[A-Z][A-Z0-9]*\d[A-Z0-9]*$/;
-const neverSenderPrefixes: ReadonlySet<string> = new Set(["A", "B", "T", "E"]);
+const neverSenderPrefixes: ReadonlySet<string> = new Set(["A", "B", "C", "D", "E", "G", "S", "T"]);
 
 /** The ids a good `DORI_SLACK_OWNER_ID` looks like, named once so the warnings and the refusal cannot disagree. */
 const OWNER_ID_HINT = "U… id, or W… on Enterprise Grid";
 
 /**
- * Why this id can never be the owner, said once at startup. It either never rides in a message's sender field (`A`, `T`, `E`)
- * or is filtered as a bot before the owner compare (`B`), so the gate would hold back every message and the room would stop
- * answering with no visible cause. Refusing to start is louder than a warning that can scroll past, and it cannot be
- * mistaken for a receiver that is simply quiet.
+ * Why this id can never be the owner, said once at startup. It is a Slack object id of a kind no message carries as its
+ * sender — app, bot, channel, DM, group DM, user group, workspace, enterprise — so the gate would hold back every message and
+ * the room would stop answering with no visible cause. Refusing to start is louder than a warning that can scroll past, and
+ * it cannot be mistaken for a receiver that is simply quiet.
  */
 export const ownerIdRefusal = (prefix: string): string =>
   `DORI_SLACK_OWNER_ID starts with ${prefix}: that is not a member id. Set it to your own ${OWNER_ID_HINT} — ${prefix}… ids never match a message from a person, so the receiver refuses to start`.slice(

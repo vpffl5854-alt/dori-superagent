@@ -88,7 +88,7 @@ test("a bot-account id (B…) is refused at startup: bot posts are filtered befo
   expect(said).toEqual([]);
 });
 
-test("an id Slack issued without a digit (USLACKBOT) is still the owner", () => {
+test("an id Slack issued without a digit (USLACKBOT) parses as the owner, though a bot account's posts are filtered later", () => {
   for (const raw of ["USLACKBOT", "WSLACKBOT"]) {
     const { result, said } = capture(raw);
     expect(result).toEqual({ kind: "owner", ownerId: raw });
@@ -105,11 +105,15 @@ test("a pasted placeholder is not an owner id: it takes the warn-and-run path, n
   }
 });
 
-test("a prefix that never reaches the owner compare (A… app, B… bot, E… enterprise, T… workspace) is refused at startup", () => {
+test("a prefix that never reaches the owner compare (A… app, B… bot, C… channel, D… DM, E… enterprise, G… group DM, S… user group, T… workspace) is refused at startup", () => {
   for (const [raw, prefix] of [
     ["A0AB12CD3", "A"],
     ["B0AB12CD3", "B"],
+    ["C0AB12CD3", "C"],
+    ["D0AB12CD3", "D"],
     ["E0AB12CD3", "E"],
+    ["G0AB12CD3", "G"],
+    ["S0AB12CD3", "S"],
     ["T0AB12CD3", "T"],
   ] as const) {
     const { result, said } = capture(raw);
@@ -133,6 +137,10 @@ test("a non-member id stops the receiver before it takes a single message", asyn
   for (const [raw, prefix] of [
     ["A0AB12CD3", "A"],
     ["B0AB12CD3", "B"],
+    ["C0AB12CD3", "C"],
+    ["D0AB12CD3", "D"],
+    ["G0AB12CD3", "G"],
+    ["S0AB12CD3", "S"],
     ["T0AB12CD3", "T"],
   ] as const) {
     // One-shot (`minutes = 0`): the call runs at most one pass and returns, so a regression cannot hang here — without the
