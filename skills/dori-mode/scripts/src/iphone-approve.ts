@@ -93,8 +93,8 @@ const takeShot = (path: string | undefined): Uint8Array<ArrayBuffer> | undefined
 export const iphoneText = (id: string, a: IphoneAsk, minutes: number): string =>
   [
     `📱 아이폰 승인 필요 (${id})`,
-    `종류: ${a.kind}`,
-    `할 것: ${a.target}`,
+    `종류: ${a.kind.slice(0, 100)}`,
+    `할 것: ${a.target.slice(0, 300)}${a.target.length > 300 ? "…" : ""}`,
     `[진행]을 누르면 아이폰 손이 그대로 해요. ${minutes}분 안에 안 누르면 거절돼요.`,
   ].join("\n");
 
@@ -104,10 +104,7 @@ const take = (path: string): string => {
   return v;
 };
 
-/**
- * The hold is taken back; a press that claimed it first (the listener removes the hold before writing the answer)
- * still counts, so its answer is waited for a moment.
- */
+/** The hold is taken back; a press that claimed it first (removed it, then wrote) is waited for a moment. */
 const withdraw = async (pending: string, decided: string, sleep: (ms: number) => Promise<void>, hurry: boolean) => {
   try {
     rmSync(pending);
@@ -130,9 +127,21 @@ const withdraw = async (pending: string, decided: string, sleep: (ms: number) =>
 const HOLD_MS = 660_000;
 const old = (path: string, now: number): boolean => now - statSync(path).mtimeMs > HOLD_MS;
 
+/** The process that wrote the hold is still there to act on the answer (a hold without a pid is judged by age). */
+const waiterAlive = (path: string): boolean => {
+  try {
+    const { pid } = JSON.parse(readFileSync(path, "utf8")) as { pid?: number };
+    if (typeof pid !== "number") return true;
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
 /**
  * The owner's press in 도리방: the hold is claimed (removed) and the answer written for the waiter. A hold older than
- * its life belongs to a waiter that was killed: it is removed and the press is not a yes ("stale").
+ * its life, or whose writer is gone, belongs to a killed waiter: it is removed and the press is no yes ("stale").
  */
 export const decideIphone = (
   config: DoriConfig,
@@ -142,7 +151,7 @@ export const decideIphone = (
 ): "decided" | "stale" | undefined => {
   const path = iphoneDir(config, "pending", `${id}.json`);
   if (!existsSync(path)) return undefined;
-  const stale = old(path, now);
+  const stale = old(path, now) || !waiterAlive(path);
   rmSync(path);
   if (stale) return "stale";
   writeFileSync(iphoneDir(config, "decided", id), go ? "go" : "drop");
@@ -192,7 +201,7 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   const id = newId();
   const pending = iphoneDir(config, "pending", `${id}.json`);
   const decided = iphoneDir(config, "decided", id);
-  writeFileSync(pending, JSON.stringify({ id, iphone: { kind: a.kind, target: a.target } }));
+  writeFileSync(pending, JSON.stringify({ id, pid: process.pid, iphone: { kind: a.kind, target: a.target } }));
   d.onHold?.(() => rmSync(pending, { force: true }));
   let messageId: number | undefined;
   const TIMEOUT = "시간이 지나서";
@@ -212,7 +221,7 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
       ],
     };
     messageId = await within(d.say(iphoneText(id, a, Math.round(waitMs / 60_000)), keyboard), left());
-    console.log(`IPHONE_APPROVE_HELD ${id}`);
+    console.log(`IPHONE_APPROVE_HELD ${id} ${pending}`);
     for (let t = waitMs; t > 0 && left() > 0; t -= tickMs) {
       await sleep(tickMs);
       if (isStopped(config) || d.aborted?.()) {

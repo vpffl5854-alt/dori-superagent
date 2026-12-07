@@ -169,3 +169,13 @@ test("a signal takes the hold back at once: a press right after it finds nothing
   expect(l.answers[0]).toContain("이미 처리했어요");
   empty(config);
 });
+
+test("a press on a hold whose waiter process is gone is refused at once, not only after its life", async () => {
+  const { config } = world();
+  const dead = Bun.spawnSync(["true"]).pid;
+  writeFileSync(join(iphonePending(config), "mgone.json"), JSON.stringify({ id: "mgone", pid: dead, iphone: {} }));
+  const l = listener();
+  await quietly(() => press(config, l.tg, "ip:go:mgone"));
+  expect(l.answers[0]).toBe("mgone: 시간이 지나 거절됐어요");
+  empty(config);
+});
