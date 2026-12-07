@@ -5,7 +5,7 @@
  * the owner's answer to `state/mac/decided/<id>`. Only 진행 is a yes; 버리기, ten minutes without a press, 멈춰 and
  * any failure on the way are all a no, so nothing goes ahead without the owner.
  */
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, sep } from "node:path";
 import type { DoriConfig } from "./config.ts";
@@ -78,6 +78,40 @@ const withdraw = async (pending: string, decided: string, sleep: (ms: number) =>
   }
 };
 
+/** How long a hold stays good: the ten-minute wait and a minute's slack; anything older belongs to a dead waiter. */
+const HOLD_MS = 660_000;
+const isIphoneHold = (path: string): boolean => {
+  try {
+    return "iphone" in (JSON.parse(readFileSync(path, "utf8")) as object);
+  } catch {
+    return false;
+  }
+};
+const old = (path: string, now: number): boolean => now - statSync(path).mtimeMs > HOLD_MS;
+
+/**
+ * A press on a hold whose waiter is gone (killed before it could withdraw): the hold is removed and the press is
+ * not a yes. The listener asks this before decidePending, so 도리방 never hears "아이폰 손이 할게요" for nobody.
+ */
+export const staleIphone = (config: DoriConfig, id: string, now = Date.now()): boolean => {
+  const path = macDir(config, "pending", `${id}.json`);
+  if (!existsSync(path) || !isIphoneHold(path) || !old(path, now)) return false;
+  rmSync(path, { force: true });
+  return true;
+};
+
+/** Leftovers of dead waiters (iPhone holds and answers older than a hold's life) go before a new hold is made. */
+export const pruneIphone = (config: DoriConfig, now = Date.now()): void => {
+  for (const f of readdirSync(macDir(config, "pending"))) {
+    const path = macDir(config, "pending", f);
+    if (isIphoneHold(path) && old(path, now)) rmSync(path, { force: true });
+  }
+  for (const f of readdirSync(macDir(config, "decided"))) {
+    const path = macDir(config, "decided", f);
+    if (old(path, now)) rmSync(path, { force: true });
+  }
+};
+
 /** Asks 도리방 and waits; true only when the owner pressed 진행. */
 export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps): Promise<boolean> => {
   const shot = takeShot(a.shot);
@@ -88,6 +122,7 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   const sleep = d.sleep ?? ((ms: number) => Bun.sleep(ms));
   const waitMs = d.waitMs ?? 600_000;
   const tickMs = d.tickMs ?? 2_000;
+  pruneIphone(config);
   const id = newId();
   const pending = macDir(config, "pending", `${id}.json`);
   const decided = macDir(config, "decided", id);
@@ -110,18 +145,20 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
     console.log(`IPHONE_APPROVE_HELD ${id}`);
     for (let left = waitMs; left > 0; left -= tickMs) {
       await sleep(tickMs);
-      if (existsSync(decided)) return take(decided) === "go";
       if (isStopped(config) || d.aborted?.()) {
         why = isStopped(config) ? '"멈춰"라서' : "아이폰 손이 기다림을 그만둬서";
         break;
       }
+      if (existsSync(decided)) return take(decided) === "go";
     }
   } catch (e) {
     why = "보내다 오류가 나서";
     console.log(`IPHONE_APPROVE_ERROR ${String(e).slice(0, 200)}`);
   }
   const late = await withdraw(pending, decided, sleep);
-  if (late) return late === "go";
+  // A press that won the race still counts, unless the hand stopped listening or 멈춰 is on.
+  if (late && !d.aborted?.() && !isStopped(config)) return late === "go";
+  if (late) console.log(`IPHONE_APPROVE_LATE ${id} ${late} ignored`);
   if (messageId !== undefined) {
     await d.clear(messageId).catch(() => undefined);
     await d.say(`${id}: ${why} 거절했어요. 아이폰 손은 하지 않아요`).catch(() => undefined);

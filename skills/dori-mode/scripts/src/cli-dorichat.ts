@@ -19,6 +19,7 @@ import { macGoal } from "./mac-brain.ts";
 import { parseConsentPress, recordDecision } from "./mac-consent.ts";
 import { keepSealed, parseSealed } from "./mac-password.ts";
 import { decidePending, enqueue, markSolved, newId, stopPath } from "./mac-jobs.ts";
+import { staleIphone } from "./iphone-approve.ts";
 import { type DorichatConfig, dorichatBot } from "./dorichat-bot.ts";
 import type { Telegram } from "./messenger/telegram.ts";
 import { decideFix, startDeploy } from "./cli-fixer-decide.ts";
@@ -116,6 +117,11 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "다시 볼게요" });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return void console.log(`DORICHAT_MAC solved ${mp.id}`);
+    }
+    if (mp && staleIphone(config, mp.id)) {
+      await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: `${mp.id}: 시간이 지나 거절됐어요` });
+      if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
+      return void console.log(`DORICHAT_MAC stale ${mp.id}`);
     }
     if (mp) {
       const held = decidePending(config, mp.id, mp.action === "go");

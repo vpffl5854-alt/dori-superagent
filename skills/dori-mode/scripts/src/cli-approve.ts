@@ -17,16 +17,22 @@ const approve: Command = async ({ config, positionals, opt }) => {
   const target = opt("target") || t;
   const bot = dorichatBot(config);
   const chatId = bot?.cfg.chatId;
-  if (what !== "iphone" || !kind || !target || !bot || !chatId) {
+  // Either the flags or the two words after `iphone`, never a mix or extra words (a stray flag's value lands here).
+  const words = opt("kind") || opt("target") ? 1 : 3;
+  if (what !== "iphone" || !kind || !target || positionals.length > words || !bot || !chatId) {
     if (shot && inTemp(shot)) rmSync(shot, { force: true });
-    return die(bot && chatId ? USAGE : "IPHONE_REFUSED no 도리방 bot (dorichat.tokenFile / chatId)");
+    return die(
+      bot && chatId ? `IPHONE_REFUSED ${USAGE}` : "IPHONE_REFUSED no 도리방 bot (dorichat.tokenFile / chatId)",
+    );
   }
+  // The first signal withdraws the hold within a tick (a no); a second one ends at once, still a no.
   let stop = false;
   const onSignal = () => {
+    if (stop) process.exit(1);
     stop = true;
   };
-  process.once("SIGTERM", onSignal);
-  process.once("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
   const ok = await askIphone(
     config,
     { kind, target, ...(shot ? { shot } : {}) },

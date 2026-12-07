@@ -1,14 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handle } from "../src/cli-dorichat.ts";
 import type { DoriConfig } from "../src/config.ts";
 import type { DorichatConfig } from "../src/dorichat-bot.ts";
-import { type ApproveDeps, askIphone, inTemp } from "../src/iphone-approve.ts";
+import { type ApproveDeps, askIphone, inTemp, pruneIphone } from "../src/iphone-approve.ts";
 import type { HttpRequest } from "../src/messenger/http.ts";
 import { Telegram } from "../src/messenger/telegram.ts";
-import { macDir, stopPath } from "../src/mac-jobs.ts";
+import { decidePending, macDir, stopPath } from "../src/mac-jobs.ts";
 import { fakeClock } from "./fakes.ts";
 
 const homes: string[] = [];
@@ -131,7 +131,7 @@ test("a 도리방 that cannot be reached, 멈춰, or an aborted wait are all a n
   const broken = { ...bot().deps, say: async () => Promise.reject(new Error("502")) };
   expect(await quietly(() => askIphone(config, { kind: "게시", target: "올리기", shot }, broken))).toBe(false);
   expect(existsSync(shot)).toBe(false);
-  expect(readdirSync(macDir(config, "pending"))).toEqual([]);
+  empty(config);
   const b = bot();
   expect(
     await quietly(() =>
@@ -150,4 +150,55 @@ test("only a photo inside a temp folder is deleted", () => {
   expect(inTemp(shot)).toBe(true);
   expect(inTemp(join(import.meta.dir, "iphone-approve.test.ts"))).toBe(false);
   expect(inTemp("/nope/missing.png")).toBe(false);
+});
+
+const empty = (config: DoriConfig) => {
+  expect(readdirSync(macDir(config, "pending"))).toEqual([]);
+  expect(readdirSync(macDir(config, "decided"))).toEqual([]);
+};
+
+test("a 진행 that wins the race against an aborted wait is not a yes, and leaves nothing behind", async () => {
+  const { config } = world();
+  let stop = false;
+  const b = bot(async (sent, tick) => {
+    if (tick === 1) {
+      decidePending(config, idOf(sent), true);
+      stop = true;
+    }
+  });
+  const ok = await quietly(() =>
+    askIphone(config, { kind: "결제", target: "결제 버튼" }, { ...b.deps, aborted: () => stop }),
+  );
+  expect(ok).toBe(false);
+  empty(config);
+});
+
+test("a photo 도리방 refuses still asks, and the photo is gone", async () => {
+  const { config, shot } = world();
+  const l = listener();
+  const b = bot(async (sent, tick) => {
+    if (tick === 1) await press(config, l.tg, `mac:go:${idOf(sent)}`);
+  });
+  const deps = { ...b.deps, photo: async () => Promise.reject(new Error("413")) };
+  expect(await quietly(() => askIphone(config, { kind: "게시", target: "올리기", shot }, deps))).toBe(true);
+  expect(existsSync(shot)).toBe(false);
+  empty(config);
+});
+
+test("a hold left by a killed waiter: its press is refused as expired, and the next hold sweeps the leftovers", async () => {
+  const { config } = world();
+  const hold = macDir(config, "pending", "mdead.json");
+  writeFileSync(hold, JSON.stringify({ id: "mdead", iphone: { kind: "결제", target: "결제" } }));
+  writeFileSync(macDir(config, "pending", "mmac.json"), JSON.stringify({ id: "mmac", task: { app: "a", steps: [] } }));
+  writeFileSync(macDir(config, "decided", "mold"), "go");
+  const ago = new Date(Date.now() - 3_600_000);
+  for (const f of [hold, macDir(config, "pending", "mmac.json"), macDir(config, "decided", "mold")])
+    utimesSync(f, ago, ago);
+  const l = listener();
+  await quietly(() => press(config, l.tg, "mac:go:mdead"));
+  expect(l.answers[0]).toBe("mdead: 시간이 지나 거절됐어요");
+  expect(existsSync(hold)).toBe(false);
+  pruneIphone(config);
+  expect(readdirSync(macDir(config, "pending"))).toEqual(["mmac.json"]);
+  expect(readdirSync(macDir(config, "decided"))).toEqual([]);
 });
