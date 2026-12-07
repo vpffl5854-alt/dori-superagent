@@ -91,7 +91,6 @@ const connect: Command = async ({ positionals, opt, values, config }) => {
     return;
   }
   const entry = entryFor(wanted, opt("url"));
-  const key = required(await hubKey(keychainRun), `no hub key (keychain ${HUB_KEYCHAIN} or DORITALK_HUB_KEY)`);
   const path = mcpConfigPath(AGENT_DIR);
   const next = withServer(readMcpConfig(path), entry);
   writeMcpConfig(AGENT_DIR, next.config);
@@ -110,6 +109,9 @@ const connect: Command = async ({ positionals, opt, values, config }) => {
   try {
     const authorizeUrl = await waitForAuthorization(session, entry, room, send);
     const state = required(stateOf(authorizeUrl), "authorize URL has no state");
+    // The hub key is needed only here, one step before the door is asked for the callback: a run that never reaches
+    // this point (no room, no authorization) must not fail on a missing key (2026-12-08 review).
+    const key = required(await hubKey(keychainRun), `no hub key (keychain ${HUB_KEYCHAIN} or DORITALK_HUB_KEY)`);
     const waitMin = Number(opt("wait-min") ?? 10);
     // A refused hub key is told to the owner and ends the run: an uncaught throw here would leave the room waiting
     // for a button it will never see an answer to, with mcp.json already written (2026-12-08 review).
