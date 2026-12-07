@@ -4,7 +4,7 @@
  * the previous commit back (deploy-gate.ts). The restarted services come from `liveEval.restart` in the config.
  */
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
@@ -17,7 +17,7 @@ import { cfgOf } from "./fixer-places.ts";
 import { enqueue, isStopped, macDir, newId } from "./mac-jobs.ts";
 import { run } from "./run.ts";
 import { takeLock } from "../../../../src/inbox-lock.ts";
-import { readSecretValue } from "../../../../src/vault.ts";
+import { readSecretPath } from "../../../../src/vault.ts";
 
 type DeployConfig = {
   /** Default: the fixer's `live`/`remote`/`branch` (`fixer-places.ts`), so both name the same checkout. */
@@ -61,7 +61,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     secret: async (name) => {
       if (name.startsWith("env:")) return process.env[name.slice(4)] || undefined;
       // A token file is read the way its service reads it: keychain dori-<name> first (dori vault), then the file.
-      if (!name.startsWith("keychain:")) return readSecretValue(dirname(name), basename(name));
+      if (!name.startsWith("keychain:")) return readSecretPath(name);
       const r = await run(["security", "find-generic-password", "-s", name.slice(9), "-w"], { timeoutMs: 10_000 });
       return r.code === 0 && r.out ? r.out : undefined;
     },

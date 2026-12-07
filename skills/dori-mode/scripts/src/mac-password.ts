@@ -6,9 +6,9 @@
  * password field only (keys posted to the sheet's process, not to whatever is in front; the engine is refused while
  * secure input is on) and forgets it.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readSecretValue } from "../../../../src/vault.ts";
+import { readSecretValue, writeSecretOnce } from "../../../../src/vault.ts";
 import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { isPasswordApp, sheetPassword, type Win } from "./mac.ts";
@@ -41,9 +41,7 @@ export const publicKey = async (config: DoriConfig): Promise<string> => {
       priv: b64u(await crypto.subtle.exportKey("pkcs8", k.privateKey)),
       pub: b64u(await crypto.subtle.exportKey("spki", k.publicKey)),
     };
-    mkdirSync(dirname(f), { recursive: true });
-    writeFileSync(f, JSON.stringify(pair), { mode: 0o600 });
-    chmodSync(f, 0o600);
+    writeSecretOnce(f, JSON.stringify(pair));
   }
   return (JSON.parse(readKey(config)) as { pub: string }).pub;
 };

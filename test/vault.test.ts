@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,12 +11,14 @@ import {
   keychainItems,
   keychainVault,
   parseFindPassword,
+  readSecretPath,
   readSecretValue,
   vaultDir,
   vaultFiles,
   vaultOff,
   vaultNames,
   writeSecret,
+  writeSecretOnce,
 } from "../src/vault.ts";
 
 const FAKE = "fake-token-1234";
@@ -176,4 +178,40 @@ test("a name that could break the security -i line is refused before anything is
   const security = fakeSecurity();
   for (const bad of ["a b", "a\nb", "-x", "", "a;b"]) expect(() => writeSecret(security, bad, FAKE)).toThrow();
   expect(security.lines).toEqual([]);
+});
+
+test("a token file named by any path is that same file (the live-eval discordTokenFile setting)", () => {
+  const home = mkdtempSync(join(tmpdir(), "vault-home-"));
+  const far = mkdtempSync(join(tmpdir(), "vault-far-"));
+  writeFileSync(join(far, "tok"), `${FAKE}-custom\n`);
+  const security = fakeSecurity({ "dori-tok": "keychain-value" });
+  expect(readSecretPath(join(far, "tok"), keychainVault(security, "darwin"), home)).toBe(`${FAKE}-custom`);
+  expect(security.calls).toEqual([]);
+  writeFileSync(join(home, "tok"), "stale-file");
+  expect(readSecretPath(join(home, "tok"), keychainVault(security, "darwin"), home)).toBe("keychain-value");
+});
+
+test("names that share a beginning are separate items: security -s matches the whole service", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  const stored = {
+    "dori-discord-token": "a",
+    "dori-discord-insta-token": "b",
+    "dori-browser-bridge.token": "c",
+    "dori-browser-hand.token": "d",
+  };
+  const vault = keychainVault(fakeSecurity(stored), "darwin");
+  expect(readSecretValue(dir, "discord-token", vault, dir)).toBe("a");
+  expect(readSecretValue(dir, "discord-insta-token", vault, dir)).toBe("b");
+  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBe("c");
+  expect(readSecretValue(dir, "browser-hand.token", vault, dir)).toBe("d");
+  expect(readSecretValue(dir, "instinct-token", vault, dir)).toBeUndefined();
+});
+
+test("a new secret file is made once: a second first run keeps the first value", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  const f = join(dir, "sub", "browser-bridge.token");
+  expect(writeSecretOnce(f, "first")).toBe(true);
+  expect(writeSecretOnce(f, "second")).toBe(false);
+  expect(readFileSync(f, "utf8")).toBe("first");
+  expect(statSync(f).mode & 0o777).toBe(0o600);
 });

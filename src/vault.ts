@@ -5,9 +5,9 @@
  * half-done move never leaves a token unread; `security` never gets a secret on its command line (ps, logs), only hex on
  * its stdin. Nothing here prints a value: errors name the service and the path.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /** The generic password's service prefix and account, fixed so every reader looks in the same place. */
 export const SERVICE_PREFIX = "dori-";
@@ -136,6 +136,29 @@ export const readSecretValue = (
     throw e;
   }
   return stored !== undefined ? stored || undefined : readFile(file);
+};
+
+/** A token file named by its full path (any directory): `readSecretValue(dirname(path), basename(path))`, same file read. */
+export const readSecretPath = (
+  path: string,
+  vault: Vault = defaultVault(),
+  home: string = vaultDir(),
+): string | undefined => readSecretValue(dirname(path), basename(path), vault, home);
+
+/**
+ * Makes a new secret file once (0600, exclusive create): when another process made it first, its file is kept and this
+ * value is dropped, so two first runs racing never leave two different keys. Returns whether this call wrote it.
+ */
+export const writeSecretOnce = (path: string, value: string): boolean => {
+  mkdirSync(dirname(path), { recursive: true });
+  try {
+    writeFileSync(path, value, { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
+  }
+  chmodSync(path, 0o600);
+  return true;
 };
 
 /** `security add-generic-password -U` for `dori-<name>`, the value only as hex on `security -i`'s stdin. */
