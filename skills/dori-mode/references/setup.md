@@ -82,7 +82,7 @@ Arm these as persistent monitors in your own session:
 | dead panes | `dori dead-panes --loop 3` | `^(DEAD_PANE\|UNRECOGNISED_PANE)` |
 | host guard | `dori guard --loop 1` | `^HOST_GUARD` |
 | freshness | `dori freshness --loop 5` | `^(NUDGED\|POSTED\|NO-REPORT\|PENDING-REPORT\|STALE-REPORT\|STALLED\|JOURNAL-ERROR\|WORKING-WHILE-PAUSED)` |
-| Slack inbound (Slack only) | `dori inbound slack --loop 1` | `^INBOUND` (only unread counts: the receiver answers owner messages itself) |
+| Slack inbound (Slack only) | `dori inbound slack --loop 1` | `^INBOUND(_READY)?` (`_READY` catches the `INBOUND_READY slack` line printed at start; past that only unread counts, since the receiver answers owner messages itself) |
 | Telegram inbound (Telegram only) | `DORI_TELEGRAM_TOKEN=… DORI_TELEGRAM_OWNER_ID=… dori inbound telegram --loop 1` | `^INBOUND_READY` (printed once at start: per-message `INBOUND` lines would wake the agent twice, since the receiver now also prompts the lead) |
 | presence (optional) | `dori presence slack` or `dori presence discord` | `^PRESENCE_READY` |
 
