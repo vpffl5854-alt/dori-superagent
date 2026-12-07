@@ -1,6 +1,6 @@
 /** dori briefing [--no-send]: the morning briefing from Dori's own records, sent to the owner's Telegram. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type Briefing,
   keepsFacts,
@@ -10,6 +10,7 @@ import {
   renderBriefing,
   sourceName,
 } from "./briefing.ts";
+import { approvedItems, pendingBacklog, pendingQuestion } from "./briefing-backlog.ts";
 import type { Command } from "./cli-context.ts";
 import { sendApprovals } from "./cli-dorichat.ts";
 import { pendingFixes, sendFixes } from "./cli-fixer-decide.ts";
@@ -127,17 +128,6 @@ const shorts = (state: string, since: number): string[] =>
     )
     .map((y) => `${y.meta?.title ?? "쇼츠"} ${y.url}`);
 
-type Open = { id: string; title: string; decision?: string };
-const openItems = (home: string): Open[] =>
-  files(join(home, "backlog"), ".json").flatMap((p) => {
-    const b = readJson<{ status?: string; title?: string; decision?: string }>(p);
-    return b?.status === "open"
-      ? [{ id: basename(p, ".json"), title: b.title ?? "", ...(b.decision ? { decision: b.decision } : {}) }]
-      : [];
-  });
-/** A button label: the issue number when the title has one ("#49082"), else the id. */
-const buttonLabel = (o: Open): string => /#\d+/.exec(o.title)?.[0] ?? o.id;
-
 const monthCost = (sessionsDir: string, now: Date) => {
   const month = now.toISOString().slice(0, 7);
   try {
@@ -157,7 +147,8 @@ const briefing: Command = async ({ values, config }) => {
   const lastAt = readJson<{ at?: string }>(statePath)?.at;
   const since = Math.max(Date.parse(lastAt ?? "") || 0, now.getTime() - MAX_WINDOW_MS);
   const chat = (config as { chatLanes?: readonly string[] }).chatLanes ?? [];
-  const open = openItems(home);
+  const pending = pendingBacklog(home, config.stateDir);
+  const waiting = approvedItems(home, config.stateDir);
   const deploys = deployBriefing(config.stateDir);
   let weather: string | undefined;
   if (cfg.weatherArgv?.length) {
@@ -170,13 +161,17 @@ const briefing: Command = async ({ values, config }) => {
     faults: faults(config.stateDir, join(home, "logs"), since),
     shorts: shorts(config.stateDir, since),
     alerts: readQueue(config).map((q) => `${q.source}: ${q.text}`),
-    approvals: open.map((o) => (o.decision ? `${o.title}: ${o.decision}` : o.title)),
+    approvals: pending.map((p) => {
+      const question = pendingQuestion(home, p.id);
+      return question ? `${p.label}: ${question}` : p.label;
+    }),
     fixes: pendingFixes(config).map((p) => fixLine(p.key, p.result)),
     deploys: deploys.lines,
     ...(() => {
       const c = monthCost(config.sessionsDir, now);
       return c ? { cost: c } : {};
     })(),
+    ...(waiting.length === 0 ? {} : { approved: waiting }),
     ...(weather === undefined ? {} : { weather }),
   };
   const raw = renderBriefing(b);
@@ -202,12 +197,12 @@ const briefing: Command = async ({ values, config }) => {
   deploys.clear();
   const buttons = await sendApprovals(
     config,
-    open.map((o) => ({ id: o.id, label: buttonLabel(o) })),
+    pending.map((p) => ({ id: p.id, label: p.label })),
   ).catch((e) => {
     console.log(`BRIEFING_BUTTONS_FAILED ${String(e).slice(0, 200)}`);
     return false;
   });
-  if (buttons) console.log(`BRIEFING_BUTTONS ${open.length}`);
+  if (buttons) console.log(`BRIEFING_BUTTONS ${pending.length}`);
   const fixes = await sendFixes(config).catch((e) => {
     console.log(`BRIEFING_FIXES_FAILED ${String(e).slice(0, 200)}`);
     return 0;

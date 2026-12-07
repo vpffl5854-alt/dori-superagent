@@ -65,8 +65,11 @@ const writeDecided = (config: DoriConfig, d: Record<string, string>): void =>
   writeFileSync(decidedPath(config), JSON.stringify(d));
 
 const act = async (config: DoriConfig, p: Press): Promise<boolean> => {
-  const h = harnessOf(config);
+  const h = (config as { harness?: readonly string[] }).harness ?? ["dori"];
   const lead = leadText(p);
+  // The backlog status follows the press: approve leaves the question queue and the loop may start it, drop retires it.
+  // 보류 has no backlog command by design; a hold is a pause with no deadline, and the loop leaves the item as it is.
+  if (p.action === "go") return (await run([...h, "backlog", "approve", p.id], { timeoutMs: 60_000 })).code === 0;
   if (lead) return (await run([...h, "send", "lead", "--text", lead], { timeoutMs: 60_000 })).code === 0;
   if (p.action === "drop")
     return (
@@ -144,15 +147,20 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
     }
     const p = parsePress(cq.data);
     if (!p) return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id }));
-    // A second tap can land before the buttons are gone: an item already decided is not acted on again.
+    // A second tap can land before the buttons are gone. The item is not acted on again, but the status must agree with
+    // the answer already given (a press that reached the record but not the backlog), so a go re-asks for approve and
+    // a drop for drop; a hold has no backlog status to set.
     const decided = readDecided(config);
-    if (decided[p.id])
+    if (decided[p.id]) {
+      if (p.action !== "hold" && p.action === decided[p.id]) await act(config, p).catch(() => false);
       return void (await tg.call("answerCallbackQuery", {
         callback_query_id: cq.id,
         text: `${p.id}: 이미 처리했어요 (${decided[p.id]})`,
       }));
+    }
     const ok = await act(config, p);
-    if (ok) writeDecided(config, { ...decided, [p.id]: p.action });
+    // Recorded only once the status is set, so a press that failed is asked for again instead of being filed as answered.
+    if (ok) writeDecided(config, { ...readDecided(config), [p.id]: p.action });
     await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: pressAnswer(p, ok) });
     console.log(`DORICHAT_PRESS ${p.action} ${p.id} ok=${ok}`);
     if (!ok || !cq.message) return;

@@ -73,7 +73,7 @@ export type ReviewReceipt = {
   summary: string;
 };
 
-export type ItemStatus = "open" | "running" | "done" | "dropped";
+export type ItemStatus = "open" | "approved" | "running" | "done" | "dropped";
 
 /** One backlog entry. Its id is the lane key the hourly loop starts it under. */
 export type Item = {
@@ -91,7 +91,11 @@ export type Item = {
   source?: string;
   createdAt: number;
   updatedAt: number;
-  log: { at: number; kind: "add" | "start" | "reopen" | "done" | "drop" | "ask" | "remind" | "decide"; text: string }[];
+  log: {
+    at: number;
+    kind: "add" | "start" | "reopen" | "done" | "drop" | "ask" | "remind" | "decide" | "approve";
+    text: string;
+  }[];
 };
 
 export type HostLoad = { load1: number; cores: number; memFreePct: number };
@@ -103,7 +107,7 @@ export type LoopRun = {
     lanes: number;
     maxLanes: number;
     adhoc: string[];
-    items: { open: number; decide: number; running: number };
+    items: { open: number; approved: number; decide: number; running: number };
     host: HostLoad;
   };
   synced: string[];

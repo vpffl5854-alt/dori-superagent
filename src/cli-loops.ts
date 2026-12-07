@@ -1,4 +1,4 @@
-import { backlogAdd, backlogDecide, backlogDrop, backlogImport, IMPORT_LIMIT } from "./backlog.ts";
+import { backlogAdd, backlogApprove, backlogDecide, backlogDrop, backlogImport, IMPORT_LIMIT } from "./backlog.ts";
 import { requirePlacement } from "./placement.ts";
 import { need, one, textOf, USAGE, type Args } from "./cli-args.ts";
 import { dutyTick } from "./duty.ts";
@@ -132,6 +132,10 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
         `${i.id.padEnd(24)} ${i.status.padEnd(8)} p${i.priority}  ${i.decision ? `DECIDE: ${i.decision}` : i.title}`,
       );
     }
+  } else if (x === "approve") {
+    const id = need(a.pos[2], "item id");
+    backlogApprove(d, id, "backlog approve");
+    console.log(`APPROVED ${id}`);
   } else if (x === "decide") {
     const id = need(a.pos[2], "item id");
     backlogDecide(d, id, await textOf(a));

@@ -94,3 +94,23 @@ test("alerts that could wait show up in their own section", () => {
   expect(text).toContain("[알림] 1건\n- SNS: 유튜브 셀렉터를 자동으로 고침");
   expect(text).not.toContain("밤사이 새로 생긴 일 없음");
 });
+
+test("what the owner already approved is one line with a count and a few names, never section lines", () => {
+  const text = renderBriefing({
+    now,
+    finished: [],
+    working: [],
+    lost: [],
+    faults: [],
+    shorts: [],
+    approvals: ["hunt-bun-1: oven-sh/bun#1"],
+    approved: ["fix-a", "fix-b", "fix-c", "fix-d", "fix-e", "fix-f", "fix-g"],
+  });
+  expect(text).toContain("[승인됨, 시작 대기] 7개 — fix-a, fix-b, fix-c, fix-d, fix-e 외 2");
+  expect(text).not.toContain("- fix-a");
+  expect(text.split("\n").filter((l) => l.startsWith("[승인됨"))).toHaveLength(1);
+  expect(text.indexOf("[승인 기다리는 것]")).toBeLessThan(text.indexOf("[승인됨"));
+  expect(
+    renderBriefing({ now, finished: [], working: [], lost: [], faults: [], shorts: [], approvals: [] }),
+  ).not.toContain("[승인됨");
+});

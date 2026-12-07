@@ -13,6 +13,8 @@ export type Briefing = {
   readonly faults: readonly string[];
   readonly shorts: readonly string[];
   readonly approvals: readonly string[];
+  /** Approved and not started yet: said in one line, never as a question again (cli-briefing.ts approvedItems). */
+  readonly approved?: readonly string[];
   /** The nightly fixer's results waiting for the owner's button (cli-fixer.ts). */
   readonly fixes?: readonly string[];
   /** Deploys that went live since the last briefing (deploy-tell.ts); the owner does not hear each one in 도리방. */
@@ -39,6 +41,14 @@ const section = (title: string, lines: readonly string[]): string[] => {
   const more = lines.length > SECTION_MAX ? [`- 외 ${lines.length - SECTION_MAX}건`] : [];
   return [`[${title}] ${lines.length}건`, ...shown, ...more, ""];
 };
+const NAMES_MAX = 5;
+/** One line for work the owner already approved: a count, then a few names; it is never a section of its own. */
+const approvedLine = (names: readonly string[]): string[] => {
+  if (names.length === 0) return [];
+  const first = names.slice(0, NAMES_MAX).map((n) => clip(n));
+  const rest = names.length > NAMES_MAX ? ` 외 ${names.length - NAMES_MAX}` : "";
+  return [`[승인됨, 시작 대기] ${names.length}개 — ${first.join(", ")}${rest}`, ""];
+};
 
 /** The time in Korea: the Mac's own zone is not assumed. */
 const kst = (d: Date): { md: string; day: string; hm: string } => {
@@ -63,6 +73,7 @@ export const renderBriefing = (b: Briefing): string => {
     ...section("어젯밤 고친 것", b.fixes ?? []),
     ...section("배포", b.deploys ?? []),
     ...section("승인 기다리는 것", b.approvals),
+    ...approvedLine(b.approved ?? []),
     ...section("알림", b.alerts ?? []),
   ];
   const cost = b.cost

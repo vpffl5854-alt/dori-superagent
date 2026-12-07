@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { backlogAdd, backlogDecide, backlogDrop, backlogImport, importId } from "../src/backlog.ts";
+import { backlogAdd, backlogApprove, backlogDecide, backlogDrop, backlogImport, importId } from "../src/backlog.ts";
 import { Refusal } from "../src/refusal.ts";
 import { HOUR, loopTick } from "../src/loop.ts";
 import { setup } from "./loop-setup.ts";
@@ -47,6 +47,48 @@ describe("backlog", () => {
     expect(d.store.item("ok-id")!.status).toBe("dropped");
     const run = await loopTick(d);
     expect(run.started).toEqual(["needs-q (p5)"]);
+  });
+
+  test("approve answers the owner's yes: it leaves the question queue, keeps the answer, and starts at once", async () => {
+    const { w, d, lead, add, tick } = setup({ lead: false });
+    add("asked-but-yes", { priority: 5, decision: "postgres or sqlite?" });
+    add("plain-yes", { priority: 5 });
+    const approved = backlogApprove(d, "asked-but-yes", "도리방 진행 버튼");
+    expect(approved).toMatchObject({ status: "approved", priority: 5 });
+    expect(approved.decision).toBeUndefined();
+    expect(approved.askedAt).toBeUndefined();
+    expect(approved.log.at(-1)).toMatchObject({ kind: "approve", text: "postgres or sqlite?" });
+    expect(readFileSync(approved.brief, "utf8")).toContain("Approved (answer: postgres or sqlite?) (도리방 진행 버튼)");
+    backlogApprove(d, "plain-yes", "backlog approve");
+    expect(readFileSync(d.store.item("plain-yes")!.brief, "utf8")).toContain("Approved (backlog approve)");
+    // The first answer stays in the brief; a second press adds nothing to it.
+    backlogApprove(d, "asked-but-yes", "도리방 진행 버튼");
+    expect(readFileSync(approved.brief, "utf8")).toContain("Approved (도리방 진행 버튼)");
+
+    // A question answered after the yes still lands: the item goes back to open, and nothing is asked twice.
+    add("yes-than-answer", { decision: "which database?" });
+    backlogApprove(d, "yes-than-answer", "도리방 진행 버튼");
+    backlogDecide(d, "yes-than-answer", "sqlite");
+    expect(d.store.item("yes-than-answer")!.status).toBe("open");
+    w.clock += HOUR;
+    lead.received.length = 0;
+    const run = await tick();
+    expect(run.asked).toEqual([]);
+    expect(run.held).toEqual(["no lead pane registered"]);
+    expect(run.status!.items).toMatchObject({ open: 1, approved: 2, running: 0 });
+    expect(readFileSync(d.store.item("yes-than-answer")!.brief, "utf8")).toContain('Decision on "(none)": sqlite');
+  });
+
+  test("approved items are the loop's first candidates, ahead of a higher-priority open item, and still by priority", async () => {
+    const { d, add, tick } = setup();
+    add("urgent-open", { priority: 1 });
+    add("yes-later", { priority: 7 });
+    add("yes-sooner", { priority: 3 });
+    backlogApprove(d, "yes-later", "backlog approve");
+    backlogApprove(d, "yes-sooner", "backlog approve");
+    const run = await tick({ maxStarts: 2 });
+    expect(run.started).toEqual(["yes-sooner (p3)", "yes-later (p7)"]);
+    expect(d.store.item("urgent-open")!.status).toBe("open");
   });
 
   test("import turns labelled issues into items once, with priority and decision labels", async () => {

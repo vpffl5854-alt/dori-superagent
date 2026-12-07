@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handle } from "../src/cli-dorichat.ts";
@@ -49,6 +49,7 @@ const world = () => {
   mkdirSync(fixDir, { recursive: true });
   const config = {
     stateDir,
+    harness: ["true"],
     incidents: { harness: ["true"] },
     fixer: { dir: fixDir, home, live: join(home, "live"), repo: "vpffl5854-alt/dori-superagent" },
   } as unknown as DoriConfig;
@@ -142,4 +143,59 @@ test("the pressed item's row goes and the item's other buttons stay", async () =
     message_id: 66,
     reply_markup: { inline_keyboard: buttons(["fix-self-20261205"]).inline_keyboard },
   });
+});
+
+/** A `dori` stub that records its argv. A test cannot change Bun's own PATH for a bare name, so the config names its absolute path. */
+const recordingDori = (home: string, results: Record<string, number> = {}) => {
+  const bin = join(home, "bin");
+  const record = join(home, "dori-calls.txt");
+  mkdirSync(bin, { recursive: true });
+  const stub = join(bin, "dori");
+  writeFileSync(
+    stub,
+    `#!/bin/sh\nprintf '[%s]\\n' "$*" >> ${JSON.stringify(record)}\ncase "$1 $2" in\n${Object.entries(results)
+      .map(([k, v]) => `  ${JSON.stringify(k)}) exit ${v} ;;`)
+      .join("\n")}\nesac\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  const calls = () =>
+    (existsSync(record) ? readFileSync(record, "utf8").split("\n").filter(Boolean) : []).map((l) => l.slice(1, -1));
+  return { bin: stub, calls };
+};
+
+test("a go press moves the backlog item to approved and tells the lead the same press only once", async () => {
+  const { home, config } = world();
+  const dori = recordingDori(home);
+  (config as { harness?: string[] }).harness = [dori.bin];
+  const press = approvalPress("go");
+  {
+    const first = realTelegramRecording(() => ok(true));
+    await quietly(() => handle(config, first.tg, cfg, press));
+    expect(dori.calls()).toEqual([`backlog approve ${KEY}`]);
+    expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "go" });
+
+    const again = realTelegramRecording(() => ok(true));
+    await quietly(() => handle(config, again.tg, cfg, press));
+    // The same row tapped again (before the listener cleared it): the lead is not told a second time.
+    expect(dori.calls()).toHaveLength(2);
+    expect(dori.calls()[1]).toBe(`backlog approve ${KEY}`);
+    expect(again.methods()).toEqual(["answerCallbackQuery"]);
+  }
+});
+
+test("a drop press retires the backlog item, and a press whose approve failed is neither recorded nor given up on", async () => {
+  const { home, config } = world();
+  const dori = recordingDori(home, { [`backlog drop ${KEY}`]: 1, [`backlog approve ${KEY}`]: 1 });
+  (config as { harness?: string[] }).harness = [dori.bin];
+  await quietly(() => handle(config, realTelegramRecording(() => ok(true)).tg, cfg, approvalPress("drop")));
+  expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "drop" });
+
+  // The same row tapped again: the status it sets fails, so the press is retried (not filed as answered) and
+  // nothing is written that would hide it from the morning buttons.
+  await quietly(() => handle(config, realTelegramRecording(() => ok(true)).tg, cfg, approvalPress("drop")));
+  expect(dori.calls()).toEqual([
+    `backlog drop ${KEY} --text 도리방 버튼으로 버림`,
+    `backlog drop ${KEY} --text 도리방 버튼으로 버림`,
+  ]);
+  expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "drop" });
 });

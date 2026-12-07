@@ -64,9 +64,29 @@ function knownItem(d: Deps, id: string): Item {
   return item;
 }
 
+/** An item may be answered while open, or while already approved but not yet started (the owner changed their mind). */
 function openItem(d: Deps, id: string): Item {
   const item = knownItem(d, id);
-  if (item.status !== "open") throw new Refusal(`item ${id} is ${item.status}, not open`);
+  if (item.status !== "open" && item.status !== "approved") throw new Refusal(`item ${id} is ${item.status}, not open`);
+  return item;
+}
+
+/**
+ * The owner's yes on a backlog item. The item leaves the question queue at once (status approved, no decision) so the
+ * morning briefing stops asking and the loop may start it; the brief keeps the answer for the lane to read.
+ * Approving an item that is already approved (a second press, or a decided question) just refreshes its place in line.
+ */
+export function backlogApprove(d: Deps, id: string, how: string): Item {
+  const item = openItem(d, id);
+  const answer = item.decision;
+  appendFileSync(item.brief, `\n\nApproved${answer ? ` (answer: ${answer})` : ""} (${how})\n`);
+  delete item.decision;
+  delete item.askedAt;
+  delete item.remindedAt;
+  item.status = "approved";
+  item.attempts = 0;
+  item.startFailures = 0;
+  log(d, item, "approve", answer ?? how);
   return item;
 }
 
@@ -80,6 +100,8 @@ export function backlogDecide(d: Deps, id: string, answer: string): void {
   delete item.remindedAt;
   item.attempts = 0;
   item.startFailures = 0;
+  // An item approved before the answer could be given starts with it already in its brief.
+  if (item.status === "approved") item.status = "open";
   log(d, item, "decide", answer);
 }
 

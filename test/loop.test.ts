@@ -168,7 +168,7 @@ describe("hourly loop", () => {
       return loopTick(d);
     };
     expect((await at(0)).asked).toEqual([
-      "[DECIDE pick-db] postgres or sqlite? -> dori backlog decide pick-db --text '...' | dori backlog drop pick-db",
+      "[DECIDE pick-db] postgres or sqlite? -> dori backlog approve pick-db | dori backlog decide pick-db --text '...' | dori backlog drop pick-db",
     ]);
     expect((await at(1)).asked).toEqual([]);
     expect((await at(5)).asked[0]).toStartWith("(reminder) [DECIDE pick-db]");

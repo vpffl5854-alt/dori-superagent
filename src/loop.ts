@@ -85,14 +85,22 @@ async function pull(
   let starts = Math.max(0, Math.min(maxLanes - open, maxStarts));
   const candidates = d.store
     .items()
-    .filter((i) => i.status === "open" && !i.decision && !isOpenLane(d.store.lane(i.id)?.status ?? "done"))
+    .filter((i) => (i.status === "open" || i.status === "approved") && !i.decision)
+    .filter((i) => !isOpenLane(d.store.lane(i.id)?.status ?? "done"))
     .filter((i) => {
       const problem = briefPlacementProblem(i.brief);
       if (problem)
         run.findings.push(`${i.id} needs Placement, not started: ${problem.replaceAll("\n", " ")} -> fix ${i.brief}`);
       return !problem;
     })
-    .sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    // A yes given in 도리방 is started before other open work; inside each group priority (1 first), age, then id.
+    .sort(
+      (a, b) =>
+        (a.status === "approved" ? 0 : 1) - (b.status === "approved" ? 0 : 1) ||
+        a.priority - b.priority ||
+        a.createdAt - b.createdAt ||
+        a.id.localeCompare(b.id),
+    );
   if (candidates.length > 0 && (host.load1 > (maxLoad ?? host.cores) || host.memFreePct < MEM_FREE_MIN_PCT)) {
     run.held.push(
       `host busy: load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`,
@@ -124,6 +132,8 @@ async function pull(
       run.findings.push(`${item.id} started in ${refText(lane.sessionRef)} but the lead was not told: ${why}`);
     }
     item.status = "running";
+    // Pressed in 도리방 while the lane was being opened: the loop opened it, so the pending question is answered.
+    delete item.decision;
     log(d, item, "start", "lane opened by the hourly loop");
     run.started.push(`${item.id} (p${item.priority})`);
   }
@@ -139,7 +149,7 @@ function ask(d: Deps, run: LoopRun): void {
   const now = d.now();
   for (const item of d.store.items()) {
     if (item.status !== "open" || !item.decision) continue;
-    const line = `[DECIDE ${item.id}] ${item.decision} -> dori backlog decide ${item.id} --text '...' | dori backlog drop ${item.id}`;
+    const line = `[DECIDE ${item.id}] ${item.decision} -> dori backlog approve ${item.id} | dori backlog decide ${item.id} --text '...' | dori backlog drop ${item.id}`;
     if (item.askedAt === undefined) {
       item.askedAt = now;
       log(d, item, "ask", item.decision);
@@ -195,6 +205,7 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
       adhoc: lanes.filter((l) => !running.has(l.key)).map((l) => l.key),
       items: {
         open: items.filter((i) => i.status === "open").length,
+        approved: items.filter((i) => i.status === "approved").length,
         decide: items.filter((i) => i.status === "open" && i.decision).length,
         running: running.size,
       },
