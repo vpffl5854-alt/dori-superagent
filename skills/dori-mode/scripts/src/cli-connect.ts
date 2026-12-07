@@ -8,7 +8,7 @@
 import { type Command, die } from "./cli-context.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import {
-  TAKE_URL,
+  type Take,
   connectionSummary,
   isMcpFailure,
   mcpConfigPath,
@@ -16,29 +16,21 @@ import {
   redirectUrlFrom,
   stateOf,
   surfaceOf,
+  takeCallback,
   withServer,
   writeMcpConfig,
 } from "./mcp-connect.ts";
 import { type CatalogEntry, catalogEntry, catalogLines } from "./mcp-catalog.ts";
 import { omoAgentDir, omoEnvironment, spawnOmoRpc } from "./mcp-omo.ts";
 import { type RpcSession, openRpcSession, waitForAuthorizeUrl } from "./mcp-rpc.ts";
+import { HUB_KEYCHAIN, hubKey, keychainRun } from "./sms.ts";
 
 const POLL_MS = 3_000;
 const AGENT_DIR = omoAgentDir();
 
-type Take = { readonly found: boolean; readonly query?: string };
-
-const takeCallback = async (state: string): Promise<Take> => {
-  const url = new URL(TAKE_URL);
-  url.searchParams.set("state", state);
-  const res = await fetch(url, { method: "POST" }).catch(() => undefined);
-  if (!res?.ok) return { found: false };
-  return (await res.json().catch(() => ({ found: false }))) as Take;
-};
-
-const waitForCallback = async (state: string, timeoutMs: number): Promise<Take> => {
+const waitForCallback = async (state: string, key: string, timeoutMs: number): Promise<Take> => {
   for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await Bun.sleep(POLL_MS)) {
-    const take = await takeCallback(state);
+    const take = await takeCallback(state, key);
     if (take.found) return take;
   }
   return { found: false };
@@ -99,6 +91,7 @@ const connect: Command = async ({ positionals, opt, values, config }) => {
     return;
   }
   const entry = entryFor(wanted, opt("url"));
+  const key = required(await hubKey(keychainRun), `no hub key (keychain ${HUB_KEYCHAIN} or DORITALK_HUB_KEY)`);
   const path = mcpConfigPath(AGENT_DIR);
   const next = withServer(readMcpConfig(path), entry);
   writeMcpConfig(AGENT_DIR, next.config);
@@ -118,7 +111,7 @@ const connect: Command = async ({ positionals, opt, values, config }) => {
     const authorizeUrl = await waitForAuthorization(session, entry, room, send);
     const state = required(stateOf(authorizeUrl), "authorize URL has no state");
     const waitMin = Number(opt("wait-min") ?? 10);
-    const take = await waitForCallback(state, (Number.isFinite(waitMin) ? waitMin : 10) * 60_000);
+    const take = await waitForCallback(state, key, (Number.isFinite(waitMin) ? waitMin : 10) * 60_000);
     const query = take.query ?? "";
     if (query === "") {
       await say(`${entry.name} 시간이 지나 연결을 마치지 못했어요. 다시 불러 주세요.`);
