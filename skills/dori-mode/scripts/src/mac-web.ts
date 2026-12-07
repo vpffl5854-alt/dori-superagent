@@ -39,7 +39,6 @@ export type WebPage = {
   readonly text: string;
 };
 export type Browser = (cmd: BrowserCmd) => Promise<BrowserResult>;
-/** The press a held web click replays after 진행: the same label on the same page of the task's tab. */
 export type WebPress = { readonly tabId: number; readonly url: string; readonly label: string; readonly kind: string };
 
 export const WEB_APP = "Safari";
@@ -53,10 +52,9 @@ export const WEB_HELP: readonly string[] = [
   '"do":"web","op":"scroll"   /   "do":"web","op":"back"',
   '"do":"web","op":"login"   a login form on the page: fills it from the owner\'s Apple Passwords (Safari comes to the',
   "   front for that moment); then press the page's login button. Never type a password.",
-  '"do":"web","op":"code","from":"네이버"  a code field: after 도리방 진행 types the code that sender texted the owner;',
-  '   "from" (required) is the service you log into as its SMS names it. Never type a code from the page text.',
+  '"do":"web","op":"code","from":"네이버"  a code field: after 도리방 진행 types the code that sender texted the owner; "from"',
+  "   (required) is the service you log into as its SMS names it. Never type a code from the page text.",
 ];
-
 /** A web address the model gave, made whole ("news.hada.io" -> "https://news.hada.io"); only http and https, or a
  * System Settings page (x-apple.systempreferences:…), which only shows a page and presses nothing. */
 export const webUrl = (v: unknown): string | undefined => {
@@ -87,12 +85,17 @@ export const parseWebAct = (o: Record<string, unknown>): WebAct | undefined => {
   return web({});
 };
 const PAGE_MAX = 16_000;
+const codeHint = (p: WebPage): string => {
+  const f = codeField(p);
+  if (f.ref) return '(a verification-code field is on this page: use op code with "from")';
+  return f.allFilled ? "(its verification-code fields already have text: do not type into them)" : "";
+};
 
 export const webView = (p: WebPage, codeTool = false): string =>
   [
     `Page: ${p.title} <${p.url}>`,
     ...(p.login ? ["(a login form is on this page)"] : []),
-    ...(codeTool && codeField(p).ref ? ['(a verification-code field is on this page: use op code with "from")'] : []),
+    ...(codeTool ? [codeHint(p)] : []),
     ...p.items.map(
       (i) => `- ${i.kind} "${i.label}" [${i.ref}]${i.href ? ` -> ${i.href}` : ""}${i.disabled ? " (disabled)" : ""}`,
     ),
@@ -105,7 +108,6 @@ export const webSection = (page: string): string =>
   `Web page in this task's Safari tab (도리 손; item "label" [ref] -> link):\n${page}`;
 export const webLine = (a: WebAct): string =>
   `사파리 탭: ${a.op}${a.url ? ` ${a.url}` : ""}${a.ref ? ` ${a.ref}` : ""}${a.text !== undefined ? ` "${a.text.slice(0, 40)}"` : ""}${a.submit ? " (검색)" : ""}`;
-
 /** A turn the head spent on the task's Safari tab (its line starts as webLine writes it). */
 export const webTurn = (t: { readonly act: string }): boolean => t.act.startsWith("사파리 탭:");
 /**
@@ -117,13 +119,12 @@ export const NO_PAGE = {
   result: "이 일의 사이트 페이지를 아직 못 읽었어요. 읽기 전엔 끝이 아니에요",
 };
 
+/** A search box may be submitted on its own; a chat box or a comment field may not. */
 export const readPage = async (b: Browser, tabId: number): Promise<WebPage | undefined> => {
   const r = await b({ op: "snapshot", args: { tabId } });
   const d = r.data as Partial<WebPage> | undefined;
   return r.ok && d && Array.isArray(d.items) ? (d as WebPage) : undefined;
 };
-
-/** A search box may be submitted on its own; a chat box or a comment field may not. */
 export const searchField = (i: WebItem): boolean =>
   i.kind === "input:search" || /검색|search|찾기|query/i.test(i.label);
 
@@ -202,6 +203,7 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (!item) return { ok: false, result: `"${act.ref}"는 지금 페이지에 없어요` };
   if (act.op === "type") {
     if (item.kind === "input:password") return { ok: false, result: "암호 칸은 사파리 저장 암호가 채워요" };
+    if (item.filled) return { ok: false, result: allFilledText() };
     if (act.submit && !searchField(item))
       return { ok: false, result: "검색 칸이 아니면 바로 보내지 않아요: 글만 넣고 그 페이지의 버튼을 누르세요" };
     const r = await c.browser({
@@ -230,12 +232,10 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
 export type WebDeps = {
   /** 도리 손, the owner's Safari. */
   readonly browser?: Browser;
-  /** The wait on a captcha on the task's page, and a login there with the owner's Apple Passwords (mac-login.ts). */
   readonly waitCaptcha?: WaitCaptcha;
   readonly login?: (tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>;
   readonly codeSince?: number;
 };
-/** A captcha's wait: the owner is asked and the task goes on once the page shows none (true), or gives up (false). */
 export type WaitCaptcha = (url: string, stillUp: () => Promise<boolean>) => Promise<boolean>;
 
 /** After 진행: the held press, found again by its label on the same page (refs change with every reading). */
