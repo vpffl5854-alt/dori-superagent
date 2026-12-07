@@ -9,6 +9,13 @@ OMO="$(ls -d "$HOME"/.omo/binary-runtime/*/omo 2>/dev/null | sort -V | tail -1)"
 [ -x "$OMO" ] || exit 0
 python3 - "$HOME_DIR" "$OMO" <<'PY'
 import glob, json, os, re, shlex, subprocess, sys
+
+# The shells src/runtime/foreground.ts accepts (SHELLS there): one list, so a pane revived as `-bash` or `dash` is not
+# skipped forever by a fourth-name whitelist. Keep in step when that file's list grows.
+SHELLS = {
+    "sh", "ash", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh",
+    "pwsh", "powershell", "busybox",
+}
 home, omo = sys.argv[1], sys.argv[2]
 cfg = json.load(open(os.path.join(home, "config.json")))
 chat = set(cfg.get("chatLanes", []))
@@ -40,9 +47,12 @@ for path in sorted(glob.glob(os.path.join(home, "lanes", "*.json"))):
     argv = fg.get("argv") or []
     # A bare interactive shell: argv[0] and, at most, login flags (`-l`, `-i`, `--login`). Anything else in argv is a
     # command it is running — `bash launch.sh`, `sh -c "… devin …"` — and `hc send` would type into that program.
+    # The name is normalized the way src/runtime/foreground.ts does (`-zsh` is a login zsh) and the shell list is that
+    # file's SHELLS: a pane revived as `-bash` or `dash` must not be skipped forever.
     rest = [str(a) for a in argv[1:]]
+    name = os.path.basename(str(fg.get("name") or "")).lstrip("-").lower()
     idle_shell = (
-        fg.get("name") in ("zsh", "bash", "sh", "fish")
+        name in SHELLS
         and all(a.startswith("-") for a in rest)
         and not any("omo" in a or "devin" in a for a in rest)
     )

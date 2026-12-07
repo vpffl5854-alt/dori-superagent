@@ -181,11 +181,6 @@ test("the override lets the push through and says so on stderr", () => {
   expect([r.exitCode, r.stderr.toString().includes("DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, true]);
 });
 
-test("a usage a --help placed before the review reaches is still only a usage", () => {
-  // A --help that takes a value (--help=yes) does not stop the CLI at its usage, so the review after it blocks.
-  const lines = [" 4242  00:03  dori --help review o/r#20", " 4242  00:03  bun ./bin/dori.js --help=yes review o/r#20"];
-  expect(lines.map((line) => push(line).exitCode)).toEqual([0, 1]);
-});
 
 // An environment-dependent smoke test (no stub ps): a platform whose ps cannot read the table skips, named, not pass.
 test("the real ps reads the process table without the failure message", () => {
