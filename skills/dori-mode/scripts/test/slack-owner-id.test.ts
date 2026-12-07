@@ -89,12 +89,19 @@ test("a bot-account id (B…) is refused at startup: bot posts are filtered befo
 });
 
 test("an id Slack issued without a digit (USLACKBOT) is still the owner", () => {
-  // The owner rule is a prefix, not a shape: requiring a digit here sent a working id down the warn-and-run path, which is
-  // the silent no-answer state this whole check exists to prevent.
   for (const raw of ["USLACKBOT", "WSLACKBOT"]) {
     const { result, said } = capture(raw);
     expect(result).toEqual({ kind: "owner", ownerId: raw });
     expect(said).toEqual([]);
+  }
+});
+
+test("a pasted placeholder is not an owner id: it takes the warn-and-run path, never a silent start", () => {
+  // Each of these starts with `U`, so a prefix-only rule started a receiver that answered nobody with no warning at all.
+  for (const raw of ["U-REPLACE-ME", "USER_ID_GOES_HERE", "U0ABC DEF", "U0ABC\nU0DEF"]) {
+    const { result, said } = capture(raw);
+    expect({ raw, result }).toEqual({ raw, result: { kind: "refuse", why: "malformed" } });
+    expect(said).toHaveLength(1);
   }
 });
 

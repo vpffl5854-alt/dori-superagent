@@ -24,17 +24,18 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
   !(self.selfAppId && (m.app_id === self.selfAppId || m.bot_profile?.app_id === self.selfAppId));
 
 /**
- * Slack ids, by what can be the owner. A member id starts `U`, or `W` on Enterprise Grid where the same person is one member
- * across the organisation — and its shape is not checked, because Slack has issued ids without digits (`USLACKBOT`); an id
- * under one of those prefixes is the owner whatever follows it, which is the original `^[UW][A-Z0-9]+$` rule. `A` (app),
- * `B` (bot), `T` (workspace/team) and `E` (enterprise) are object ids that never reach the owner comparison as a person's
- * message: a bot's post carries `bot_id`, so `slack-inbound` marks it `bot` and `slack-pass` drops it before the owner check.
+ * Slack ids, by what can be the owner. A member id matches `^[UW][A-Z0-9]+$`: `U`, or `W` on Enterprise Grid where the same
+ * person is one member across the organisation. That shape accepts ids without a digit (`USLACKBOT` is real) while still
+ * rejecting a pasted placeholder — `U-REPLACE-ME`, `U0ABC DEF`, the first line of a two-line paste — which would otherwise
+ * start a receiver that silently takes nothing. `A` (app), `B` (bot), `T` (workspace/team) and `E` (enterprise) are object ids
+ * that never reach the owner comparison as a person's message: a bot's post carries `bot_id`, so `slack-inbound` marks it
+ * `bot` and `slack-pass` drops it before the owner check.
  *
- * The digit in `slackObjectIdShape` only decides the *new* refusals: it keeps an uppercased word (`OWNER`) on the older
+ * The digit in `slackObjectIdShape` decides the *new* refusals only: it keeps an uppercased word (`OWNER`) on the older
  * warn-and-run path instead of a startup refusal it does not deserve.
  */
+const ownerIdShape = /^[UW][A-Z0-9]+$/;
 const slackObjectIdShape = /^[A-Z][A-Z0-9]*\d[A-Z0-9]*$/;
-const senderPrefixes: ReadonlySet<string> = new Set(["U", "W"]);
 const neverSenderPrefixes: ReadonlySet<string> = new Set(["A", "B", "T", "E"]);
 
 /** The ids a good `DORI_SLACK_OWNER_ID` looks like, named once so the warnings and the refusal cannot disagree. */
@@ -74,8 +75,8 @@ export type OwnerGate =
 export const ownerFrom = (raw: string | undefined): OwnerGate => {
   const id = raw?.trim() ?? "";
   const prefix = id.charAt(0);
-  // No shape check here: `U…`/`W…` is the owner whatever follows, including ids Slack issued without a digit (`USLACKBOT`).
-  if (id.length > 1 && senderPrefixes.has(prefix)) return { kind: "owner", ownerId: id };
+  // The original rule (`^[UW][A-Z0-9]+$`): any member id, with or without a digit; a placeholder falls through to the warning.
+  if (ownerIdShape.test(id)) return { kind: "owner", ownerId: id };
   // A Slack object id under a prefix that never reaches the owner compare from a person: the caller refuses to start.
   if (slackObjectIdShape.test(id) && neverSenderPrefixes.has(prefix)) return { kind: "not-user-id", prefix };
   // Everything left takes the older fail-closed path; the warning is chosen here so callers need no copy of it.
