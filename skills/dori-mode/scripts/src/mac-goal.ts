@@ -91,7 +91,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     ((await e.call("ax.snapshot", { target: id, opts: { all: true, maxNodes: 3000 } })).result as { text?: string })
       ?.text ?? "";
   const finish = async (ok: boolean, text: string, held = false): Promise<GoalResult> => {
-    if (ok && missed) await d.learnTip?.(missed, history).catch(() => undefined);
+    if (ok && missed && d.learnTip) await d.learnTip(missed, history).catch(() => undefined);
     const w = app ? findWindow(await windows(), app, title) : undefined;
     const after = d.photos && w ? await photo(e, w.id) : undefined;
     const apps = new Set(steps.map((s) => s.app));

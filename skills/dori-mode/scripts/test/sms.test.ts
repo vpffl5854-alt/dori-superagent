@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import type { BrowserCmd, BrowserResult } from "../src/browser-bridge.ts";
 import { codeField, fillCode, noSmsText } from "../src/mac-login.ts";
 import { doWeb, type WebPage, webView } from "../src/mac-web.ts";
-import { parseSince, type SmsHit, smsFetch, waitSms } from "../src/sms.ts";
+import { parseSince, type SmsHit, smsFetch, smsFetchOf, waitSms } from "../src/sms.ts";
 
 const hit = (o: Partial<SmsHit> = {}): SmsHit => ({
   t: Date.parse("2026-12-06T10:00:00Z"),
@@ -21,6 +21,7 @@ test("--since: 밀리초, ISO 시각, 분 수, -5m 를 받고 엉뚱한 글자�
   expect(parseSince("-1h", now)).toBe(now - 3_600_000);
   expect(parseSince("3", now)).toBe(now - 3 * 60_000);
   expect(parseSince(undefined, now)).toBe(now - 10 * 60_000);
+  expect(parseSince("1796595600", now)).toBe(1796595600000);
   expect(() => parseSince("어제 쯤", now)).toThrow();
 });
 
@@ -54,11 +55,26 @@ test("smsFetch: 허브 열쇠를 머리말로 보내고 since·from 을 그대�
     return new Response(JSON.stringify({ sms: hit({ code: null }) }), { status: 200 });
   }) as typeof fetch;
   try {
-    const got = await smsFetch(async () => "hub-secret")({ since: 1_795_964_800_000, from: "테스트" });
+    const got = await smsFetch(async () => ({ key: "hub-secret", api: "https://door.example/api" }))({
+      since: 1_795_964_800_000,
+      from: "테스트",
+    });
     expect(got?.code).toBeNull();
     expect(asked[0]).toContain("/api/hub/sms?since=1795964800000&from=");
     expect(asked[0]).toContain('"x-hub":"hub-secret"');
-    await expect(smsFetch(async () => undefined)({ since: 1 })).rejects.toThrow("허브 열쇠가 없어요");
+    const lookups: string[][] = [];
+    const saved = process.env["DORITALK_HUB_KEY"];
+    delete process.env["DORITALK_HUB_KEY"];
+    try {
+      const none = smsFetchOf(async (argv) => void lookups.push(argv));
+      await expect(none({ since: 1 })).rejects.toThrow("허브 열쇠가 없어요");
+      const once = smsFetchOf(async (argv) => (lookups.push(argv), "k"));
+      await once({ since: 1 });
+      await once({ since: 2 });
+      expect(lookups).toHaveLength(2);
+    } finally {
+      if (saved !== undefined) process.env["DORITALK_HUB_KEY"] = saved;
+    }
   } finally {
     globalThis.fetch = real;
   }
@@ -68,6 +84,8 @@ test("인증번호 칸: 이름이 인증·verification 류이고 글자 칸인 �
   const items = [
     { ref: "e1", kind: "input:search", label: "인증번호 검색" },
     { ref: "e2", kind: "input:text", label: "비밀번호" },
+    { ref: "e4", kind: "input:tel", label: "인증번호 받을 전화번호" },
+    { ref: "e5", kind: "input:text", label: "인증 메일 주소" },
     { ref: "e3", kind: "input:text", label: "인증번호 6자리" },
   ];
   expect(codeField({ items })).toBe("e3");
