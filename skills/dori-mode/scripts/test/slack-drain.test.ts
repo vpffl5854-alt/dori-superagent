@@ -154,15 +154,21 @@ const watch = async (stateDir: string, opts: { readonly minutes: number; readonl
   paneSession(join(stateDir, "sessions"));
   const run = { printed: [] as string[], logged: [] as string[], delivered: [] as string[], polls: [] as number[] };
   // A pane that takes the message and stays `working`: it never answers, so what it was handed stays owed.
+  // The pane is idle until the hand-over and working afterwards: that status change is what sendVerified reads as
+  // "delivered" (a pane that was already working answers "unconfirmed", which is a different, unassigned branch).
+  let handedOver = false;
   const rts = {
     for: () => ({
-      list: async () => [{ ref: { runtime: "hc", id: LEAD }, status: "working" as const }],
+      list: async () => [
+        { ref: { runtime: "hc", id: LEAD }, status: handedOver ? ("working" as const) : ("idle" as const) },
+      ],
       deliver: async (_ref: unknown, text: string) => {
         run.delivered.push(text);
+        handedOver = true;
         return { kind: "delivered" as const };
       },
       probe: async () => ({
-        status: "working" as const,
+        status: handedOver ? ("working" as const) : ("idle" as const),
         shellInFront: false,
         foreground: [{ name: "omo", argv: ["omo"], pid: 4242 }],
         cwd: CWD,
