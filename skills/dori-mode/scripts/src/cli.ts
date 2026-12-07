@@ -106,8 +106,7 @@ const USAGE = `dori <command> [options]
   browser serve | tabs | open --url U | go --url U | snapshot | text | click --ref eN | type --ref eN --text T [--submit] | scroll | back
                                        도리 손: the Safari extension hand in the owner's Safari (127.0.0.1 bridge)
   sms latest [--since T] [--from S] [--wait] [--wait-min N]
-                                       the newest verification SMS the owner's iPhone Shortcut sent to the doritalk Worker
-                                       (hub key from the keychain); --wait keeps asking, 1 minute by default
+                                       newest iPhone-Shortcut SMS on the doritalk Worker (hub key); --wait asks up to 1 min
   connect list | <service>             원격 MCP 연결: mcp.json 에 넣고, 도리방 [연결] 버튼 → 서비스 로그인·허용 →
                                        도리톡 Worker 콜백 → auth-complete → 도구가 올라왔는지 확인 (폰·맥 어디서든)
   mac selftest [--report] | serve      6×7 on Calculator; serve is the 맥손 tab (queue + daily self-test)
