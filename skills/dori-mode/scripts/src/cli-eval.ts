@@ -142,7 +142,8 @@ const evalCmd: Command = async ({ opt, values, config }) => {
 };
 
 /** The command line to run this same deploy again in the foreground: everything after the runtime, minus `--background`. */
-export const backgroundArgv = (argv: readonly string[]): string[] => argv.slice(1).filter((a) => a !== "--background");
+export const backgroundArgv = (argv: readonly string[]): string[] =>
+  argv.slice(1).filter((a) => a !== "--background" && a !== "--background=true");
 
 /** Runs this same deploy as its own session, detached from the caller: the lead pane stays free to answer the room
  * scenarios, and a restart of the caller's own service (the 도리방 listener) cannot take the deploy down with it. */
@@ -166,22 +167,26 @@ const startInBackground = (config: DoriConfig): void => {
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, "a");
   const args = backgroundArgv(process.argv);
+  let child: ReturnType<typeof Bun.spawn>;
   try {
+    // Only the spawn is guarded: a throw after the child is up is not a failure to start, and its exit code matters to
+    // the fixer (startDeploy).
     // From the state folder: the caller's folder (a closed lane's worktree) may already be gone.
-    const p = Bun.spawn([process.execPath, ...args], {
+    child = Bun.spawn([process.execPath, ...args], {
       stdio: ["ignore", fd, fd],
       detached: true,
       env: process.env,
       cwd: config.stateDir,
     });
-    p.unref();
-    console.log(
-      `DEPLOY_STARTED pid ${p.pid} (되돌림·확인 필요만 도리방으로, 나머지는 리드 받은편지함으로; 기록 ${log})`,
-    );
   } catch (e) {
     console.log(`DEPLOY_NOT_STARTED ${e instanceof Error ? e.message : String(e)}`);
     process.exitCode = 1;
+    return;
   }
+  child.unref();
+  console.log(
+    `DEPLOY_STARTED pid ${child.pid} (되돌림·확인 필요만 도리방으로, 나머지는 리드 받은편지함으로; 기록 ${log})`,
+  );
 };
 
 const deployCmd: Command = async ({ values, config }) => {
@@ -204,7 +209,7 @@ const deployCmd: Command = async ({ values, config }) => {
         install: () => installIn(c.liveRepo ?? fx.live),
         settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
         evaluate: () => runEval(realDeps(config), evalSettings(config), DEPLOY_SCENARIOS, SHARES_SAFARI),
-        tell: (text) => deployTell(config, text),
+        tell: (t) => deployTell(config, t),
         state: stateIn(config),
         // Tens of minutes per check; a lock left by a dead run is taken over after 2 hours.
         lock: () => takeLock(lockPath, Date.now(), 2 * 3_600_000),

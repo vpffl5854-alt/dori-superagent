@@ -12,8 +12,6 @@ import {
   deliverDeployTell,
   QUIET_MS,
   tellKey,
-  readTell,
-  viaLine,
   withoutMark,
 } from "../src/deploy-tell.ts";
 
@@ -144,12 +142,28 @@ test("the briefing reads the waiting deploys and clears them only once sent", ()
   expect(existsSync(path)).toBe(false);
 });
 
-test("a gate line names the outcome the command reports, and a package refusal keeps its mark", () => {
-  expect(viaLine("DEPLOY rolled-back aaaaaaa -> bbbbbbb")).toBe("rolled-back");
-  expect(viaLine("log\nDEPLOY deployed aaaaaaa -> bbbbbbb")).toBe("deployed");
-  expect(viaLine("no summary")).toBe("error");
-  expect(readTell("[pkg] [배포] …").kind).toBe("pkg");
-  expect(readTell("[배포] …").kind).toBe("error");
+test("the words the owner reads carry no bracket mark, but a package refusal that kept one is stripped", () => {
   expect(withoutMark("[pkg] [배포] 백업")).toBe("[배포] 백업");
   expect(withoutMark("[배포] 백업")).toBe("[배포] 백업");
+});
+
+test("a quiet hour is recorded only once the room actually sent, so a failed ring still rings next time", async () => {
+  const r = rig();
+  const flaky: DeployTellDeps = {
+    ...r.deps,
+    room: () => Promise.reject(new Error("telegram down")),
+  };
+  expect(await deliverDeployTell(flaky, out("rollback-failed"))).toEqual({ room: true, lead: true });
+  expect(r.disk()).toBeUndefined();
+  await deliverDeployTell(r.deps, out("rollback-failed"));
+  expect(r.room).toHaveLength(1);
+});
+
+test("the quiet record is outcome+commit with when the room last saw it, so a restart reads the hour back", async () => {
+  const r = rig();
+  await deliverDeployTell(r.deps, out("rolled-back", "e".repeat(40)));
+  const seen = JSON.parse(r.disk() ?? "{}") as Record<string, { at: number; text: string }>;
+  const entry = seen["rolled-back " + "e".repeat(40)];
+  expect(entry?.at).toBe(START);
+  expect(entry?.text).toContain("시험 실패");
 });
