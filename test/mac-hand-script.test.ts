@@ -27,7 +27,7 @@ const run = (fg?: string) => {
     for (const f of ["herdr-app", "hc"]) chmodSync(join(bin, f), 0o755);
   }
   const { MAC_HAND_CMD: _, ...env } = process.env;
-  const r = Bun.spawnSync(["/bin/bash", script], { env: { ...env, HOME: home } });
+  const r = Bun.spawnSync(["/bin/bash", script], { env: { ...env, HOME: home, LC_ALL: "C" } });
   return `${r.stdout}${r.stderr}`.split("\n").filter(Boolean);
 };
 
@@ -43,6 +43,13 @@ test("an empty 맥손 tab is refilled and both lines carry the time", () => {
   expect(lines).toHaveLength(2);
   for (const l of lines) expect(l).toMatch(stamp);
   expect(lines[0]).toContain("t75 에 맥손을 띄울게.");
+});
+
+test("another program in the 맥손 tab is left alone, and that is logged with the time", () => {
+  const lines = run("vim");
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(stamp);
+  expect(lines[0]).toContain("다른 프로그램(vim)이 돌고 있어서 건드리지 않을게.");
 });
 
 test("a missing herdr-app is reported with the time", () => {
