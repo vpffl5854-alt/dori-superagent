@@ -30,14 +30,19 @@ test("the keychain is read before the file, and the file is the fallback", () =>
   expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "linux"), dir)).toBe(`${FAKE}-file`);
 });
 
-test("a value goes to security -i as hex on stdin, never on a command line", () => {
+test("a value is written as arguments, so a secret longer than security -i's line length stores whole", () => {
   const stored: Record<string, string> = {};
   const security = fakeSecurity(stored);
   writeSecret(security, "cheapllm-key", FAKE);
   expect(stored["dori-cheapllm-key"]).toBe(FAKE);
-  expect(security.lines).toHaveLength(1);
-  expect(security.lines[0]).toContain(`-X ${Buffer.from(FAKE).toString("hex")}`);
-  expect(security.calls).toEqual([]);
+  expect(security.calls).toHaveLength(1);
+  expect(security.calls[0]).toContain(`-X ${Buffer.from(FAKE).toString("hex")}`);
+  // security -i cuts its input at about a kilobyte and runs the tail as a command: on 2026-12-07 a 2 KB RSA key
+  // failed to migrate with `unknown command "5657..."`. The CLI form has no such limit.
+  const big = JSON.stringify({ priv: "M".repeat(2034) });
+  writeSecret(security, "mac-password.key", big);
+  expect(stored["dori-mac-password.key"]).toBe(big);
+  expect(security.lines).toEqual([]);
   expect(hasSecret(security, "cheapllm-key")).toBe(true);
   expect(hasSecret(security, "nope")).toBe(false);
   expect(() => writeSecret(security, "empty", "")).toThrow();

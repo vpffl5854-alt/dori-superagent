@@ -200,14 +200,24 @@ export const writeSecretOnce = (path: string, value: string): boolean => {
 const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export const writeSecret = (security: Security, name: string, value: string): void => {
-  // The name lands unquoted on a `security -i` line: only letters, digits, dot, dash and underscore can go there.
   if (!SECRET_NAME.test(name)) throw new Error("a secret name is 1-64 letters, digits, dot, dash or underscore");
   if (!value) throw new Error(`a secret cannot be empty (${name})`);
   const hex = Buffer.from(value, "utf8").toString("hex");
+  // As arguments, not a `security -i` line: that reader cuts its input at about a kilobyte and then runs the rest as a
+  // command, so a long secret (an RSA key is 2 KB of hex) failed with `unknown command "5657..."` on 2026-12-07.
   // -T names the reader the item trusts: every dori read goes through this same `security`, so none of them prompts.
-  const r = security.script(
-    `add-generic-password -U -a ${ACCOUNT} -s ${SERVICE_PREFIX}${name} -T ${SECURITY_BIN} -X ${hex}\n`,
-  );
+  const r = security.call([
+    "add-generic-password",
+    "-U",
+    "-a",
+    ACCOUNT,
+    "-s",
+    `${SERVICE_PREFIX}${name}`,
+    "-T",
+    SECURITY_BIN,
+    "-X",
+    hex,
+  ]);
   if (r.code !== 0) throw new Error(`security could not store ${SERVICE_PREFIX}${name}: ${r.err.trim().slice(0, 160)}`);
 };
 

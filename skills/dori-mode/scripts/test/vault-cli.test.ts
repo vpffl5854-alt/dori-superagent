@@ -21,12 +21,17 @@ const log = (line) => fs.appendFileSync(path.join(home, "calls.log"), line + "\n
 if (args[0] === "-i") {
   const line = fs.readFileSync(0, "utf8").split("\n")[0];
   log("script " + line);
-  if (process.env.FAKE_SYS_FAIL) { console.error("security: SecKeychainItemCreateFromContent: write failed"); process.exit(1); }
-  const m = /^add-generic-password -U -a (\S+) -s (\S+) -T \/usr\/bin\/security -X ([0-9a-f]*)$/.exec(line);
-  if (m && !process.env.FAKE_SYS_DROP) { const d = load(); d[m[2]] = { acct: m[1], value: Buffer.from(m[3], "hex").toString("utf8") }; save(d); }
-  process.exit(0);
+  process.exit(1);
 }
 log("call " + args.join(" "));
+if (args[0] === "add-generic-password") {
+  // The value comes as hex on the command line (no security -i line length), so a long secret stores whole.
+  if (process.env.FAKE_SYS_FAIL) { console.error("security: SecKeychainItemCreateFromContent: write failed"); process.exit(1); }
+  const s = args[args.indexOf("-s") + 1];
+  const a = args[args.indexOf("-a") + 1];
+  if (!process.env.FAKE_SYS_DROP) { const d = load(); d[s] = { acct: a, value: Buffer.from(args[args.indexOf("-X") + 1] || "", "hex").toString("utf8") }; save(d); }
+  process.exit(0);
+}
 const svce = args[args.indexOf("-s") + 1];
 const acct = args[args.indexOf("-a") + 1];
 if (args[0] === "find-generic-password") {
@@ -160,7 +165,7 @@ test("set writes the keychain and get reads it back; a name that could reach a c
   expect(set.out).toBe("VAULT_SET dori-cheapllm-key\n");
   expect(r.stored()).toEqual({ "dori-cheapllm-key": FAKE });
   const calls = readFileSync(join(r.sys, "calls.log"), "utf8");
-  expect(calls).toContain("script add-generic-password -U -a dori -s dori-cheapllm-key -T /usr/bin/security -X ");
+  expect(calls).toContain("call add-generic-password -U -a dori -s dori-cheapllm-key -T /usr/bin/security -X ");
   expect(calls).not.toContain(FAKE);
   expect((await r.vault(["get", "cheapllm-key"])).out).toBe(`${FAKE}\n`);
 

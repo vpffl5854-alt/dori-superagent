@@ -11,6 +11,12 @@ export const fakeSecurity = (
     calls,
     call: (args) => {
       calls.push(args.join(" "));
+      if (args[0] === "add-generic-password") {
+        // The value arrives as hex on the command line: no line length, so a 2 KB RSA key stores whole (2026-12-07).
+        const hex = args[args.indexOf("-X") + 1] ?? "";
+        stored[args[args.indexOf("-s") + 1] ?? ""] = Buffer.from(hex, "hex").toString("utf8");
+        return { code: 0, out: "", err: "" } as Ran;
+      }
       if (args[0] === "find-generic-password") {
         const service = args[args.indexOf("-s") + 1] ?? "";
         const value = stored[service];
@@ -29,10 +35,7 @@ export const fakeSecurity = (
     },
     script: (text) => {
       lines.push(text);
-      const add = text.match(/add-generic-password -U -a dori -s (\S+) -T \/usr\/bin\/security -X ([0-9a-f]*)/);
-      if (!add) return { code: 1, out: "", err: "bad line" } as Ran;
-      stored[add[1] ?? ""] = Buffer.from(add[2] ?? "", "hex").toString("utf8");
-      return { code: 0, out: "", err: "" } as Ran;
+      return { code: 1, out: "", err: "writing through security -i is not used" } as Ran;
     },
   };
 };
