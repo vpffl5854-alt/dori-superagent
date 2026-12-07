@@ -44,6 +44,10 @@ const ownerIdShape = /^[UW][A-Z0-9]+$/;
 const slackObjectIdShape = /^[A-Z][A-Z0-9]*\d[A-Z0-9]*$/;
 const neverSenderPrefixes: ReadonlySet<string> = new Set(["A", "B", "C", "D", "E", "G", "S", "T"]);
 
+/** Slack's own bot account. Its id matches the owner shape, but every post it writes carries `bot_id` and is dropped before
+ * the owner comparison, so an owner set to it would receive nothing — worth recognising by name rather than starting quiet. */
+const KNOWN_BOT_ACCOUNT_IDS: ReadonlySet<string> = new Set(["USLACKBOT"]);
+
 /** The ids a good `DORI_SLACK_OWNER_ID` looks like, named once so the warnings and the refusal cannot disagree. */
 const OWNER_ID_HINT = "U… id, or W… on Enterprise Grid";
 
@@ -83,6 +87,16 @@ export const ownerFrom = (raw: string | undefined): OwnerGate => {
   const id = raw?.trim() ?? "";
   const prefix = id.charAt(0);
   // The original rule (`^[UW][A-Z0-9]+$`): any member id, with or without a digit; a placeholder falls through to the warning.
+  if (ownerIdShape.test(id) && KNOWN_BOT_ACCOUNT_IDS.has(id.toUpperCase())) {
+    // Accepted as an id, but it can never receive: say so instead of starting a receiver that answers nobody.
+    console.log(
+      `WARN DORI_SLACK_OWNER_ID names a bot account (${id}): its posts are filtered before the owner comparison, so it receives nothing — use your own ${OWNER_ID_HINT}`.slice(
+        0,
+        300,
+      ),
+    );
+    return { kind: "owner", ownerId: id };
+  }
   if (ownerIdShape.test(id)) return { kind: "owner", ownerId: id };
   // A Slack object id under a prefix that never reaches the owner compare from a person: the caller refuses to start.
   if (slackObjectIdShape.test(id) && neverSenderPrefixes.has(prefix)) return { kind: "not-user-id", prefix };

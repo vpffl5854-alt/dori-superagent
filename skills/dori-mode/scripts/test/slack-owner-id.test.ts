@@ -101,12 +101,19 @@ test("a bot-account id (B…) is refused at startup: bot posts are filtered befo
   expect(said).toEqual([]);
 });
 
-test("an id Slack issued without a digit (USLACKBOT) parses as the owner, though a bot account's posts are filtered later", () => {
-  for (const raw of ["USLACKBOT", "WSLACKBOT"]) {
-    const { result, said } = capture(raw);
-    expect(result).toEqual({ kind: "owner", ownerId: raw });
-    expect(said).toEqual([]);
-  }
+test("an id Slack issued without a digit (USLACKBOT) parses as the owner and says out loud that it receives nothing", () => {
+  const { result, said } = capture("USLACKBOT");
+  expect(result).toEqual({ kind: "owner", ownerId: "USLACKBOT" });
+  // Accepted, but bot posts are filtered before the owner comparison: starting quietly is the silent no-answer state.
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain("bot account");
+  expect(said[0]).toContain("receives nothing");
+});
+
+test("a Grid member id without a digit (WSLACKBOT) is the owner, silently", () => {
+  const { result, said } = capture("WSLACKBOT");
+  expect(result).toEqual({ kind: "owner", ownerId: "WSLACKBOT" });
+  expect(said).toEqual([]);
 });
 
 test("a pasted placeholder is not an owner id: it takes the warn-and-run path, never a silent start", () => {

@@ -36,6 +36,9 @@ const invokeInbound = async (stateDir: string, ownerId: string) => {
       "inbound",
       "slack",
     ],
+    // 4s, not Bun's default: the child cannot exit before the reply loop's own 1.5s sleep timer fires (measured 1.58s
+    // per run), so this leaves ~2.4s for the pass on a loaded runner. A per-test timeout argument is what the ratchet's
+    // no-flake-masking rule forbids, so the bound lives here, at the wait itself.
     { timeoutMs: 4_000 },
   );
   const calls = existsSync(log)
