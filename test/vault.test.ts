@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  cachedVault,
   type Ran,
   type Security,
   hasSecret,
@@ -152,4 +153,27 @@ test("a keychain that holds the item but will not hand it over is never read as 
 test("DORI_VAULT=off, 0, false or no keeps reads to the files", () => {
   for (const v of ["off", "OFF", "0", "false", "no"]) expect(vaultOff({ DORI_VAULT: v })).toBe(true);
   for (const v of ["", "on", undefined]) expect(vaultOff({ DORI_VAULT: v })).toBe(false);
+});
+
+test("a found value is kept for the ttl, a miss is asked again, and a rotated value shows after the ttl", () => {
+  let t = 0;
+  const stored: Record<string, string> = { "dori-a": "one" };
+  const security = fakeSecurity(stored);
+  const vault = cachedVault(keychainVault(security, "darwin"), 60_000, () => t);
+  expect(vault.get("dori-a")).toBe("one");
+  stored["dori-a"] = "two";
+  t = 59_000;
+  expect(vault.get("dori-a")).toBe("one");
+  t = 60_000;
+  expect(vault.get("dori-a")).toBe("two");
+  expect(vault.get("dori-b")).toBeUndefined();
+  stored["dori-b"] = "late";
+  expect(vault.get("dori-b")).toBe("late");
+  expect(security.calls.filter((c) => c.includes("dori-a"))).toHaveLength(2);
+});
+
+test("a name that could break the security -i line is refused before anything is sent", () => {
+  const security = fakeSecurity();
+  for (const bad of ["a b", "a\nb", "-x", "", "a;b"]) expect(() => writeSecret(security, bad, FAKE)).toThrow();
+  expect(security.lines).toEqual([]);
 });

@@ -77,8 +77,30 @@ export const parseFindPassword = (out: string): string | undefined => {
 const unescapeC = (s: string): string =>
   s.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
 
-const defaultVault = (): Vault =>
-  vaultOff(process.env) || process.platform !== "darwin" ? { get: () => undefined } : keychainVault(realSecurity);
+/**
+ * A vault that keeps each value it found for `ttlMs`, so a loop asking for the same token several times a tick spawns
+ * `security` once; a miss or a failure is never kept, and a rotated value is picked up within `ttlMs`.
+ */
+export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Date.now): Vault => {
+  const kept = new Map<string, { value: string; at: number }>();
+  return {
+    get: (service) => {
+      const hit = kept.get(service);
+      if (hit && now() - hit.at < ttlMs) return hit.value;
+      const value = vault.get(service);
+      if (value === undefined) kept.delete(service);
+      else kept.set(service, { value, at: now() });
+      return value;
+    },
+  };
+};
+
+let processVault: Vault | undefined;
+const defaultVault = (): Vault => {
+  if (vaultOff(process.env) || process.platform !== "darwin") return { get: () => undefined };
+  processVault ??= cachedVault(keychainVault(realSecurity), 60_000);
+  return processVault;
+};
 
 const readFile = (path: string): string | undefined => {
   try {
@@ -114,7 +136,11 @@ export const readSecretValue = (
 };
 
 /** `security add-generic-password -U` for `dori-<name>`, the value only as hex on `security -i`'s stdin. */
+const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
 export const writeSecret = (security: Security, name: string, value: string): void => {
+  // The name lands unquoted on a `security -i` line: only letters, digits, dot, dash and underscore can go there.
+  if (!SECRET_NAME.test(name)) throw new Error("a secret name is 1-64 letters, digits, dot, dash or underscore");
   if (!value) throw new Error(`a secret cannot be empty (${name})`);
   const hex = Buffer.from(value, "utf8").toString("hex");
   const r = security.script(`add-generic-password -U -a ${ACCOUNT} -s ${SERVICE_PREFIX}${name} -X ${hex}\n`);

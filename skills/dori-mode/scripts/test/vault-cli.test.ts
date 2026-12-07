@@ -21,6 +21,7 @@ const log = (line) => fs.appendFileSync(path.join(home, "calls.log"), line + "\n
 if (args[0] === "-i") {
   const line = fs.readFileSync(0, "utf8").split("\n")[0];
   log("script " + line);
+  if (process.env.FAKE_SYS_FAIL) { console.error("security: SecKeychainItemCreateFromContent: write failed"); process.exit(1); }
   const m = /^add-generic-password -U -a (\S+) -s (\S+) -X ([0-9a-f]*)$/.exec(line);
   if (m && !process.env.FAKE_SYS_DROP) { const d = load(); d[m[2]] = { acct: m[1], value: Buffer.from(m[3], "hex").toString("utf8") }; save(d); }
   process.exit(0);
@@ -73,7 +74,15 @@ const rig = () => {
     const db = JSON.parse(readFileSync(file, "utf8")) as Record<string, { value: string }>;
     return Object.fromEntries(Object.entries(db).map(([k, v]) => [k, v.value]));
   };
-  return { home, secrets, sys, vault, stored };
+  const put = (service: string, value: string): void =>
+    writeFileSync(
+      join(sys, "db.json"),
+      JSON.stringify({
+        ...JSON.parse(existsSync(join(sys, "db.json")) ? readFileSync(join(sys, "db.json"), "utf8") : "{}"),
+        [service]: { acct: "dori", value },
+      }),
+    );
+  return { home, secrets, sys, vault, stored, put };
 };
 
 test("migrate --dry-run names what it would move and moves nothing; migrate stores, then renames to .bak-vault", async () => {
@@ -194,6 +203,42 @@ test("migrate refuses a secrets directory that is not the vault's own", async ()
   const done = await r.vault(["migrate"], [`DORI_VAULT_DIR=${join(r.home, "elsewhere")}`]);
   expect(done.code).toBe(1);
   expect(done.err).toContain("is not the vault's directory");
+  expect(existsSync(join(r.secrets, "cheapllm-key"))).toBe(true);
+  expect(r.stored()).toEqual({});
+});
+
+test("a value already in the keychain is only renamed; a different one is never overwritten", async () => {
+  const r = rig();
+  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
+  writeFileSync(join(r.secrets, "browser-hand.token"), `${FAKE}-old`);
+  r.put("dori-cheapllm-key", FAKE);
+  r.put("dori-browser-hand.token", `${FAKE}-new`);
+
+  const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
+  expect(dry.out).toContain("VAULT_WOULD_RENAME cheapllm-key\talready in the keychain with this value");
+  expect(dry.out).toContain("VAULT_CONFLICT browser-hand.token\tthe keychain holds a different value");
+  expect(dry.out).toContain("VAULT_DRY_RUN 1 of 2 would move");
+
+  const done = await r.vault(["migrate", "--outside", "/nonexistent"]);
+  expect(done.code).toBe(0);
+  expect(done.out).toContain("VAULT_ALREADY cheapllm-key");
+  expect(done.out).toContain("VAULT_MIGRATED 1 of 2");
+  expect(done.out).not.toContain(FAKE);
+  expect(existsSync(join(r.secrets, "cheapllm-key.bak-vault"))).toBe(true);
+  expect(readFileSync(join(r.secrets, "browser-hand.token"), "utf8")).toBe(`${FAKE}-old`);
+  expect(r.stored()["dori-browser-hand.token"]).toBe(`${FAKE}-new`);
+  expect(readFileSync(join(r.sys, "calls.log"), "utf8")).not.toContain("script ");
+});
+
+test("a store security refuses fails the command and leaves the file in place", async () => {
+  const r = rig();
+  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
+  const set = await r.vault(["set", "cheapllm-key", "--value", FAKE], ["FAKE_SYS_FAIL=1"]);
+  expect(set.code).not.toBe(0);
+  expect(set.err).toContain("security could not store dori-cheapllm-key");
+  expect(set.err).not.toContain(FAKE);
+  const done = await r.vault(["migrate", "--outside", "/nonexistent"], ["FAKE_SYS_FAIL=1"]);
+  expect(done.code).not.toBe(0);
   expect(existsSync(join(r.secrets, "cheapllm-key"))).toBe(true);
   expect(r.stored()).toEqual({});
 });

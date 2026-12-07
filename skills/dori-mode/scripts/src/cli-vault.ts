@@ -3,7 +3,6 @@ import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   type Security,
-  hasSecret,
   keychainVault,
   readSecretValue,
   realSecurity,
@@ -71,8 +70,10 @@ export const outsideReaders = (dirs: readonly string[]): Record<string, string[]
 export type Plan = {
   readonly name: string;
   readonly path: string;
-  readonly action: "store" | "keep" | "stay" | "empty" | "locked";
+  readonly action: "store" | "same" | "conflict" | "keep" | "stay" | "empty" | "locked";
   readonly readers: readonly string[];
+  /** The file's trimmed text as planned (store and same only): what goes in, and what must still be there to move. */
+  readonly value?: string;
 };
 
 /** The file's trimmed text, or undefined when this user may not read it (a token locked to mode 000 on purpose). */
@@ -84,39 +85,62 @@ const readable = (path: string): string | undefined => {
   }
 };
 
-/** What migrate would do with each file of `dir`: keep (--keep), stay (read outside the repo), locked, empty, or store. */
-export const migratePlan = (dir: string, outside: Record<string, string[]>, keep: readonly string[]): Plan[] =>
-  vaultFiles(dir).map((name) => {
+/**
+ * What migrate would do with each file of `dir`: keep (--keep), stay (read outside the repo), locked, empty, store (not
+ * in the keychain yet), same (the keychain already holds this value) or conflict (it holds another; nothing is overwritten).
+ */
+export const migratePlan = (
+  dir: string,
+  outside: Record<string, string[]>,
+  keep: readonly string[],
+  inKeychain: (name: string) => string | undefined,
+): Plan[] =>
+  vaultFiles(dir).map((name): Plan => {
     const path = join(dir, name);
     const readers = outside[name] ?? [];
     if (keep.includes(name)) return { name, path, action: "keep", readers };
     if (readers.length) return { name, path, action: "stay", readers };
     const value = readable(path);
-    const action = value === undefined ? "locked" : value ? "store" : "empty";
-    return { name, path, action, readers };
+    if (value === undefined) return { name, path, action: "locked", readers };
+    if (!value) return { name, path, action: "empty", readers };
+    const held = inKeychain(name);
+    const action = held === undefined ? "store" : held === value ? "same" : "conflict";
+    return { name, path, action, readers, value };
   });
 
-/** Stores one file's value, reads it back from the keychain, and only then renames the file to `.bak-vault`. */
+export const moves = (p: Plan): boolean => p.action === "store" || p.action === "same";
+
+/**
+ * Moves one planned file: stores it (store), reads the keychain back, and only when it holds the planned value renames
+ * the file to `.bak-vault`. A file that changed since the plan is left in place.
+ */
 export const migrateOne = (security: Security, p: Plan): string => {
-  const value = readFileSync(p.path, "utf8").trim();
-  const known = hasSecret(security, p.name) ? " (already in keychain, overwritten)" : "";
-  writeSecret(security, p.name, value);
+  const value = p.value ?? "";
+  if (readable(p.path) !== value) return die(`${p.path} changed since the plan; left in place, run migrate again`);
+  if (p.action === "store") writeSecret(security, p.name, value);
   if (keychainVault(security, "darwin").get(`dori-${p.name}`) !== value)
     return die(`dori-${p.name} did not read back as stored; ${p.path} left in place`);
   renameSync(p.path, `${p.path}.bak-vault`);
-  return `VAULT_STORED ${p.name}\t${value.length} chars${known}\t${p.path}.bak-vault`;
+  const word = p.action === "store" ? "VAULT_STORED" : "VAULT_ALREADY";
+  return `${word} ${p.name}\t${value.length} chars\t${p.path}.bak-vault`;
 };
 
-export const describePlan = (security: Security, p: Plan): string => {
+export const describePlan = (p: Plan): string => {
   if (p.action === "keep") return `VAULT_KEEP ${p.name}\t--keep`;
   if (p.action === "stay") return `VAULT_STAY ${p.name}\tread by ${p.readers.join(", ")}`;
   if (p.action === "empty") return `VAULT_EMPTY ${p.name}\tleft in place`;
   if (p.action === "locked") return `VAULT_LOCKED ${p.name}\tnot readable, left in place`;
-  const known = hasSecret(security, p.name) ? " (already in keychain, overwritten)" : "";
-  return `VAULT_WOULD_STORE ${p.name}\t${readFileSync(p.path, "utf8").trim().length} chars${known}`;
+  if (p.action === "conflict")
+    return `VAULT_CONFLICT ${p.name}\tthe keychain holds a different value; nothing overwritten, file left in place`;
+  if (p.action === "same") return `VAULT_WOULD_RENAME ${p.name}\talready in the keychain with this value`;
+  return `VAULT_WOULD_STORE ${p.name}\t${(p.value ?? "").length} chars`;
 };
 
-const DEFAULT_OUTSIDE = (stateDir: string): string[] => [join(dirname(stateDir), "bin")];
+/** Where scripts that open `secrets/<name>` themselves live: the harness's bin and this repo's ops recipes. */
+const DEFAULT_OUTSIDE = (stateDir: string): string[] => [
+  join(dirname(stateDir), "bin"),
+  join(import.meta.dir, "../../../../ops/recipes"),
+];
 
 export const runVault = async (cli: {
   readonly positionals: readonly string[];
@@ -163,11 +187,12 @@ export const runVault = async (cli: {
         .map((p) => p.trim())
         .filter(Boolean) ?? DEFAULT_OUTSIDE(cli.config.stateDir),
     );
-    const plan = migratePlan(dir, outside, (cli.opt("keep") ?? "").split(",").filter(Boolean));
+    const keychain = keychainVault(security, "darwin");
+    const keep = (cli.opt("keep") ?? "").split(",").filter(Boolean);
+    const plan = migratePlan(dir, outside, keep, (name) => keychain.get(`dori-${name}`));
     const dryRun = cli.values["dry-run"] === true;
-    for (const p of plan)
-      console.log(dryRun || p.action !== "store" ? describePlan(security, p) : migrateOne(security, p));
-    const stored = plan.filter((p) => p.action === "store").length;
+    for (const p of plan) console.log(dryRun || !moves(p) ? describePlan(p) : migrateOne(security, p));
+    const stored = plan.filter(moves).length;
     console.log(
       dryRun ? `VAULT_DRY_RUN ${stored} of ${plan.length} would move` : `VAULT_MIGRATED ${stored} of ${plan.length}`,
     );
