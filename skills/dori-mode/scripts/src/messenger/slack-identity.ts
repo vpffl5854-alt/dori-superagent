@@ -68,7 +68,8 @@ export const ownerIdRefusal = (prefix: string): string =>
  * receiver that matches nobody, which is the silent failure this type exists to prevent. Anything else (a pasted token, a
  * placeholder such as `OWNER`) is tagged `refuse`: one warning, receiver keeps running, takes nothing, and the value is never
  * echoed — a mistyped token must not reach the lead pane's transcript, and the operator can paste the right id in and restart.
- * `refuse.why` chooses which warning is printed (`unset` when the variable is blank), and nothing else depends on it.
+ * `refuse.why` records which case it was, so a caller or a test can tell a blank variable from a malformed one; the warning
+ * itself is printed inside `ownerFrom`, not by whoever reads the gate.
  *
  * The gate is a union rather than a bag of optional flags so a caller cannot read `ownerId` and miss the refusal: every
  * consumer has to name the case it handles.

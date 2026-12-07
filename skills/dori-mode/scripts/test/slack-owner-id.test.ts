@@ -18,6 +18,19 @@ import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
 
 const CWD = "/tmp/dori-test-workspace";
 
+/** Prefixes the gate must refuse, one sample id each. The parser test and the receiver test both read this list, so a prefix
+ * added to one side cannot silently skip the other. */
+const REFUSED_PREFIXES = [
+  ["A0AB12CD3", "A"],
+  ["B0AB12CD3", "B"],
+  ["C0AB12CD3", "C"],
+  ["D0AB12CD3", "D"],
+  ["E0AB12CD3", "E"],
+  ["G0AB12CD3", "G"],
+  ["S0AB12CD3", "S"],
+  ["T0AB12CD3", "T"],
+] as const;
+
 const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "slack-owner-id-"));
   try {
@@ -105,17 +118,8 @@ test("a pasted placeholder is not an owner id: it takes the warn-and-run path, n
   }
 });
 
-test("a prefix that never reaches the owner compare (A… app, B… bot, C… channel, D… DM, E… enterprise, G… group DM, S… user group, T… workspace) is refused at startup", () => {
-  for (const [raw, prefix] of [
-    ["A0AB12CD3", "A"],
-    ["B0AB12CD3", "B"],
-    ["C0AB12CD3", "C"],
-    ["D0AB12CD3", "D"],
-    ["E0AB12CD3", "E"],
-    ["G0AB12CD3", "G"],
-    ["S0AB12CD3", "S"],
-    ["T0AB12CD3", "T"],
-  ] as const) {
+test("every refused prefix is refused by the parser", () => {
+  for (const [raw, prefix] of REFUSED_PREFIXES) {
     const { result, said } = capture(raw);
     expect(result).toEqual({ kind: "not-user-id", prefix });
     // Refused without echoing the value, and without a warning that would let the receiver keep running and take nothing.
@@ -134,15 +138,7 @@ test("an uppercased word given a digit is still not a Slack object id of a refus
 });
 
 test("a non-member id stops the receiver before it takes a single message", async () => {
-  for (const [raw, prefix] of [
-    ["A0AB12CD3", "A"],
-    ["B0AB12CD3", "B"],
-    ["C0AB12CD3", "C"],
-    ["D0AB12CD3", "D"],
-    ["G0AB12CD3", "G"],
-    ["S0AB12CD3", "S"],
-    ["T0AB12CD3", "T"],
-  ] as const) {
+  for (const [raw, prefix] of REFUSED_PREFIXES) {
     // One-shot (`minutes = 0`): the call runs at most one pass and returns, so a regression cannot hang here — without the
     // guard it reaches the HTTP stub and both assertions below go red, with no stop hook or sleep race to arrange.
     let requests = 0;

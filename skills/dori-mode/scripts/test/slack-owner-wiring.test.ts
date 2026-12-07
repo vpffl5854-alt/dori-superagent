@@ -36,7 +36,7 @@ const invokeInbound = async (stateDir: string, ownerId: string) => {
       "inbound",
       "slack",
     ],
-    { timeoutMs: 20_000 },
+    { timeoutMs: 4_000 },
   );
   const calls = existsSync(log)
     ? readFileSync(log, "utf8")
