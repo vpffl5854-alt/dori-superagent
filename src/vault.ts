@@ -95,10 +95,13 @@ export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Dat
   };
 };
 
+/** A keychain to ask: the Mac's, or a `security` on PATH that stands in for it (the CLI tests on a Linux runner). */
+const keychainAvailable = (): boolean => process.platform === "darwin" || Bun.which("security") !== null;
+
 let processVault: Vault | undefined;
 const defaultVault = (): Vault => {
-  if (vaultOff(process.env) || process.platform !== "darwin") return { get: () => undefined };
-  processVault ??= cachedVault(keychainVault(realSecurity), 60_000);
+  if (vaultOff(process.env) || !keychainAvailable()) return { get: () => undefined };
+  processVault ??= cachedVault(keychainVault(realSecurity, "darwin"), 60_000);
   return processVault;
 };
 
