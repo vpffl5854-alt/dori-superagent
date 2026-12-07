@@ -19,7 +19,7 @@ import { macGoal } from "./mac-brain.ts";
 import { parseConsentPress, recordDecision } from "./mac-consent.ts";
 import { keepSealed, parseSealed } from "./mac-password.ts";
 import { decidePending, enqueue, markSolved, newId, stopPath } from "./mac-jobs.ts";
-import { staleIphone } from "./iphone-approve.ts";
+import { decideIphone, parseIphonePress } from "./iphone-approve.ts";
 import { type DorichatConfig, dorichatBot } from "./dorichat-bot.ts";
 import type { Telegram } from "./messenger/telegram.ts";
 import { decideFix, startDeploy } from "./cli-fixer-decide.ts";
@@ -111,6 +111,17 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       }
       return;
     }
+    const ip = parseIphonePress(cq.data);
+    if (ip) {
+      const r = decideIphone(config, ip.id, ip.go);
+      const text =
+        r === "decided"
+          ? `${ip.id}: ${ip.go ? "진행 — 아이폰 손이 할게요" : "버렸어요"}`
+          : `${ip.id}: ${r === "stale" ? "시간이 지나 거절됐어요" : "이미 처리했어요"}`;
+      await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text });
+      if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
+      return void console.log(`DORICHAT_IPHONE ${ip.go ? "go" : "drop"} ${ip.id} ${r ?? "none"}`);
+    }
     const mp = parseMacPress(cq.data);
     if (mp?.action === "solved") {
       markSolved(config, mp.id);
@@ -118,18 +129,12 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return void console.log(`DORICHAT_MAC solved ${mp.id}`);
     }
-    if (mp && staleIphone(config, mp.id)) {
-      await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: `${mp.id}: 시간이 지나 거절됐어요` });
-      if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      return void console.log(`DORICHAT_MAC stale ${mp.id}`);
-    }
     if (mp) {
-      const held = decidePending(config, mp.id, mp.action === "go");
-      const ok = held !== undefined;
-      const text = !held
+      const ok = decidePending(config, mp.id, mp.action === "go");
+      const text = !ok
         ? `${mp.id}: 이미 처리했어요`
         : mp.action === "go"
-          ? `${mp.id}: 진행 — ${held === "iphone" ? "아이폰 손" : "맥손"}이 할게요`
+          ? `${mp.id}: 진행 — 맥손이 할게요`
           : `${mp.id}: 버렸어요`;
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);

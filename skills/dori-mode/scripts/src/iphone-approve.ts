@@ -1,16 +1,40 @@
 /**
  * The approval the iPhone hand (agent_iphone, ~/Desktop/아빠/devin/iphone-control) waits on before a pay, transfer,
- * delete, post, message send or settings change: the hold is written where 맥손's are (`state/mac/pending`), 도리방
- * gets the phone's screen (when given) and [진행]/[버리기], and the listener (cli-dorichat.ts → decidePending) writes
- * the owner's answer to `state/mac/decided/<id>`. Only 진행 is a yes; 버리기, ten minutes without a press, 멈춰 and
+ * delete, post, message send or settings change: the hold goes to `state/iphone/pending`, 도리방 gets the phone's
+ * screen (when given) and [진행]/[버리기] (`ip:go|drop:<id>`), and the listener (cli-dorichat.ts → decideIphone)
+ * writes the owner's answer to `state/iphone/decided/<id>`. The holds are kept apart from 맥손's on purpose: nothing
+ * but the owner's press in 도리방 (no `mac approve`, no other command) can answer one. Only 진행 is a yes; 버리기, ten minutes without a press, 멈춰 and
  * any failure on the way are all a no, so nothing goes ahead without the owner.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, sep } from "node:path";
+import { extname, join, sep } from "node:path";
 import type { DoriConfig } from "./config.ts";
-import { macCallback } from "./mac.ts";
-import { isStopped, macDir, newId } from "./mac-jobs.ts";
+import { isStopped, newId } from "./mac-jobs.ts";
+
+const iphoneDir = (config: DoriConfig, ...parts: string[]): string => {
+  const dir = join(config.stateDir, "iphone");
+  mkdirSync(join(dir, "pending"), { recursive: true });
+  mkdirSync(join(dir, "decided"), { recursive: true });
+  return join(dir, ...parts);
+};
+export const iphonePending = (config: DoriConfig): string => iphoneDir(config, "pending");
+export const iphoneDecided = (config: DoriConfig): string => iphoneDir(config, "decided");
+
+export const iphoneCallback = (go: boolean, id: string): string => `ip:${go ? "go" : "drop"}:${id}`;
+export const parseIphonePress = (data: string | undefined): { go: boolean; id: string } | undefined => {
+  const m = /^ip:(go|drop):([A-Za-z0-9-]+)$/.exec(data ?? "");
+  return m?.[1] && m[2] ? { go: m[1] === "go", id: m[2] } : undefined;
+};
 
 export type IphoneAsk = { readonly kind: string; readonly target: string; readonly shot?: string };
 export type ApproveDeps = {
@@ -80,36 +104,31 @@ const withdraw = async (pending: string, decided: string, sleep: (ms: number) =>
 
 /** How long a hold stays good: the ten-minute wait and a minute's slack; anything older belongs to a dead waiter. */
 const HOLD_MS = 660_000;
-const isIphoneHold = (path: string): boolean => {
-  try {
-    return "iphone" in (JSON.parse(readFileSync(path, "utf8")) as object);
-  } catch {
-    return false;
-  }
-};
 const old = (path: string, now: number): boolean => now - statSync(path).mtimeMs > HOLD_MS;
 
 /**
- * A press on a hold whose waiter is gone (killed before it could withdraw): the hold is removed and the press is
- * not a yes. The listener asks this before decidePending, so 도리방 never hears "아이폰 손이 할게요" for nobody.
+ * The owner's press in 도리방: the hold is claimed (removed) and the answer written for the waiter. A hold older than
+ * its life belongs to a waiter that was killed: it is removed and the press is not a yes ("stale").
  */
-export const staleIphone = (config: DoriConfig, id: string, now = Date.now()): boolean => {
-  const path = macDir(config, "pending", `${id}.json`);
-  if (!existsSync(path) || !isIphoneHold(path) || !old(path, now)) return false;
-  rmSync(path, { force: true });
-  return true;
+export const decideIphone = (
+  config: DoriConfig,
+  id: string,
+  go: boolean,
+  now = Date.now(),
+): "decided" | "stale" | undefined => {
+  const path = iphoneDir(config, "pending", `${id}.json`);
+  if (!existsSync(path)) return undefined;
+  const stale = old(path, now);
+  rmSync(path);
+  if (stale) return "stale";
+  writeFileSync(iphoneDir(config, "decided", id), go ? "go" : "drop");
+  return "decided";
 };
 
-/** Leftovers of dead waiters (iPhone holds and answers older than a hold's life) go before a new hold is made. */
+/** Leftovers of dead waiters (holds and answers older than a hold's life) go before a new hold is made. */
 export const pruneIphone = (config: DoriConfig, now = Date.now()): void => {
-  for (const f of readdirSync(macDir(config, "pending"))) {
-    const path = macDir(config, "pending", f);
-    if (isIphoneHold(path) && old(path, now)) rmSync(path, { force: true });
-  }
-  for (const f of readdirSync(macDir(config, "decided"))) {
-    const path = macDir(config, "decided", f);
-    if (old(path, now)) rmSync(path, { force: true });
-  }
+  for (const dir of [iphonePending(config), iphoneDecided(config)])
+    for (const f of readdirSync(dir)) if (old(join(dir, f), now)) rmSync(join(dir, f), { force: true });
 };
 
 /** Asks 도리방 and waits; true only when the owner pressed 진행. */
@@ -124,8 +143,8 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   const tickMs = d.tickMs ?? 2_000;
   pruneIphone(config);
   const id = newId();
-  const pending = macDir(config, "pending", `${id}.json`);
-  const decided = macDir(config, "decided", id);
+  const pending = iphoneDir(config, "pending", `${id}.json`);
+  const decided = iphoneDir(config, "decided", id);
   writeFileSync(pending, JSON.stringify({ id, iphone: { kind: a.kind, target: a.target } }));
   let messageId: number | undefined;
   let why = "시간이 지나서";
@@ -137,8 +156,8 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
     messageId = await d.say(iphoneText(id, a, Math.round(waitMs / 60_000)), {
       inline_keyboard: [
         [
-          { text: "진행", callback_data: macCallback("go", id) },
-          { text: "버리기", callback_data: macCallback("drop", id) },
+          { text: "진행", callback_data: iphoneCallback(true, id) },
+          { text: "버리기", callback_data: iphoneCallback(false, id) },
         ],
       ],
     });

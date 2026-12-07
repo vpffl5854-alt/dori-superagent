@@ -26,8 +26,8 @@ test("a task with a send/delete/pay step is held for 도리방, and runs nowhere
   expect(pending).toBeDefined();
   expect(dequeue(c)).toBeUndefined();
   const id = (pending ?? "").replace(/\.json$/, "");
-  expect(decidePending(c, id, true)).toBe("mac");
-  expect(decidePending(c, id, true)).toBeUndefined();
+  expect(decidePending(c, id, true)).toBe(true);
+  expect(decidePending(c, id, true)).toBe(false);
   expect(steps(dequeue(c))).toEqual(["받는 사람", "보내기"]);
   expect(dequeue(c)).toBeUndefined();
 });
@@ -36,7 +36,7 @@ test("버리기 drops a held task; outside Herdr a safe task queues for 맥손, 
   const c = cfg();
   await submit(c, { app: "메일", steps: ["삭제"] }, false, false, {});
   const id = (readdirSync(macDir(c, "pending"))[0] ?? "").replace(/\.json$/, "");
-  expect(decidePending(c, id, false)).toBe("mac");
+  expect(decidePending(c, id, false)).toBe(true);
   expect(existsSync(macDir(c, "pending", `${id}.json`))).toBe(false);
   expect(dequeue(c)).toBeUndefined();
   expect(await submit(c, { app: "계산기", steps: ["1"] }, false, false, {})).toBe("queued");

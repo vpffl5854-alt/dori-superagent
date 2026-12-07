@@ -48,7 +48,6 @@ export const macDir = (config: DoriConfig, ...parts: string[]): string => {
   mkdirSync(join(dir, "queue"), { recursive: true });
   mkdirSync(join(dir, "pending"), { recursive: true });
   mkdirSync(join(dir, "consent"), { recursive: true });
-  mkdirSync(join(dir, "decided"), { recursive: true });
   return join(dir, ...parts);
 };
 export const stopPath = (config: DoriConfig): string => macDir(config, "stop");
@@ -177,21 +176,14 @@ export const submit = async (
   return { result: await runAndReport(config, { id, task, send }) };
 };
 
-/**
- * The owner pressed 진행 (or 버리기) on a hold: a Mac task goes to 맥손's queue or is dropped; an iPhone hold
- * (iphone-approve.ts) gets the answer its waiting command reads. Undefined when nothing was held under that id.
- */
-export const decidePending = (config: DoriConfig, id: string, go: boolean): "mac" | "iphone" | undefined => {
+/** The owner pressed 진행 (or 버리기) on a held task: it goes to 맥손's queue, or is dropped. */
+export const decidePending = (config: DoriConfig, id: string, go: boolean): boolean => {
   const path = macDir(config, "pending", `${id}.json`);
-  if (!existsSync(path)) return undefined;
-  const job = JSON.parse(readFileSync(path, "utf8")) as Job | { readonly iphone: unknown };
+  if (!existsSync(path)) return false;
+  const job = JSON.parse(readFileSync(path, "utf8")) as Job;
   rmSync(path);
-  if ("iphone" in job) {
-    writeFileSync(macDir(config, "decided", id), go ? "go" : "drop");
-    return "iphone";
-  }
   if (go) enqueue(config, job);
-  return "mac";
+  return true;
 };
 
 type Say = (text: string, markup?: unknown) => Promise<void>;
