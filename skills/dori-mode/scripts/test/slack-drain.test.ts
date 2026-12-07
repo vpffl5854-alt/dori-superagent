@@ -167,6 +167,8 @@ const watch = async (stateDir: string, opts: { readonly minutes: number; readonl
         handedOver = true;
         return { kind: "delivered" as const };
       },
+      // agentStatus reads the listed status and only probes on a miss. This fake always lists the pane, so the shape
+      // here is the fallback the production code would take, not a path these tests exercise.
       probe: async () => ({
         status: handedOver ? ("working" as const) : ("idle" as const),
         shellInFront: false,
