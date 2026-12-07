@@ -65,7 +65,7 @@ const writeDecided = (config: DoriConfig, d: Record<string, string>): void =>
   writeFileSync(decidedPath(config), JSON.stringify(d));
 
 const act = async (config: DoriConfig, p: Press): Promise<boolean> => {
-  const h = (config as { harness?: readonly string[] }).harness ?? ["dori"];
+  const h = harnessOf(config);
   const lead = leadText(p);
   // The backlog status follows the press: approve leaves the question queue and the loop may start it, drop retires it.
   // 보류 has no backlog command by design; a hold is a pause with no deadline, and the loop leaves the item as it is.
@@ -152,7 +152,13 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
     // a drop for drop; a hold has no backlog status to set.
     const decided = readDecided(config);
     if (decided[p.id]) {
-      if (p.action !== "hold" && p.action === decided[p.id]) await act(config, p).catch(() => false);
+      if (p.action !== "hold" && p.action === decided[p.id]) {
+        const again = await act(config, p).catch((e) => {
+          console.log(`DORICHAT_REPRESS ${p.action} ${p.id} error=${String(e).slice(0, 200)}`);
+          return false;
+        });
+        if (!again) console.log(`DORICHAT_REPRESS ${p.action} ${p.id} ok=false`);
+      }
       return void (await tg.call("answerCallbackQuery", {
         callback_query_id: cq.id,
         text: `${p.id}: 이미 처리했어요 (${decided[p.id]})`,

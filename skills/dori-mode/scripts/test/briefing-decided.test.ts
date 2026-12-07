@@ -12,7 +12,7 @@ import { fakeClock } from "./fakes.ts";
 
 const world = (
   items: Record<string, { status?: string; title?: string; decision?: string }>,
-  decided: string[] = [],
+  decided: (string | [string, string])[] = [],
 ) => {
   const home = mkdtempSync(join(tmpdir(), "briefing-decided-"));
   const stateDir = join(home, "state");
@@ -20,10 +20,8 @@ const world = (
   mkdirSync(stateDir, { recursive: true });
   for (const [id, b] of Object.entries(items))
     writeFileSync(join(home, "backlog", `${id}.json`), JSON.stringify({ id, title: id, status: "open", ...b }));
-  writeFileSync(
-    join(stateDir, "dorichat-decided.json"),
-    JSON.stringify(Object.fromEntries(decided.map((d) => [d, "go"]))),
-  );
+  const record = decided.map((d) => (typeof d === "string" ? [d, "go"] : d));
+  writeFileSync(join(stateDir, "dorichat-decided.json"), JSON.stringify(Object.fromEntries(record)));
   return { home, stateDir };
 };
 
@@ -32,12 +30,13 @@ test("an item the owner already pressed on is not a button again, whatever its b
     {
       "pressed-open": { title: "hunt-bun-1: oven-sh/bun#1" },
       "pressed-dropped": { status: "dropped", title: "pressed-dropped" },
+      "pressed-hold": { title: "pressed-hold" },
       "never-pressed": { title: "hunt-bun-2: oven-sh/bun#2" },
       "raised-question": { title: "pick-db", decision: "postgres or sqlite?" },
       "weird id": { title: "cannot be a button" },
       "pressed-approved": { status: "approved", title: "pressed-approved" },
     },
-    ["pressed-open", "pressed-dropped", "pressed-approved"].map((id) => id),
+    ["pressed-open", "pressed-dropped", "pressed-approved", ["pressed-hold", "hold"]],
   );
   expect(pendingBacklog(home, stateDir)).toEqual([
     { id: "raised-question", label: "raised-question" },
@@ -45,18 +44,19 @@ test("an item the owner already pressed on is not a button again, whatever its b
   ]);
 });
 
-test("approved, running and any pressed item are the waiting line; a pressing with no backlog file is kept by id", () => {
+test("the waiting line is approved work, a press not yet marked approved, and an id whose file is gone; a hold or a lane is not", () => {
   const { home, stateDir } = world(
     {
       approved: { status: "approved", title: "fix-a" },
       running: { status: "running", title: "fix-b" },
       "pressed-but-not-yet-approved": { title: "fix-c" },
-      open: { title: "fix-d" },
-      done: { status: "done", title: "fix-e" },
+      "held-but-open": { title: "fix-d" },
+      open: { title: "fix-e" },
+      done: { status: "done", title: "fix-f" },
     },
-    ["pressed-but-not-yet-approved", "gone-item"],
+    ["pressed-but-not-yet-approved", "gone-item", ["held-but-open", "hold"], ["held-and-gone", "hold"]],
   );
-  expect(approvedItems(home, stateDir).sort()).toEqual(["fix-a", "fix-b", "fix-c", "gone-item"]);
+  expect(approvedItems(home, stateDir).sort()).toEqual(["fix-a", "fix-c", "gone-item"]);
 });
 
 test("the briefing names only undecided questions and says the approved ones in one line", async () => {

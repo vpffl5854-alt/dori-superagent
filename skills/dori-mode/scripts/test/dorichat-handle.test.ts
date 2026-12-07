@@ -154,7 +154,7 @@ const recordingDori = (home: string, results: Record<string, number> = {}) => {
   writeFileSync(
     stub,
     `#!/bin/sh\nprintf '[%s]\\n' "$*" >> ${JSON.stringify(record)}\ncase "$1 $2" in\n${Object.entries(results)
-      .map(([k, v]) => `  ${JSON.stringify(k)}) exit ${v} ;;`)
+      .map(([k, v]) => `  [${k}]) exit ${v} ;;`)
       .join("\n")}\nesac\nexit 0\n`,
     { mode: 0o755 },
   );
@@ -163,10 +163,10 @@ const recordingDori = (home: string, results: Record<string, number> = {}) => {
   return { bin: stub, calls };
 };
 
-test("a go press moves the backlog item to approved and tells the lead the same press only once", async () => {
+test("a go press moves the backlog item to approved and a second tab of the same row retries the status", async () => {
   const { home, config } = world();
   const dori = recordingDori(home);
-  (config as { harness?: string[] }).harness = [dori.bin];
+  (config as unknown as { incidents: { harness: string[] } }).incidents.harness = [dori.bin];
   const press = approvalPress("go");
   {
     const first = realTelegramRecording(() => ok(true));
@@ -176,26 +176,28 @@ test("a go press moves the backlog item to approved and tells the lead the same 
 
     const again = realTelegramRecording(() => ok(true));
     await quietly(() => handle(config, again.tg, cfg, press));
-    // The same row tapped again (before the listener cleared it): the lead is not told a second time.
     expect(dori.calls()).toHaveLength(2);
     expect(dori.calls()[1]).toBe(`backlog approve ${KEY}`);
     expect(again.methods()).toEqual(["answerCallbackQuery"]);
   }
 });
 
-test("a drop press retires the backlog item, and a press whose approve failed is neither recorded nor given up on", async () => {
+test("a drop press retires the backlog item", async () => {
   const { home, config } = world();
-  const dori = recordingDori(home, { [`backlog drop ${KEY}`]: 1, [`backlog approve ${KEY}`]: 1 });
-  (config as { harness?: string[] }).harness = [dori.bin];
+  const dori = recordingDori(home);
+  (config as unknown as { incidents: { harness: string[] } }).incidents.harness = [dori.bin];
   await quietly(() => handle(config, realTelegramRecording(() => ok(true)).tg, cfg, approvalPress("drop")));
+  expect(dori.calls()).toEqual([`backlog drop ${KEY} --text 도리방 버튼으로 버림`]);
   expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "drop" });
+});
 
-  // The same row tapped again: the status it sets fails, so the press is retried (not filed as answered) and
-  // nothing is written that would hide it from the morning buttons.
-  await quietly(() => handle(config, realTelegramRecording(() => ok(true)).tg, cfg, approvalPress("drop")));
-  expect(dori.calls()).toEqual([
-    `backlog drop ${KEY} --text 도리방 버튼으로 버림`,
-    `backlog drop ${KEY} --text 도리방 버튼으로 버림`,
-  ]);
-  expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "drop" });
+test("a press whose status failed is not filed as answered, so the next briefing asks it again", async () => {
+  const { home, config } = world();
+  const dori = recordingDori(home, { [`backlog approve ${KEY}`]: 1 });
+  (config as unknown as { incidents: { harness: string[] } }).incidents.harness = [dori.bin];
+  const rec = realTelegramRecording(() => ok(true));
+  await quietly(() => handle(config, rec.tg, cfg, approvalPress("go")));
+  expect(dori.calls()).toEqual([`backlog approve ${KEY}`]);
+  expect(existsSync(join(home, "state", "dorichat-decided.json"))).toBe(false);
+  expect(rec.methods()).toEqual(["answerCallbackQuery"]);
 });

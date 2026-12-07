@@ -2,7 +2,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-const items = (home: string): { id: string; b: { status?: string; title?: string; decision?: string } }[] => {
+type Row = { id: string; b: { status?: string; title?: string; decision?: string } };
+
+const items = (home: string): Row[] => {
   const dir = join(home, "backlog");
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
@@ -16,14 +18,16 @@ const items = (home: string): { id: string; b: { status?: string; title?: string
     });
 };
 
-/** The press record: which IDs the owner already answered with a button (cli-dorichat.ts decides, not decides again). */
-const pressed = (stateDir: string): Set<string> => {
+/** The press record: which IDs the owner answered with a button, and with what (cli-dorichat.ts). */
+const pressed = (stateDir: string): Record<string, string> => {
   try {
-    return new Set(Object.keys(JSON.parse(readFileSync(join(stateDir, "dorichat-decided.json"), "utf8"))));
+    const d = JSON.parse(readFileSync(join(stateDir, "dorichat-decided.json"), "utf8"));
+    return Object.fromEntries(Object.entries(d).filter(([, v]) => typeof v === "string")) as Record<string, string>;
   } catch {
-    return new Set();
+    return {};
   }
 };
+const agreed = (record: Record<string, string>, id: string): boolean => record[id] === "go";
 
 /** A backlog id from dorichat-decided.json; anything else could never be a button (dorichat.ts ID). */
 const DECIDED_ID = /^[A-Za-z0-9._-]+$/;
@@ -34,13 +38,13 @@ const buttonLabel = (o: { id: string; title: string }): string => /#\d+/.exec(o.
 export type Pending = { readonly id: string; readonly label: string };
 
 /**
- * The items still waiting for the owner's yes. An id in dorichat-decided.json is not asked again whatever its backlog
+ * The items still waiting for the owner's yes. An open id the owner pressed on is not asked again whatever its backlog
  * status says: the press survives a drop, a merge or a reopen, and the pressing was the answer.
  */
 export const pendingBacklog = (home: string, stateDir: string): Pending[] => {
-  const asked = pressed(stateDir);
+  const record = pressed(stateDir);
   return items(home)
-    .filter(({ id, b }) => b.status === "open" && !asked.has(id) && DECIDED_ID.test(id))
+    .filter(({ id, b }) => b.status === "open" && !record[id] && DECIDED_ID.test(id))
     .map(({ id, b }) => ({ id, label: buttonLabel({ id, title: b.title ?? "" }) }));
 };
 
@@ -49,15 +53,18 @@ export const pendingQuestion = (home: string, id: string): string | undefined =>
   items(home).find((i) => i.id === id)?.b.decision;
 
 /**
- * Approved and not started: the loop marks a pressed item approved (src/backlog.ts backlogApprove) and opens it as a
- * lane when there is a free lane; the briefing lists these instead of asking again. A press lands before the loop
- * rewrites the status, so an open item already pressed on counts too; one whose backlog file is gone is listed by id.
+ * Started on the owner's yes but not yet a lane: the loop marks a pressed item approved (src/backlog.ts
+ * backlogApprove) and opens it when a lane is free, so these are said in one line instead of asked again. A press
+ * lands before the loop rewrites the status, so an open item pressed on counts too; one whose backlog file is gone is
+ * listed by id. A hold is the owner's answer to wait and is not a yes.
  */
 export const approvedItems = (home: string, stateDir: string): string[] => {
-  const asked = pressed(stateDir);
-  const inBacklog = new Set(items(home).map((i) => i.id));
-  const waiting = items(home)
-    .filter(({ id, b }) => b.status === "approved" || b.status === "running" || (b.status === "open" && asked.has(id)))
+  const record = pressed(stateDir);
+  const rows = items(home);
+  const inBacklog = new Set(rows.map((r) => r.id));
+  const waiting = rows
+    .filter(({ id, b }) => b.status === "approved" || (b.status === "open" && agreed(record, id)))
     .map(({ id, b }) => b.title ?? id);
-  return [...new Set([...[...asked].filter((id) => DECIDED_ID.test(id) && !inBacklog.has(id)), ...waiting])];
+  const gone = Object.keys(record).filter((id) => agreed(record, id) && DECIDED_ID.test(id) && !inBacklog.has(id));
+  return [...new Set([...gone, ...waiting])];
 };

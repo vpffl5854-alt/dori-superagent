@@ -26,6 +26,7 @@ describe("hourly loop", () => {
     expect(lead.received.filter((m) => m.startsWith("[START"))).toHaveLength(2);
     const loopMsg = lead.received.find((m) => m.startsWith("[LOOP"))!;
     expect(loopMsg).toContain("lanes 2/3");
+    expect(loopMsg).toContain("items open 2 (decide 0) approved 0 running 2");
     expect(loopMsg).toContain("started: urgent (p1); old-five (p5)");
     expect(d.store.runs()).toHaveLength(1);
     expect(d.store.lastRun()!.at).toBe(run.at);

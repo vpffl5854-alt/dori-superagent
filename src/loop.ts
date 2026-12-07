@@ -167,7 +167,7 @@ export function summary(run: LoopRun): string {
   const s = run.status!;
   const lines = [
     `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${s.adhoc.length ? ` (not from backlog: ${s.adhoc.join(", ")})` : ""}` +
-      ` | items open ${s.items.open} (decide ${s.items.decide}) running ${s.items.running}` +
+      ` | items open ${s.items.open} (decide ${s.items.decide}) approved ${s.items.approved} running ${s.items.running}` +
       ` | load ${s.host.load1.toFixed(1)}/${s.host.cores} mem-free ${s.host.memFreePct}%`,
   ];
   for (const k of ["synced", "findings", "started", "held"] as const)
