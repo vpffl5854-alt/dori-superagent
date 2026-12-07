@@ -6,7 +6,8 @@
  * its stdin. Nothing here prints a value: errors name the service and the path.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
 /** The generic password's service prefix and account, fixed so every reader looks in the same place. */
 export const SERVICE_PREFIX = "dori-";
@@ -39,13 +40,26 @@ export type Vault = {
 };
 
 export const vaultOff = (env: Readonly<Record<string, string | undefined>>): boolean =>
-  (env["DORI_VAULT"] ?? "").trim().toLowerCase() === "off";
+  ["off", "0", "false", "no"].includes((env["DORI_VAULT"] ?? "").trim().toLowerCase());
+
+/**
+ * The one secrets directory whose files the keychain stands in for (`DORI_VAULT_DIR`, else `~/.dori-superagent/secrets`).
+ * Another directory (another space's copy on the same Mac) is read from its files only, so two homes never share a value.
+ */
+export const vaultDir = (env: Readonly<Record<string, string | undefined>> = process.env): string =>
+  resolve(env["DORI_VAULT_DIR"] || join(homedir(), ".dori-superagent", "secrets"));
+
+/** `security`'s exit code for an item that is not in the keychain; any other failure is a keychain that would not answer. */
+export const ITEM_NOT_FOUND = 44;
 
 export const keychainVault = (security: Security, platform: string = process.platform): Vault => ({
   get: (service) => {
     if (platform !== "darwin") return undefined;
     const r = security.call(["find-generic-password", "-a", ACCOUNT, "-s", service, "-g"]);
-    return r.code === 0 ? parseFindPassword(r.err) : undefined;
+    if (r.code === ITEM_NOT_FOUND) return undefined;
+    const value = r.code === 0 ? parseFindPassword(r.err) : undefined;
+    if (value === undefined) throw new Error(`the keychain did not hand over ${service} (security exit ${r.code})`);
+    return value;
   },
 });
 
@@ -66,18 +80,37 @@ const unescapeC = (s: string): string =>
 const defaultVault = (): Vault =>
   vaultOff(process.env) || process.platform !== "darwin" ? { get: () => undefined } : keychainVault(realSecurity);
 
-/**
- * The secret named `name` in `dir`: the keychain's `dori-<name>` first, else the file `dir/<name>` read as text
- * (trimmed), else undefined. `vault` is injectable for tests.
- */
-export const readSecretValue = (dir: string, name: string, vault: Vault = defaultVault()): string | undefined => {
-  const stored = vault.get(`${SERVICE_PREFIX}${name}`);
-  if (stored !== undefined) return stored || undefined;
+const readFile = (path: string): string | undefined => {
   try {
-    return readFileSync(join(dir, name), "utf8").trim() || undefined;
+    return readFileSync(path, "utf8").trim() || undefined;
   } catch {
     return undefined;
   }
+};
+
+/**
+ * The secret named `name` in `dir`: the keychain's `dori-<name>` first (only for the vault's own directory), else the
+ * file `dir/<name>` read as text (trimmed), else undefined. A keychain that holds the item but will not hand it over
+ * falls back to the file, and throws when there is no file: a caller must never take that for "absent" and mint a new
+ * key or token in its place. `vault` and `home` are injectable for tests.
+ */
+export const readSecretValue = (
+  dir: string,
+  name: string,
+  vault: Vault = defaultVault(),
+  home: string = vaultDir(),
+): string | undefined => {
+  const file = join(dir, name);
+  if (resolve(dir) !== resolve(home)) return readFile(file);
+  let stored: string | undefined;
+  try {
+    stored = vault.get(`${SERVICE_PREFIX}${name}`);
+  } catch (e) {
+    const fallback = readFile(file);
+    if (fallback !== undefined) return fallback;
+    throw e;
+  }
+  return stored !== undefined ? stored || undefined : readFile(file);
 };
 
 /** `security add-generic-password -U` for `dori-<name>`, the value only as hex on `security -i`'s stdin. */

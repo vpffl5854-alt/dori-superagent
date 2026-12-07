@@ -1,12 +1,14 @@
 /** dori vault get|set|list|migrate: the Mac keychain as dori's one place for secrets (src/vault.ts). */
 import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   type Security,
   hasSecret,
+  keychainVault,
   readSecretValue,
   realSecurity,
   vaultFiles,
+  vaultDir,
   vaultNames,
   writeSecret,
 } from "../../../../src/vault.ts";
@@ -94,10 +96,13 @@ export const migratePlan = (dir: string, outside: Record<string, string[]>, keep
     return { name, path, action, readers };
   });
 
+/** Stores one file's value, reads it back from the keychain, and only then renames the file to `.bak-vault`. */
 export const migrateOne = (security: Security, p: Plan): string => {
   const value = readFileSync(p.path, "utf8").trim();
   const known = hasSecret(security, p.name) ? " (already in keychain, overwritten)" : "";
   writeSecret(security, p.name, value);
+  if (keychainVault(security, "darwin").get(`dori-${p.name}`) !== value)
+    return die(`dori-${p.name} did not read back as stored; ${p.path} left in place`);
   renameSync(p.path, `${p.path}.bak-vault`);
   return `VAULT_STORED ${p.name}\t${value.length} chars${known}\t${p.path}.bak-vault`;
 };
@@ -149,6 +154,8 @@ export const runVault = async (cli: {
   }
   if (sub === "migrate") {
     if (!existsSync(dir)) return die(`no secrets directory at ${dir}`);
+    if (resolve(dir) !== vaultDir())
+      return die(`${dir} is not the vault's directory (${vaultDir()}; DORI_VAULT_DIR changes it), nothing moved`);
     const outside = outsideReaders(
       cli
         .opt("outside")

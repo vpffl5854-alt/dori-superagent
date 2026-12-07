@@ -11,7 +11,9 @@ import {
   keychainVault,
   parseFindPassword,
   readSecretValue,
+  vaultDir,
   vaultFiles,
+  vaultOff,
   vaultNames,
   writeSecret,
 } from "../src/vault.ts";
@@ -58,11 +60,13 @@ const fakeSecurity = (
 test("the keychain is read before the file, and the file is the fallback", () => {
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
   writeFileSync(join(dir, "discord-token"), `${FAKE}-file\n`);
-  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(), "darwin"))).toBe(`${FAKE}-file`);
+  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(), "darwin"), dir)).toBe(`${FAKE}-file`);
   const stored = { "dori-discord-token": "from-keychain" };
-  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "darwin"))).toBe("from-keychain");
-  expect(readSecretValue(dir, "missing", keychainVault(fakeSecurity(), "darwin"))).toBeUndefined();
-  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "linux"))).toBe(`${FAKE}-file`);
+  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "darwin"), dir)).toBe(
+    "from-keychain",
+  );
+  expect(readSecretValue(dir, "missing", keychainVault(fakeSecurity(), "darwin"), dir)).toBeUndefined();
+  expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "linux"), dir)).toBe(`${FAKE}-file`);
 });
 
 test("a value goes to security -i as hex on stdin, never on a command line", () => {
@@ -119,4 +123,33 @@ test("migrate sees regular files only, never a backup or a half-written temp", (
     if (name !== "nested") writeFileSync(join(dir, name), "x");
   expect(vaultFiles(dir)).toEqual(["b-key", "youtube-token.json"]);
   expect(vaultFiles(join(dir, "absent"))).toEqual([]);
+});
+
+test("only the vault's own directory asks the keychain; another home's copy reads its own file", () => {
+  const home = mkdtempSync(join(tmpdir(), "vault-home-"));
+  const far = mkdtempSync(join(tmpdir(), "vault-far-"));
+  writeFileSync(join(far, "discord-token"), `${FAKE}-far`);
+  const security = fakeSecurity({ "dori-discord-token": "default-home-value" });
+  expect(readSecretValue(far, "discord-token", keychainVault(security, "darwin"), home)).toBe(`${FAKE}-far`);
+  expect(security.calls).toEqual([]);
+  expect(readSecretValue(home, "discord-token", keychainVault(security, "darwin"), home)).toBe("default-home-value");
+  expect(vaultDir({ DORI_VAULT_DIR: far })).toBe(far);
+});
+
+test("a keychain that holds the item but will not hand it over is never read as absent", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  const denied: Security = {
+    call: () => ({ code: 51, out: "", err: "User interaction is not allowed." }),
+    script: () => ({ code: 0, out: "", err: "" }),
+  };
+  expect(() => readSecretValue(dir, "mac-password.key", keychainVault(denied, "darwin"), dir)).toThrow(
+    "the keychain did not hand over dori-mac-password.key (security exit 51)",
+  );
+  writeFileSync(join(dir, "mac-password.key"), `${FAKE}-file`);
+  expect(readSecretValue(dir, "mac-password.key", keychainVault(denied, "darwin"), dir)).toBe(`${FAKE}-file`);
+});
+
+test("DORI_VAULT=off, 0, false or no keeps reads to the files", () => {
+  for (const v of ["off", "OFF", "0", "false", "no"]) expect(vaultOff({ DORI_VAULT: v })).toBe(true);
+  for (const v of ["", "on", undefined]) expect(vaultOff({ DORI_VAULT: v })).toBe(false);
 });

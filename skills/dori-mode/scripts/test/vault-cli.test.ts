@@ -22,7 +22,7 @@ if (args[0] === "-i") {
   const line = fs.readFileSync(0, "utf8").split("\n")[0];
   log("script " + line);
   const m = /^add-generic-password -U -a (\S+) -s (\S+) -X ([0-9a-f]*)$/.exec(line);
-  if (m) { const d = load(); d[m[2]] = { acct: m[1], value: Buffer.from(m[3], "hex").toString("utf8") }; save(d); }
+  if (m && !process.env.FAKE_SYS_DROP) { const d = load(); d[m[2]] = { acct: m[1], value: Buffer.from(m[3], "hex").toString("utf8") }; save(d); }
   process.exit(0);
 }
 log("call " + args.join(" "));
@@ -59,10 +59,14 @@ const rig = () => {
     `FAKE_SYS_HOME=${sys}`,
     `DORI_CONFIG=${join(home, "config.json")}`,
     `DORI_HOME=${home}`,
+    `DORI_VAULT_DIR=${secrets}`,
     "DORI_VAULT=",
   ];
-  const vault = async (args: string[]) =>
-    run(["env", ...env, process.execPath, cli, "vault", ...args], { timeoutMs: 20_000, preserveOutput: true });
+  const vault = async (args: string[], extra: string[] = []) =>
+    run(["env", ...env, ...extra, process.execPath, cli, "vault", ...args], {
+      timeoutMs: 20_000,
+      preserveOutput: true,
+    });
   const stored = (): Record<string, string> => {
     const file = join(sys, "db.json");
     if (!existsSync(file)) return {};
@@ -171,4 +175,25 @@ test("a file locked to mode 000 is named and left alone; the rest of the migrate
   expect(r.stored()).toEqual({ "dori-cheapllm-key": FAKE });
   expect(existsSync(join(r.secrets, "instinct-token"))).toBe(true);
   chmodSync(join(r.secrets, "instinct-token"), 0o600);
+});
+
+test("a value the keychain does not read back as stored leaves the file where it is", async () => {
+  const r = rig();
+  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
+  const done = await r.vault(["migrate", "--outside", "/nonexistent"], ["FAKE_SYS_DROP=1"]);
+  expect(done.code).toBe(1);
+  expect(done.err).toContain("dori-cheapllm-key did not read back as stored");
+  expect(done.err).not.toContain(FAKE);
+  expect(readFileSync(join(r.secrets, "cheapllm-key"), "utf8")).toBe(FAKE);
+  expect(existsSync(join(r.secrets, "cheapllm-key.bak-vault"))).toBe(false);
+});
+
+test("migrate refuses a secrets directory that is not the vault's own", async () => {
+  const r = rig();
+  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
+  const done = await r.vault(["migrate"], [`DORI_VAULT_DIR=${join(r.home, "elsewhere")}`]);
+  expect(done.code).toBe(1);
+  expect(done.err).toContain("is not the vault's directory");
+  expect(existsSync(join(r.secrets, "cheapllm-key"))).toBe(true);
+  expect(r.stored()).toEqual({});
 });

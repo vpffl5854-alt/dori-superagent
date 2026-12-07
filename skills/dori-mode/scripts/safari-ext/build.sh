@@ -5,7 +5,15 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # The hand token: keychain dori-browser-hand.token first (dori vault), else the 0600 file, made once when neither has it.
 tok="$HOME/.dori-superagent/secrets/browser-hand.token"
-hand="$(security find-generic-password -a dori -s dori-browser-hand.token -w 2>/dev/null || true)"
+# Only "not in the keychain" (exit 44) falls back: any other failure stops here, never minting a token the bridge lacks.
+set +e
+hand="$(security find-generic-password -a dori -s dori-browser-hand.token -w 2>/dev/null)"
+code=$?
+set -e
+if [ "$code" -ne 0 ] && [ "$code" -ne 44 ]; then
+  echo "DORI_HAND_FAILED the keychain did not hand over dori-browser-hand.token (security exit $code)" >&2
+  exit 1
+fi
 if [ -z "$hand" ]; then
   [ -s "$tok" ] || { mkdir -p "$(dirname "$tok")"; openssl rand -hex 24 > "$tok"; chmod 600 "$tok"; }
   hand="$(cat "$tok")"
