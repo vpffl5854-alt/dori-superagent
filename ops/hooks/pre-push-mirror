@@ -12,10 +12,10 @@
 # without a re-install, and a half-updated working tree cannot slip an old body past it. A checkout whose HEAD ships no
 # body (one older than the guard) keeps its pushes and says why.
 #
-# Nothing of the body outlives the push. It runs from a copy in a directory of this push's own beside the shim, removed
-# however the push ends, so two pushes at once never share a file and no stale body lingers in .git/hooks. The body keeps
-# the directory git gave it, so $(dirname "$0")/../.. still finds its checkout. The push's stdin -- git's ref-update
-# list -- reaches the body unchanged. --path-is-not-a-push (a name no remote can become) is what install-hooks passes to
+# Nothing of the body outlives the push. It runs from a copy that is this push's own, removed however the push ends, so
+# two pushes at once never share a file. The copy sits two levels under the checkout's git dir (work/.git/hooks/pre-push),
+# the depth git gives a real hook, so the body's $(dirname "$0")/../.. still names the checkout and the boolean list it
+# reads from src/cli-args.ts resolves. The push's stdin -- git's ref-update list -- reaches the body unchanged. --path-is-not-a-push (a name no remote can become) is what install-hooks passes to
 # learn whether the body resolves without running it: the shim prints 'ran guard' and exits 0. The installer names the
 # root it installs into (DORI_PREPUSH_REPO) and the hooks dir it wrote (DORI_PREPUSH_INSTALLED_AT), so that check also
 # works for a core.hooksPath whose dir no 'git rev-parse' names.
@@ -38,9 +38,13 @@ if [ -z "$blob" ]; then
   echo " A checkout older than the guard keeps its pushes and says so: pull it, or re-run ops/hooks/install-hooks." >&2
   exit 0
 fi
-work="$(mktemp -d "$here/.pre-push.XXXXXX")" || work="$(mktemp -d "${TMPDIR:-/tmp}/dori-pre-push.XXXXXX")"
+# A foreign GIT_DIR would make mktemp create the work dir outside this checkout; it is unset for this command only.
+git_dir="$(unset GIT_DIR; git -C "$checkout" rev-parse --absolute-git-dir 2>/dev/null)" || git_dir=""
+work="$(mktemp -d "${git_dir:-$here}/.pre-push.XXXXXX")" || work="$(mktemp -d "${TMPDIR:-/tmp}/dori-pre-push.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-body="$work/pre-push"
+mkdir -p "$work/hooks"
+# Two levels under the git dir, as at $here/hooks: a work dir that fell back to TMPDIR keeps the same depth for the body.
+body="$work/hooks/pre-push"
 git -C "$checkout" cat-file blob "$blob" >"$body" || {
   echo "pre-push: git could not read the guard at $checkout's HEAD; nothing guards this push." >&2
   exit 0
@@ -48,22 +52,11 @@ git -C "$checkout" cat-file blob "$blob" >"$body" || {
 
 # The body is read as a program, never sourced over this file's variables: a subshell starts empty and gets only these.
 # Its stdin is a copy of the push's, so a body may read git's ref-update list. A body that exits 1 refuses the push.
-# Here-strings, not printf, for the two flags that take no value: some bash parses an argument after a flag's value as
-# two words, which would turn `--dry-run` into `--dry-run ""`. -- ends bun's own flags: without it bun takes an argument
-# that begins with -- (git passes the remote's URL, which can) as one of its flags, together with everything after it.
-# bun runs the body as JS and skips the shell header; a body that is not JS in some other way fails, and stops the push.
-if "$run" --version >/dev/null 2>&1; then
-  "$run" -e \
-    'for (const [k, v] of new Map([["once", String(process.execPath).includes("canary")], ["dry-run", false], ["no-index", false]]))
-       process.argv.includes("--" + k) && (process.argv = process.argv.filter((a) => a !== "--" + k).concat("--" + k + "=" + v))
-     await import(process.env.DORI_PRE_PUSH_BODY)' \
-    -- --dry-run --no-index "$@"
-else
-  # A hook run from a script gets git's arguments as its own from the first; in an interactive shell they sit where a
-  # script keeps its name, so a body is given them the way git meant: the pushed remote, then the URL.
-  [ -t 0 ] && shift
-  "${CBASH:-/bin/bash}" "$body" "$@"
-fi
+# Bash runs it, and only bash: the guards in the tree are bash (pre-push here is), so there is no other interpreter to pick.
+# A hook run from a script gets git's arguments as its own from the first; in an interactive shell they sit where a
+# script keeps its name, so a body is given them the way git meant: the pushed remote, then the URL.
+[ $# -gt 0 ] && [ -t 0 ] && shift
+"${CBASH:-/bin/bash}" "$body" "$@"
 # Not exec: replacing this shell skips the EXIT trap above, and the work dir outlives the push. Its status is the body's.
 status=$?
 if [ "$status" -eq 126 ] || [ "$status" -eq 127 ]; then

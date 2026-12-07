@@ -6,10 +6,12 @@
 # while any review runs NO lane pushes ("#19 재리뷰가 도는 동안에는 #18 브랜치도 push 하지 마라"). A push during that
 # window either moves the reviewed head or changes what he is looking at.
 #
-# The body lives here, in the repository, and ops/hooks/install-hooks puts it at .git/hooks/pre-push of every repository
-# it is run in: the install clone, and the liveRepo the lanes push from. The earlier copy lived only in one .git/hooks,
-# which is outside version control: a re-clone, another clone or another machine had no guard at all. That earlier copy
-# opened with the header line below, so install-hooks accepts a file that starts with it as an older guard of ours.
+# The body lives here, in the repository. It reaches .git/hooks through ops/hooks/pre-push-mirror, which install.sh and
+# ops/hooks/install-hooks put there: that shim runs this file as it stands at the pushed checkout's HEAD, so a merge or
+# a pull lands a fix without a re-install, and the depth the shim gives the copy leaves this file's own
+# $(dirname "$0")/../.. naming its checkout. The earlier copy lived in one .git/hooks, which is outside version control:
+# a re-clone, another clone or another machine had no guard at all, and that copy drifted 70 lines behind this one on
+# 2026-12-07. install-hooks still accepts a file that starts with the header line below as an older guard of ours.
 #
 # DORI_ALLOW_PUSH_DURING_REVIEW=1 overrides this when the operator knows the review is already spent. The override is
 # never silent: it says on stderr that it fired, so a habit of passing it stays visible instead of quietly disabling
@@ -29,7 +31,7 @@ fi
 # review names. That keeps `review --help` and prose that merely contains the word from blocking an unrelated push, and it
 # does not matter how the process was launched (`bun`, `bun run`, `bun --smol`, `bunx`, `timeout 600`, a shell wrapper) or
 # where the flags sit (`dori --model opus review o/r#1`). The shape of the command decides the rest: the CLI runs the first
-# positional, so a PR before `review` is not a review, and `--help` anywhere prints the usage instead.
+# positional, so a PR before `review` is not a review, and a bare `--help` ahead of `review` prints the usage instead.
 #
 # -ww because ps truncates long command lines to the terminal width, and a review under an absolute path is exactly
 # that long case. A ps that cannot run (a flag dialect it rejects, or no ps on PATH) leaves the guard blind. It still
@@ -85,6 +87,7 @@ running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
       # A flag before `review` takes the next token as its value unless it is one of the CLI boolean flags, so
       # `dori --model opus review o/r#1` and `dori --brief X review o/r#1` both reach the subcommand.
       j = i + 1
+      usage = 0
       while (j <= NF && $j ~ /^-/) {
         nm = $j
         sub(/^-+/, "", nm)
@@ -93,10 +96,11 @@ running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
         else j += 2
       }
       if ($j != "review") continue
-      # --help stops the CLI at its usage before any review starts, wherever it sits (`--help`, or the boolean
-      # `--help=yes` the CLI splits into the flag and its value). A `--help=yes` line names its PR like any other, so
-      # only a bare --help ends here, and the line is skipped.
-      for (k = i + 1; k <= NF; k++) if ($k ~ /^-{1,2}help(=|$)/ && $k !~ /=/) next
+      # --help stops the CLI at its usage before any review starts. Before this matcher split flags from their values it
+      # looked anywhere on the line; a help that is itself a value (`--text help` is a different token shape, but
+      # `--text --help`) passes the text on, and the review after it starts.
+      for (k = i + 1; k < j; k++) if ($k ~ /^-{1,2}help(=|$)/ && $k !~ /=/) usage = 1
+      if (usage) continue
       at = 0
       for (k = j + 1; k <= NF; k++) if ($k ~ /#[0-9]+$/) { at = k; break }
       print $0

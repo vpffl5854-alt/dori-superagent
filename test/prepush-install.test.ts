@@ -55,7 +55,7 @@ const probe = (cwd: string, hook = hookPath(cwd)) =>
   Bun.spawnSync(["/bin/bash", hook, "--path-is-not-a-push"], { cwd, env: gitEnv });
 const guardOf = (repo: string) => probe(repo).stdout.toString().trim() === "ran guard";
 // The shim is the installed file: the one that resolves a body at the checkout's HEAD rather than carrying a copy of it.
-const shimOf = (repo: string) => readFileSync(hookPath(repo), "utf8").includes("DORI_PRE_PUSH_BODY");
+const shimOf = (repo: string) => readFileSync(hookPath(repo), "utf8").includes("pre-push guard, shim");
 
 test("install-hooks writes the shim into a fresh checkout, and it resolves the body", () => {
   // The checkout's own copy, so the installer's default root (its script location) is this throwaway repo.
@@ -168,7 +168,7 @@ test("each push runs the body from a work dir of its own, and leaves none behind
   // whose name the body reports, and the trap removes it however the push ends: a refusal (here exit 1) leaves nothing.
   const spy = join(mkdtempSync(join(tmpdir(), "dori-shim-spy-")), "spy");
   roots.push(dirname(spy));
-  const body = "#!/bin/bash\n" + `printf '%s\\n' "$0" >> '${spy}'\n` + 'exit "${FAIL:-0}"\n';
+  const body = `#!/bin/bash\nprintf '%s\\n' "$0" >> '${spy}'\nexit "\${FAIL:-0}"\n`;
   const repo = checkout({ write: { "ops/hooks/pre-push": body } });
   install(repo);
   const push = (env: Record<string, string> = {}) =>
@@ -184,8 +184,12 @@ test("each push runs the body from a work dir of its own, and leaves none behind
   // Removed however the push ended: the run that exited 1 left nothing behind either.
   expect(dirs.filter((d) => existsSync(d))).toEqual([]);
   expect(readdirSync(join(hookPath(repo), "..")).filter((n) => n.startsWith(".pre-push."))).toEqual([]);
-  // The path is the checkout's .git/hooks under its real name, so $(dirname "$0")/../.. still names the checkout.
-  expect(dirs.every((d) => realpathSync(resolve(d, "..")) === join(realpathSync(repo), ".git", "hooks"))).toBe(true);
+  // The path is the checkout's git dir, two levels up from the body, so $(dirname "$0")/../.. names the checkout.
+  expect(
+    dirs.every(
+      (d) => realpathSync(resolve(d, "..", "..")) === realpathSync(git(repo, "rev-parse", "--absolute-git-dir")),
+    ),
+  ).toBe(true);
 });
 
 test("the push's stdin, git's ref-update list, reaches the body unchanged", () => {

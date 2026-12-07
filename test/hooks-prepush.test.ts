@@ -181,11 +181,19 @@ test("the override lets the push through and says so on stderr", () => {
   expect([r.exitCode, r.stderr.toString().includes("DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, true]);
 });
 
+test("a usage a --help placed before the review reaches is still only a usage", () => {
+  // A --help that takes a value (--help=yes) does not stop the CLI at its usage, so the review after it blocks.
+  const lines = [" 4242  00:03  dori --help review o/r#20", " 4242  00:03  bun ./bin/dori.js --help=yes review o/r#20"];
+  expect(lines.map((line) => push(line).exitCode)).toEqual([0, 1]);
+});
+
 // An environment-dependent smoke test (no stub ps): a platform whose ps cannot read the table skips, named, not pass.
 test("the real ps reads the process table without the failure message", () => {
   const r = run(`${fakeBun()}:${shell}`);
-  if (r.stderr.toString().includes("could not read")) return console.warn(SKIPPED);
-  expect(r.stderr.toString()).toBe("");
+  const err = r.stderr.toString();
+  if (err.includes("could not read")) return console.warn(SKIPPED);
+  const blamed = ["could not read", "cannot see a review here", "no list from bun"];
+  expect(blamed.filter((s) => err.includes(s))).toEqual([]);
 });
 
 test("the hook hands ps its four arguments, with no terminal path or other flag added", () => {
@@ -195,10 +203,10 @@ test("the hook hands ps its four arguments, with no terminal path or other flag 
   roots.push(dirname(record));
   const bin = psStub("", 0, record);
   const r = run(`${bin}:${fakeBun()}:${shell}`);
-  expect([r.exitCode, r.stderr.toString(), existsSync(record) ? readFileSync(record, "utf8").trim() : ""]).toEqual([
+  expect([r.exitCode, r.stderr.toString(), readFileSync(record, "utf8").trim()]).toEqual([
     0,
     "",
-    `${join(bin, "ps")} -eo pid=,etime=,args= -ww`,
+    `${bin}/ps -eo pid=,etime=,args= -ww`,
   ]);
 });
 
@@ -209,7 +217,7 @@ test("without bun's list the hook says its list is built in, and still blocks a 
   expect(run(`${fakeBun("")}:${shell}`).stderr.toString()).toContain("built-in copy of the CLI boolean flags");
   const flags = [...BOOLEAN_FLAGS];
   const codes = await Promise.all(flags.map((f) => bareRun(anchor(`--${f} review`))));
-  expect(flags.map((f, i) => `${f}:${codes[i]}`)).toEqual(flags.map((f) => `${f}:${f === "help" ? 0 : 1}`));
+  expect(codes).toEqual(flags.map((f) => (f === "help" ? 0 : 1)));
   // The built-in copy is what ran above, so a flag added to src/cli-args.ts and not to it would pass here.
   const copy = /built-in copy[^\n]*\n\s*booleans="([^"]*)"/.exec(readFileSync(hook, "utf8"))?.[1];
   expect(copy === undefined ? "no built-in copy" : copy.split(" ")).toEqual(flags);

@@ -41,7 +41,7 @@ const readHook = (repo: string) =>
 const guarded = (repo: string) => {
   const hook = join(git(repo, "rev-parse", "--absolute-git-dir"), "hooks", "pre-push");
   const r = Bun.spawnSync(["/bin/bash", hook, "--path-is-not-a-push"], { cwd: repo, env: gitEnv });
-  return readHook(repo).includes("DORI_PRE_PUSH_BODY") && r.stdout.toString().trim() === "ran guard";
+  return readHook(repo).includes("pre-push guard, shim") && r.stdout.toString().trim() === "ran guard";
 };
 const writeConfig = (home: string, liveRepo: string) => {
   mkdirSync(join(home, ".dori"), { recursive: true });
@@ -175,16 +175,17 @@ test("install-hooks takes the if form for ours only with the exit that follows i
   // replacing it would drop another tool's guard for the window it covers. The if form with the exit 0 is replaced.
   const installOver = (content: string): [number, string] => {
     const { src } = setup();
-    const hook = join(git(src, "rev-parse", "--absolute-git-dir"), "hooks", "pre-push");
-    writeFileSync(hook, content);
-    const r = Bun.spawnSync(["bash", "ops/hooks/install-hooks"], { cwd: src, env: gitEnv });
-    return [r.exitCode, readFileSync(hook, "utf8")];
+    const hooks = join(git(src, "rev-parse", "--absolute-git-dir"), "hooks");
+    writeFileSync(join(hooks, "pre-push"), content);
+    // The checkout's own copy, so the installer's default root is this fixture and not this repository.
+    const r = Bun.spawnSync(["bash", join(src, "ops/hooks/install-hooks")], { cwd: src, env: gitEnv });
+    return [r.exitCode, readFileSync(join(hooks, "pre-push"), "utf8")];
   };
   const foreign = guardHook("sh", "  echo warning: off\nfi\nexit 0\n");
   const legacy = guardHook("bash", "  exit 0\nfi\n");
   const [theirs, kept] = installOver(foreign);
   const [ours, now] = installOver(legacy);
-  expect([theirs, kept, ours, now.includes("DORI_PRE_PUSH_BODY")]).toEqual([1, foreign, 0, true]);
+  expect([theirs, kept, ours, now.includes("pre-push guard, shim")]).toEqual([1, foreign, 0, true]);
 });
 
 test("install-hooks replaces this repository's own guard, header and all", () => {
