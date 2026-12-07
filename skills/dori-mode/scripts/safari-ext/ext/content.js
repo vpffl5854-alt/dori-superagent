@@ -13,12 +13,32 @@
     return r.width > 1 && r.height > 1 && s.visibility !== "hidden" && s.display !== "none";
   };
   const clean = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 70);
+  // A text box's value never names it: a filled box would label itself with the typed number, and the value must not
+  // leave the page anyway (2026-12-07). It says only whether the box has text, never the text itself.
+  const textBox = (e) => e.tagName === "INPUT" || e.tagName === "TEXTAREA";
   const labelOf = (e) =>
-    clean(e.getAttribute("aria-label") || e.innerText || e.value || e.placeholder || e.title || e.name || e.alt);
+    clean(
+      e.getAttribute("aria-label") ||
+        e.innerText ||
+        (textBox(e) ? "" : e.value) ||
+        e.placeholder ||
+        e.title ||
+        e.name ||
+        e.alt,
+    );
   const kindOf = (e) => {
     const tag = e.tagName.toLowerCase();
     if (tag === "input") return `input:${(e.type || "text").toLowerCase()}`;
     return e.getAttribute("role") || tag;
+  };
+  // One page item: the label and kind the model reads, plus whether a text box already has text so the hand never types
+  // over what is there (2026-12-07, op code fills only an empty box).
+  const itemOf = (ref, e) => {
+    const it = { ref, kind: kindOf(e), label: labelOf(e) };
+    if (textBox(e) && e.value) it.filled = true;
+    if (e.tagName === "A") it.href = e.href.slice(0, 120);
+    if (e.disabled) it.disabled = true;
+    return it;
   };
   let refs = new Map();
   const snapshot = () => {
@@ -29,10 +49,7 @@
       if (!shown(e) || items.length >= 250) continue;
       const ref = `e${++n}`;
       refs.set(ref, e);
-      const it = { ref, kind: kindOf(e), label: labelOf(e) };
-      if (e.tagName === "A") it.href = e.href.slice(0, 120);
-      if (e.disabled) it.disabled = true;
-      items.push(it);
+      items.push(itemOf(ref, e));
     }
     const frames = [...document.querySelectorAll("iframe")].map((f) => f.src || "");
     const body = document.body ? document.body.innerText : "";

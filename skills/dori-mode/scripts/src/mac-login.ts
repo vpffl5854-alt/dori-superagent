@@ -131,11 +131,21 @@ export const CODE_FIELD = /인증|verification|one-time|otp|보안 ?코드/i;
 const NOT_CODE = /전화|휴대|핸드폰|폰 ?번호|phone|mobile|이메일|e-?mail|메일|아이디|\bid\b/i;
 const isCodeInput = (kind: string): boolean => /input:(text|tel|number|one-time-code)$/.test(kind);
 
-/** 인증번호를 넣을 칸: 이름이 인증·verification 류이고, 전화·이메일 칸이 아니며, 암호·검색이 아닌 글자 칸. */
-export const codeField = (page: {
-  readonly items: readonly { readonly ref: string; readonly kind: string; readonly label: string }[];
-}): string | undefined =>
-  page.items.find((i) => CODE_FIELD.test(i.label) && !NOT_CODE.test(i.label) && isCodeInput(i.kind))?.ref;
+/** 인증번호를 넣을 때: 어느 칸에 넣을지, 모든 후보가 차 있어(쓰면 있던 글을 덮어씀) 못 넣을 때인지. */
+export type CodeField = { readonly ref?: string; readonly allFilled?: true };
+/** A page item as the extension sends it: filled text box -> `filled: true`, never its text. */
+type CodeFieldItem = { readonly ref: string; readonly kind: string; readonly label: string; readonly filled?: boolean };
+
+/** 인증번호를 넣을 칸: 이름이 인증·verification 류이고, 전화·이메일 칸이 아니며, 암호·검색이 아닌 글자 칸. 차 있는 칸은
+ * 고르지 않는다(`filled`: content.js 가 값 없이 알려 준다) — 넣으면 있던 글을 덮어쓴다 (2026-12-07). */
+export const codeField = (page: { readonly items: readonly CodeFieldItem[] }): CodeField => {
+  const fields = page.items.filter((i) => CODE_FIELD.test(i.label) && !NOT_CODE.test(i.label) && isCodeInput(i.kind));
+  const [empty] = fields.filter((i) => !i.filled);
+  if (empty) return { ref: empty.ref };
+  return fields.length ? { allFilled: true } : {};
+};
+/** 모든 인증번호 칸이 차 있을 때: 번호를 넣지 않고 그렇다고 말한다. */
+export const allFilledText = (): string => `칸에 이미 글이 있어요. 넣지 않았어요`;
 
 export type CodeDeps = {
   readonly browser: Browser;

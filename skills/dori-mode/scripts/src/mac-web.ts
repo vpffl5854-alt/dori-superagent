@@ -5,7 +5,7 @@
  * press, and only a search box is submitted straight from typing: any other field is sent by its own button.
  */
 import type { BrowserCmd, BrowserResult } from "./browser-bridge.ts";
-import { codeField } from "./mac-login.ts";
+import { allFilledText, codeField } from "./mac-login.ts";
 import { dangerousSteps, type MacTask } from "./mac.ts";
 import type { ActResult } from "./mac-acts.ts";
 
@@ -27,6 +27,8 @@ export type WebItem = {
   readonly label: string;
   readonly href?: string;
   readonly disabled?: boolean;
+  /** A text box that already has text (content.js says so, never the text): op code leaves it alone. */
+  readonly filled?: boolean;
 };
 export type WebPage = {
   readonly url: string;
@@ -41,7 +43,6 @@ export type Browser = (cmd: BrowserCmd) => Promise<BrowserResult>;
 export type WebPress = { readonly tabId: number; readonly url: string; readonly label: string; readonly kind: string };
 
 export const WEB_APP = "Safari";
-
 /** The web actions as the head's question lists them (mac-brain.ts). */
 export const WEB_HELP: readonly string[] = [
   '"do":"web","op":"open","url":"https://..."   open a website in a background tab of the owner\'s Safari (도리 손): his',
@@ -91,7 +92,7 @@ export const webView = (p: WebPage, codeTool = false): string =>
   [
     `Page: ${p.title} <${p.url}>`,
     ...(p.login ? ["(a login form is on this page)"] : []),
-    ...(codeTool && codeField(p) ? ['(a verification-code field is on this page: use op code with "from")'] : []),
+    ...(codeTool && codeField(p).ref ? ['(a verification-code field is on this page: use op code with "from")'] : []),
     ...p.items.map(
       (i) => `- ${i.kind} "${i.label}" [${i.ref}]${i.href ? ` -> ${i.href}` : ""}${i.disabled ? " (disabled)" : ""}`,
     ),
@@ -143,7 +144,6 @@ export type WebCtx = {
   /** When this task started: a held code fill uses only texts that came after it (unset: no SMS tool). */
   readonly codeSince?: number | undefined;
 };
-/** What a web action came to, like an app action's (mac-acts.ts), plus the tab a web open made. */
 export type WebResult = ActResult & { readonly tab?: number };
 
 export const webCtx = (
@@ -175,8 +175,9 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
     return { ok: false, result: "먼저 web open 으로 이 일의 탭을 여세요 (지브가 보는 탭은 안 건드려요)" };
   const tabId = c.tab;
   if (act.op === "code") {
-    const ref = c.page ? codeField(c.page) : undefined;
-    const item = c.page?.items.find((i) => i.ref === ref);
+    const field = c.page ? codeField(c.page) : {};
+    const item = c.page?.items.find((i) => i.ref === field.ref);
+    if (field.allFilled) return { ok: false, result: allFilledText() };
     if (!item || !c.page) return { ok: false, result: "이 페이지엔 인증번호 칸이 없어요" };
     if (c.codeSince === undefined) return { ok: false, result: "문자 도구가 연결돼 있지 않아요" };
     if (!act.from) return { ok: false, result: '"from" 에 로그인하는 서비스 이름(문자 보낸 이)을 넣어야 해요' };
@@ -234,7 +235,6 @@ export type WebDeps = {
   readonly login?: (tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>;
   readonly codeSince?: number;
 };
-
 /** A captcha's wait: the owner is asked and the task goes on once the page shows none (true), or gives up (false). */
 export type WaitCaptcha = (url: string, stillUp: () => Promise<boolean>) => Promise<boolean>;
 

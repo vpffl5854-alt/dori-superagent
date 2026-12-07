@@ -89,8 +89,8 @@ test("인증번호 칸: 이름이 인증·verification 류이고 글자 칸인 �
     { ref: "e5", kind: "input:text", label: "인증 메일 주소" },
     { ref: "e3", kind: "input:text", label: "인증번호 6자리" },
   ];
-  expect(codeField({ items })).toBe("e3");
-  expect(codeField({ items: [items[0]!, items[1]!] })).toBeUndefined();
+  expect(codeField({ items })).toEqual({ ref: "e3" });
+  expect(codeField({ items: [items[0]!, items[1]!] })).toEqual({});
 });
 
 const codePage: WebPage = {
