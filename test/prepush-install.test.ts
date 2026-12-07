@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-// ops/hooks/install-hooks over throwaway checkouts: what it writes, what it replaces, and what it leaves alone.
+// ops/hooks/install-hooks over throwaway checkouts: it installs a shim that runs the body at HEAD, replaces this
+// guard's own earlier copies, and leaves a hook it did not write alone.
 const realGit = Bun.which("git") ?? "/usr/bin/git";
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const roots: string[] = [];
@@ -16,41 +17,84 @@ const git = (cwd: string, ...argv: string[]): string => {
   if (r.exitCode !== 0) throw new Error(`git ${argv.join(" ")}: ${r.stderr}`);
   return r.stdout.toString().trim();
 };
-const copyOps = (repo: string) => {
-  mkdirSync(join(repo, "ops", "hooks"), { recursive: true });
-  for (const name of ["pre-push", "install-hooks"])
-    writeFileSync(join(repo, "ops", "hooks", name), readFileSync(resolve(import.meta.dir, "../ops/hooks", name)));
-};
+const real = (name: string) => readFileSync(resolve(import.meta.dir, "../ops/hooks", name));
 let slug = 0;
-const checkout = (): string => {
+/** A checkout with this repository's installer and shim, and `ops/hooks/pre-push` unless `omit` says otherwise. */
+const checkout = (opts: { omit?: string[]; write?: Record<string, string> } = {}): string => {
   const repo = join(mkdtempSync(join(tmpdir(), `dori-install-hooks-${++slug}-`)), "repo");
   roots.push(dirname(repo));
-  mkdirSync(repo);
+  mkdirSync(join(repo, "ops", "hooks"), { recursive: true });
+  for (const name of ["pre-push", "install-hooks", "pre-push-mirror"]) {
+    if (opts.omit?.includes(name)) continue;
+    writeFileSync(join(repo, "ops", "hooks", name), real(name), { mode: 0o755 });
+  }
+  for (const [path, body] of Object.entries(opts.write ?? {})) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, path), body, { mode: 0o755 });
+  }
   git(repo, "init", "-q", "-b", "main");
-  copyOps(repo);
   git(repo, "add", "-A");
   git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "hooks");
   return repo;
 };
 const install = (cwd: string, ...args: string[]) =>
   Bun.spawnSync(["/bin/bash", "ops/hooks/install-hooks", ...args], { cwd, env: gitEnv });
-const hookPath = (repo: string) => join(repo, ".git", "hooks", "pre-push");
-const guardOf = (repo: string) => readFileSync(hookPath(repo), "utf8").includes("push blocked");
+// --git-path hooks answers the shared dir (absolute inside a worktree), which is where the shim lands either way.
+const hookPath = (repo: string) => resolve(repo, git(repo, "rev-parse", "--git-path", "hooks"), "pre-push");
+// Installed means: the shim is there and it resolves a body from that checkout's HEAD.
+const probe = (cwd: string, hook = hookPath(cwd)) =>
+  Bun.spawnSync(["/bin/bash", hook, "--path-is-not-a-push"], { cwd, env: gitEnv });
+const guardOf = (repo: string) => probe(repo).stdout.toString().trim() === "ran guard";
+const shimOf = (repo: string) => readFileSync(hookPath(repo), "utf8").includes("pre-push.body");
 
-test("install-hooks writes the guard into a fresh checkout", () => {
+test("install-hooks writes the shim into a fresh checkout, and it resolves the body", () => {
   // The checkout's own copy, so the installer's default root (its script location) is this throwaway repo.
   const repo = checkout();
-  expect([install(repo).exitCode, guardOf(repo)]).toEqual([0, true]);
+  expect([install(repo).exitCode, shimOf(repo), guardOf(repo)]).toEqual([0, true, true]);
+});
+
+test("the shim runs the body of the checkout being pushed, from a lane worktree too", () => {
+  // Lanes push from worktrees, which share the repository's hooks dir: the body must come from the lane's HEAD, and the
+  // installed file must not be a copy of it.
+  const marker = join(mkdtempSync(join(tmpdir(), "dori-shim-body-")), "ran.txt");
+  const repo = checkout({ write: { "ops/hooks/pre-push": `#!/bin/bash\necho BODY_RAN > "${marker}"\n` } });
+  roots.push(dirname(marker));
+  const lane = join(repo, "..", "lane");
+  git(repo, "worktree", "add", "-q", lane, "HEAD");
+  const r = install(lane);
+  const pushed = Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
+    cwd: lane,
+    env: gitEnv,
+  });
+  expect([r.exitCode, shimOf(repo), pushed.exitCode, readFileSync(marker, "utf8")]).toEqual([0, true, 0, "BODY_RAN\n"]);
 });
 
 test("install-hooks from a lane worktree installs into the shared hooks dir, not a stray path", () => {
   const repo = checkout();
   const lane = join(repo, "..", "lane");
   git(repo, "worktree", "add", "-q", lane, "HEAD");
-  // A worktree's .git is a file, so --git-path answers absolute: the guard lands in the one shared dir, nowhere under it.
+  // A worktree's .git is a file, so --git-path answers absolute: the shim lands in the one shared dir, nowhere under it.
   const stray = [...new Bun.Glob("**/pre-push").scanSync({ cwd: lane, dot: true })];
   const r = install(lane);
-  expect([r.exitCode, existsSync(hookPath(repo)), ...stray]).toEqual([0, true, "ops/hooks/pre-push"]);
+  expect([r.exitCode, existsSync(hookPath(repo)), probe(lane).stdout.toString().trim(), ...stray]).toEqual([
+    0,
+    true,
+    "ran guard",
+    "ops/hooks/pre-push",
+  ]);
+});
+
+test("install-hooks replaces a stale copy of this guard with the shim", () => {
+  // 2026-12-07: the live checkout ran an installed copy that had fallen 70 lines behind ops/hooks/pre-push and refused
+  // every push. A copy carrying this guard's header is ours, and the shim takes its place.
+  const repo = checkout();
+  writeFileSync(hookPath(repo), real("pre-push"), { mode: 0o755 });
+  const r = install(repo);
+  expect([r.exitCode, shimOf(repo), readFileSync(hookPath(repo), "utf8").includes("push blocked")]).toEqual([
+    0,
+    true,
+    false,
+  ]);
 });
 
 test("install-hooks replaces an earlier version of this same guard", () => {
@@ -58,7 +102,7 @@ test("install-hooks replaces an earlier version of this same guard", () => {
   const repo = checkout();
   const legacy = `#!/bin/bash\nif [ "\${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then\n  exit 0\nfi\n`;
   writeFileSync(hookPath(repo), legacy);
-  expect([install(repo).exitCode, guardOf(repo)]).toEqual([0, true]);
+  expect([install(repo).exitCode, shimOf(repo)]).toEqual([0, true]);
 });
 
 test("install-hooks refuses to replace a hook it did not write", () => {
@@ -76,7 +120,7 @@ test("install-hooks does not mistake a foreign hook that only mentions the overr
   expect([install(repo).exitCode, readFileSync(hookPath(repo), "utf8") === foreign]).toEqual([1, true]);
 });
 
-test("install-hooks with several roots writes the guard into each repository", () => {
+test("install-hooks with several roots writes the shim into each repository", () => {
   const [first, second] = [checkout(), checkout()];
   expect([install(first, first, second).exitCode, guardOf(first), guardOf(second)]).toEqual([0, true, true]);
 });
@@ -90,4 +134,21 @@ test("a foreign root does not undo an earlier root's install, and the failure is
     true,
     true,
   ]);
+});
+
+test("a checkout whose HEAD has no body still gets the shim, which keeps its pushes and says why", () => {
+  // A checkout older than the guard (no ops/hooks/pre-push at HEAD) is not a failure: the shim it gets explains
+  // itself, so its pushes go through unguarded instead of stopping with a stack of bash errors.
+  const repo = checkout({ omit: ["pre-push"] });
+  const r = install(repo);
+  const run = Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
+    cwd: repo,
+    env: gitEnv,
+  });
+  expect([r.exitCode, shimOf(repo), r.stderr.toString().includes("no ops/hooks/pre-push is at")]).toEqual([
+    0,
+    true,
+    true,
+  ]);
+  expect([run.exitCode, run.stderr.toString().includes("nothing guards this push")]).toEqual([0, true]);
 });

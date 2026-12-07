@@ -4,9 +4,11 @@
 # Usage: ops/hooks/install-hooks [repo-root ...]   (default: the repository this script lives in)
 #
 # .git/hooks is outside version control: a fresh clone, another clone or another machine started with no pre-push guard
-# at all. Keeping the body in ops/hooks/ and copying it here at install time is what makes the guard travel with the
-# code. A hook already in place is replaced when it is this file (same bytes) or an earlier version of this same guard;
-# anything else is reported and left alone rather than silently overwritten.
+# at all. What is installed there is ops/hooks/pre-push-mirror, which runs the ops/hooks/pre-push at the checkout's HEAD:
+# the body stays in the tree, so a merged fix reaches every push without a re-install. A hook already in place is replaced
+# when it is the shim (same bytes) or an earlier version of this same guard (a copy of the body); anything else is
+# reported and left alone rather than silently overwritten. A checkout whose HEAD ships no body is not a failure:
+# the shim it gets keeps that checkout's pushes and says why.
 #
 # Several roots install into each one's own hooks dir (their worktrees share it). Every root is attempted even when an
 # earlier one fails: the failing roots are named as they fail, the installs that worked are said to have worked, and the
@@ -33,8 +35,8 @@ for root in "${roots[@]}"; do
   dest="$dest_dir/pre-push"
 
   # An earlier version of this guard lives only in .git/hooks on the machines this runs on, and an upgrade there must
-  # replace it; the README's absolute install path re-runs this over such a checkout. A hook is ours when it carries this
-  # guard's header, or the legacy 2026-12-04 guard line: that copy opened with
+  # replace it; the README's absolute install path re-runs this over such a checkout. A hook is ours when it is the shim,
+  # carries this guard's header, or is the legacy 2026-12-04 guard: that copy opened with
   # `if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then` followed by an `exit 0`. The legacy form is the pair, not
   # the test alone: a foreign hook that only mentions the variable in a warning, or in a test that continues instead of
   # returning, is not ours, and replacing it unguarded would hide their guard. Anything else is left alone.
@@ -43,16 +45,24 @@ for root in "${roots[@]}"; do
     # The legacy guard is that if line followed by an exit 0; anything else after the if is not this guard.
     LEGACY='if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then'
     grep -qxF -e "$LEGACY" "$dest" && grep -A1 -xF -e "$LEGACY" "$dest" | grep -qE '^[[:space:]]*exit 0' && return 0
+    return 1
   }
-  if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" && ! ours; then
+  if [ -f "$dest" ] && ! cmp -s "$here/pre-push-mirror" "$dest" && ! ours; then
     echo "install-hooks: $dest exists and is not this guard; leaving it alone" >&2
     failed+=("$root")
     continue
   fi
 
-  cp "$here/pre-push" "$dest"
+  cp "$here/pre-push-mirror" "$dest"
   chmod +x "$dest"
-  echo "install-hooks: wrote $dest"
+  # The shim reads the body from $root's HEAD, not from $here: the installer may be running from another clone or a
+  # worktree. A shim that cannot resolve a body there is still written, since it keeps that checkout's pushes and says
+  # why; only the body it could not find is reported, and the root still counts as installed.
+  if [ "$(DORI_PREPUSH_REPO="$root" DORI_PREPUSH_INSTALLED_AT="$dest_dir" "${BASH:-bash}" "$dest" --path-is-not-a-push </dev/null 2>/dev/null)" = "ran guard" ]; then
+    echo "install-hooks: wrote $dest"
+    continue
+  fi
+  echo "install-hooks: wrote $dest, but no ops/hooks/pre-push is at $root's HEAD; its pushes go unguarded until it has one" >&2
 done
 
 [ ${#failed[@]} -eq 0 ] && exit 0

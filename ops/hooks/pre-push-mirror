@@ -1,0 +1,45 @@
+#!/bin/bash
+# dori pre-push guard, shim. Runs this repository's ops/hooks/pre-push, so a checkout has one copy of the guard.
+#
+# ops/hooks/install-hooks writes this file as the hooks dir's pre-push and checks that it resolves a body. A copy of the
+# body in .git/hooks drifts: on 2026-12-07 the live checkout still ran an installed copy while ops/hooks/pre-push had
+# moved on by 70 lines, and every push from it was refused for a review that --help had already ended. Only install.sh
+# installs, and an upgraded checkout does not run it again after a merge. A shim cannot drift that way: the body it runs
+# is the one at this checkout's HEAD.
+#
+# The body comes from the checkout whose HEAD is being pushed, not from this file's location: lanes push from worktrees,
+# and a worktree shares the hooks dir of the repository it belongs to. It is read at HEAD, so a merge or a pull lands it
+# without a re-install, and a half-updated working tree cannot slip an old body past it. A checkout whose HEAD ships no
+# body (one older than the guard) keeps its pushes and says why.
+#
+# It hands the body everything git hands it; --path-is-not-a-push (a name no remote can become) is what install-hooks
+# passes to learn whether the body resolves without running it: the shim prints 'ran guard' and exits 0. The installer
+# names the root it installs into (DORI_PREPUSH_REPO) and the hooks dir it wrote (DORI_PREPUSH_INSTALLED_AT), so that
+# check also works for a core.hooksPath whose dir no 'git rev-parse' names.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" # the hooks dir this shim was installed in
+[ -n "${DORI_PREPUSH_INSTALLED_AT:-}" ] && here="$DORI_PREPUSH_INSTALLED_AT"
+# git runs a hook at the top of the worktree being pushed; the installer names its root for the check it runs itself.
+checkout="${DORI_PREPUSH_REPO:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+body=""
+if [ -n "$checkout" ] && [ -e "$checkout/.git" ]; then
+  for path in ops/hooks/pre-push skills/dori-mode/scripts/ops/hooks/pre-push; do
+    # The blob at HEAD, not this checkout's copy of it: the commit being pushed is what the push is guarded by.
+    blob="$(git -C "$checkout" rev-parse -q --verify "HEAD:$path" 2>/dev/null)" || continue
+    # Beside the shim, where the body finds its checkout as $(dirname "$0")/../.. as it always has. A core.hooksPath
+    # elsewhere costs the body that read (its bun flag list), never the guard.
+    body="$here/pre-push.body"
+    git -C "$checkout" cat-file blob "$blob" >"$body" 2>/dev/null && break
+    body=""
+  done
+fi
+if [ "${1:-}" = "--path-is-not-a-push" ]; then
+  if [ -n "$body" ]; then echo "ran guard"; else rm -f "$here/pre-push.body"; fi
+  exit 0
+fi
+if [ -z "$body" ]; then
+  echo "pre-push: no ops/hooks/pre-push at the HEAD of ${checkout:-this checkout}; nothing guards this push." >&2
+  echo " A checkout older than the guard keeps its pushes and says so: pull it, or re-run ops/hooks/install-hooks." >&2
+  exit 0
+fi
+# git hands a hook no terminal; a body that tried to read one would block instead of refusing.
+if [ -t 0 ]; then exec bash "$body" "$@"; else exec bash "$body" "$@" </dev/null; fi
