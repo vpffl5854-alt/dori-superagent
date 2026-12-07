@@ -184,12 +184,11 @@ test("each push runs the body from a work dir of its own, and leaves none behind
   // Removed however the push ended: the run that exited 1 left nothing behind either.
   expect(dirs.filter((d) => existsSync(d))).toEqual([]);
   expect(readdirSync(join(hookPath(repo), "..")).filter((n) => n.startsWith(".pre-push."))).toEqual([]);
-  // The path is the checkout's git dir, two levels up from the body, so $(dirname "$0")/../.. names the checkout.
-  expect(
-    dirs.every(
-      (d) => realpathSync(resolve(d, "..", "..")) === realpathSync(git(repo, "rev-parse", "--absolute-git-dir")),
-    ),
-  ).toBe(true);
+  // The body must not depend on its copy's depth: it asks git for the checkout (\`rev-parse --show-toplevel\`), so a copy
+  // under \`<git dir>/.pre-push.X/hooks\` (whose \`../..\` is the git dir) still reads that checkout's src/cli-args.ts.
+  const bodyText = readFileSync(join(import.meta.dir, "..", "ops", "hooks", "pre-push"), "utf8");
+  expect(bodyText).toContain("git rev-parse --show-toplevel");
+  expect(bodyText).not.toContain('dirname "$0")/../..');
 });
 
 test("the push's stdin, git's ref-update list, reaches the body unchanged", () => {

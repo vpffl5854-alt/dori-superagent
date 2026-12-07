@@ -8,8 +8,9 @@
 #
 # The body lives here, in the repository. It reaches .git/hooks through ops/hooks/pre-push-mirror, which install.sh and
 # ops/hooks/install-hooks put there: that shim runs this file as it stands at the pushed checkout's HEAD, so a merge or
-# a pull lands a fix without a re-install, and the depth the shim gives the copy leaves this file's own
-# $(dirname "$0")/../.. naming its checkout. The earlier copy lived in one .git/hooks, which is outside version control:
+# a pull lands a fix without a re-install. The shim runs its copy from a directory of its own, so this file never walks
+# `dirname "$0"` to find its checkout: `git rev-parse --show-toplevel` answers that whatever the copy's depth. The
+# earlier copy lived in one .git/hooks, which is outside version control:
 # a re-clone, another clone or another machine had no guard at all, and that copy drifted 70 lines behind this one on
 # 2026-12-07. install-hooks still accepts a file that starts with the header line below as an older guard of ours.
 #
@@ -61,9 +62,11 @@ ps_out=$(ps -eo pid=,etime=,args= -ww 2>/dev/null) || {
 [ -n "$ps_cache" ] && rm -f "$ps_cache" 2>/dev/null
 
 # The CLI boolean flags, in their one order, read from the block in src/cli-args.ts rather than copied here, so a flag
-# added there cannot turn into one this matcher takes a value for. Read from the checkout this hook lives in, whatever
-# the caller cwd. A missing bun leaves this empty, and the matcher then skips values positionally.
-booleans=$(cd "$(dirname "$0")/../.." && "${BUN:-bun}" -e 'import("./src/cli-args.ts").then((m) => console.log([...m.BOOLEAN_FLAGS].join(" ")))' 2>/dev/null)
+# added there cannot turn into one this matcher takes a value for. Read from the checkout this hook guards, whatever the
+# caller cwd nor where the shim copied this file to: `git rev-parse --show-toplevel` answers the checkout whose hook git
+# is running, and a `dirname "$0"` walk cannot (under the shim that is `<git dir>/.pre-push.X/hooks`, whose `../..` is
+# the git dir — 2026-12-07 review). A missing bun leaves this empty, and the matcher then skips values positionally.
+booleans=$(cd "$(git rev-parse --show-toplevel 2>/dev/null)" 2>/dev/null && "${BUN:-bun}" -e 'import("./src/cli-args.ts").then((m) => console.log([...m.BOOLEAN_FLAGS].join(" ")))' 2>/dev/null)
 # git hands a hook PATH=/usr/bin:/bin, where bun (usually ~/.bun/bin) is not; a checkout without bun reads empty. An
 # empty list is not a smaller list: with no boolean known, the matcher gives every flag a value, so `--force review`
 # looks like a flag and its value and the real review at `review` walks through. So a run that got no list says so on

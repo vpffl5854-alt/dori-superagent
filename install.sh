@@ -147,24 +147,28 @@ fi
 for root in $unguarded; do
   echo "Pre-push guard: NOT installed in $root: its HEAD has no ops/hooks/pre-push, so the shim lets every push there through. Pull it, then run: bash '$src/ops/hooks/install-hooks' '$root'" >&2
 done
-# Roots that are neither: a liveRepo that is not a checkout on this machine was never a candidate.
-covered=""
-for root in "${roots[@]}"; do
-  [ "$root" = "$src" ] || [ -e "$root/.git" ] || continue
-  case " $unguarded " in *" $root "*) continue ;; esac
-  covered="$covered $root"
-done
+# Roots that are neither: a liveRepo that is not a checkout on this machine was never a candidate, and a root whose
+# install failed (a foreign hook, a permission) is not covered either — it was named as a failure above and must not
+# come back in the same breath as "installed". Only the roots install-hooks wrote the shim into (status 0) are listed.
+say() { # a summary line: base text, then only the buckets that are not empty
+  line="$1"
+  [ -n "$guarded" ] && line="$line Installed in:$guarded"
+  [ -n "$unguarded" ] && line="$line NOT installed (no body at HEAD) in:$unguarded"
+  [ -n "$not_installed" ] && line="$line NOT installed (hook in the way) in:$not_installed"
+  echo "$line" >&2
+}
 if [ -n "$live" ] && [ ! -e "$live/.git" ]; then
-  echo "Pre-push guard: liveRepo $live is not a git checkout, so it has no guard to install.$([ -n "$covered" ] && echo " Installed in:$covered")$([ -n "$unguarded" ] && echo " NOT installed (no body at HEAD) in:$unguarded")" >&2
+  say "Pre-push guard: liveRepo $live is not a git checkout, so it has no guard to install."
 elif [ -n "$not_installed" ]; then
-  echo "Pre-push guard: NOT installed in:$not_installed (see above).$([ -n "$covered" ] && echo " Installed in:$covered")$([ -n "$unguarded" ] && echo " NOT installed (no body at HEAD) in:$unguarded")" >&2
+  say "Pre-push guard: NOT installed in:$not_installed (see above)."
 elif [ -n "$unguarded" ]; then
-  echo "Pre-push guard: installed in:$covered. NOT installed (no body at HEAD) in:$unguarded (see above)." >&2
+  echo "Pre-push guard: installed in:$guarded. NOT installed (no body at HEAD) in:$unguarded (see above)." >&2
 elif [ -n "$live" ]; then
-  echo "Pre-push guard: installed in $src and in liveRepo $live."
+  echo "Pre-push guard: installed in$guarded."
 else
   echo "Pre-push guard: installed in $src. Once config.json names liveRepo, run install.sh again (or bash '$src/ops/hooks/install-hooks' '<liveRepo>') so the lanes' pushes are covered too."
 fi
+
 
 echo "Installed. Skill: $skills/dori-mode  CLI: dori  Config: ~/.dori/config.json  Doriterm: $doriterm"
 echo "Next: edit ~/.dori/config.json, then tell your agent: Dori mode"
