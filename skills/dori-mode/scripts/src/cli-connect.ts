@@ -111,7 +111,14 @@ const connect: Command = async ({ positionals, opt, values, config }) => {
     const authorizeUrl = await waitForAuthorization(session, entry, room, send);
     const state = required(stateOf(authorizeUrl), "authorize URL has no state");
     const waitMin = Number(opt("wait-min") ?? 10);
-    const take = await waitForCallback(state, key, (Number.isFinite(waitMin) ? waitMin : 10) * 60_000);
+    // A refused hub key is told to the owner and ends the run: an uncaught throw here would leave the room waiting
+    // for a button it will never see an answer to, with mcp.json already written (2026-12-08 review).
+    const take = await waitForCallback(state, key, (Number.isFinite(waitMin) ? waitMin : 10) * 60_000).catch(
+      async (e: unknown) => {
+        await say(`${entry.name}: ${e instanceof Error ? e.message : String(e)}`);
+        return die(`${entry.name}: ${e instanceof Error ? e.message : String(e)}`);
+      },
+    );
     const query = take.query ?? "";
     if (query === "") {
       await say(`${entry.name} 시간이 지나 연결을 마치지 못했어요. 다시 불러 주세요.`);
