@@ -1,62 +1,22 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  cachedVault,
-  type Ran,
   type Security,
   hasSecret,
   keychainVault,
   parseFindPassword,
-  readSecretPath,
   readSecretValue,
   vaultDir,
   vaultOff,
   writeSecret,
-  writeSecretOnce,
 } from "../src/vault.ts";
 import { keychainItems, vaultFiles, vaultNames } from "../src/vault-list.ts";
 
+import { fakeSecurity } from "./vault-fake.ts";
 const FAKE = "fake-token-1234";
-
-/** A recorder standing in for `security`: values by service, every line it was given. */
-const fakeSecurity = (
-  stored: Record<string, string> = {},
-): Security & { readonly lines: string[]; readonly calls: string[] } => {
-  const lines: string[] = [];
-  const calls: string[] = [];
-  return {
-    lines,
-    calls,
-    call: (args) => {
-      calls.push(args.join(" "));
-      if (args[0] === "find-generic-password") {
-        const service = args[args.indexOf("-s") + 1] ?? "";
-        const value = stored[service];
-        if (value === undefined) return { code: 44, out: "", err: "The specified item could not be found" } as Ran;
-        const quoted = /^[\x20-\x7e]*$/.test(value)
-          ? `"${value}"`
-          : `0x${Buffer.from(value).toString("hex").toUpperCase()}  "x"`;
-        return { code: 0, out: args.includes("-g") ? "" : `${value}\n`, err: `password: ${quoted}\n` } as Ran;
-      }
-      const dump = Object.entries(stored)
-        .map(
-          ([service]) => `keychain: "/x/login.keychain-db"\n    "svce"<blob>="${service}"\n    "acct"<blob>="dori"\n`,
-        )
-        .join("");
-      return { code: 0, out: dump, err: "" } as Ran;
-    },
-    script: (text) => {
-      lines.push(text);
-      const add = text.match(/add-generic-password -U -a dori -s (\S+) -X ([0-9a-f]*)/);
-      if (!add) return { code: 1, out: "", err: "bad line" } as Ran;
-      stored[add[1] ?? ""] = Buffer.from(add[2] ?? "", "hex").toString("utf8");
-      return { code: 0, out: "", err: "" } as Ran;
-    },
-  };
-};
 
 test("the keychain is read before the file, and the file is the fallback", () => {
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
@@ -153,74 +113,4 @@ test("a keychain that holds the item but will not hand it over is never read as 
 test("DORI_VAULT=off, 0, false or no keeps reads to the files", () => {
   for (const v of ["off", "OFF", "0", "false", "no"]) expect(vaultOff({ DORI_VAULT: v })).toBe(true);
   for (const v of ["", "on", undefined]) expect(vaultOff({ DORI_VAULT: v })).toBe(false);
-});
-
-test("a found value is kept for the ttl, a miss is asked again, and a rotated value shows after the ttl", () => {
-  let t = 0;
-  const stored: Record<string, string> = { "dori-a": "one" };
-  const security = fakeSecurity(stored);
-  const vault = cachedVault(keychainVault(security, "darwin"), 60_000, () => t);
-  expect(vault.get("dori-a")).toBe("one");
-  stored["dori-a"] = "two";
-  t = 59_000;
-  expect(vault.get("dori-a")).toBe("one");
-  t = 60_000;
-  expect(vault.get("dori-a")).toBe("two");
-  expect(vault.get("dori-b")).toBeUndefined();
-  stored["dori-b"] = "late";
-  expect(vault.get("dori-b")).toBe("late");
-  expect(security.calls.filter((c) => c.includes("dori-a"))).toHaveLength(2);
-});
-
-test("a name that could break the security -i line is refused before anything is sent", () => {
-  const security = fakeSecurity();
-  for (const bad of ["a b", "a\nb", "-x", "", "a;b"]) expect(() => writeSecret(security, bad, FAKE)).toThrow();
-  expect(security.lines).toEqual([]);
-});
-
-test("a token file named by any path is that same file (the live-eval discordTokenFile setting)", () => {
-  const home = mkdtempSync(join(tmpdir(), "vault-home-"));
-  const far = mkdtempSync(join(tmpdir(), "vault-far-"));
-  writeFileSync(join(far, "tok"), `${FAKE}-custom\n`);
-  const security = fakeSecurity({ "dori-tok": "keychain-value" });
-  expect(readSecretPath(join(far, "tok"), keychainVault(security, "darwin"), home)).toBe(`${FAKE}-custom`);
-  expect(security.calls).toEqual([]);
-  writeFileSync(join(home, "tok"), "stale-file");
-  expect(readSecretPath(join(home, "tok"), keychainVault(security, "darwin"), home)).toBe("keychain-value");
-});
-
-test("names that share a beginning are separate items: security -s matches the whole service", () => {
-  const dir = mkdtempSync(join(tmpdir(), "vault-"));
-  const stored = {
-    "dori-discord-token": "a",
-    "dori-discord-insta-token": "b",
-    "dori-browser-bridge.token": "c",
-    "dori-browser-hand.token": "d",
-  };
-  const vault = keychainVault(fakeSecurity(stored), "darwin");
-  expect(readSecretValue(dir, "discord-token", vault, dir)).toBe("a");
-  expect(readSecretValue(dir, "discord-insta-token", vault, dir)).toBe("b");
-  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBe("c");
-  expect(readSecretValue(dir, "browser-hand.token", vault, dir)).toBe("d");
-  expect(readSecretValue(dir, "instinct-token", vault, dir)).toBeUndefined();
-});
-
-test("a new secret file is made once: a second first run keeps the first value", () => {
-  const dir = mkdtempSync(join(tmpdir(), "vault-"));
-  const f = join(dir, "sub", "browser-bridge.token");
-  expect(writeSecretOnce(f, "first")).toBe(true);
-  expect(writeSecretOnce(f, "second")).toBe(false);
-  expect(readFileSync(f, "utf8")).toBe("first");
-  expect(statSync(f).mode & 0o777).toBe(0o600);
-});
-
-test("security -g's real stderr (macOS, captured with fake values) parses, quoted and hex, at column 0 or indented", () => {
-  // Captured 2026-12-07 on this Mac: `security find-generic-password -a dori -s dori-fmt-selftest -g 2>&1 >/dev/null`.
-  const quoted =
-    'keychain: "/Users/x/Library/Keychains/login.keychain-db"\nclass: "genp"\nattributes:\n    "svce"<blob>="dori-fmt-selftest"\npassword: "fake-abc"\n';
-  const hex = 'password: 0x66616B6501EAB080  "fake\\001\\352\\260\\200"\n';
-  expect(parseFindPassword(quoted)).toBe("fake-abc");
-  expect(parseFindPassword(hex)).toBe("fake\u0001가");
-  expect(parseFindPassword('    password: "fake-abc"\n')).toBe("fake-abc");
-  expect(parseFindPassword(`    ${hex}`)).toBe("fake\u0001가");
 });

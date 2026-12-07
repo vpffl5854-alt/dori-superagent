@@ -18,6 +18,8 @@ if [ -z "$hand" ]; then
   [ -s "$tok" ] || { mkdir -p "$(dirname "$tok")"; openssl rand -hex 24 > "$tok"; chmod 600 "$tok"; }
   hand="$(cat "$tok")"
 fi
+# The token goes into JavaScript between quotes: only the hex (or other plain) characters a token is made of may go there.
+[[ "$hand" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "DORI_HAND_FAILED the hand token has characters that cannot go into background.js" >&2; exit 1; }
 res="$here/xcode/DoriHand/DoriHand Extension/Resources"
 cp "$here/ext/manifest.json" "$here/ext/content.js" "$res/"
 { printf 'const DORI_HAND_TOKEN = "%s";\n' "$hand"; cat "$here/ext/background.js"; } > "$res/background.js"

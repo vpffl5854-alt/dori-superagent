@@ -25,6 +25,7 @@ const text = (b: Uint8Array | null): string => (b ? new TextDecoder().decode(b) 
 
 /** A keychain that would ask someone at the screen never holds a loop: `security` is killed after this long. */
 const SECURITY_TIMEOUT_MS = 10_000;
+const SECURITY_BIN = "/usr/bin/security";
 
 export const realSecurity: Security = {
   call: (args) => {
@@ -90,18 +91,27 @@ const unescapeC = (s: string): string =>
 
 /**
  * A vault that keeps each value it found for `ttlMs`, so a loop asking for the same token several times a tick spawns
- * `security` once; a miss or a failure is never kept, and a rotated value is picked up within `ttlMs`.
+ * `security` once; a refusal is kept as long (a keychain that wants someone at the screen costs one wait, not one per
+ * read); a miss is never kept, and a rotated value is picked up within `ttlMs`.
  */
 export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Date.now): Vault => {
-  const kept = new Map<string, { value: string; at: number }>();
+  const kept = new Map<string, { value?: string; error?: unknown; at: number }>();
   return {
     get: (service) => {
       const hit = kept.get(service);
-      if (hit && now() - hit.at < ttlMs) return hit.value;
-      const value = vault.get(service);
-      if (value === undefined) kept.delete(service);
-      else kept.set(service, { value, at: now() });
-      return value;
+      if (hit && now() - hit.at < ttlMs) {
+        if (hit.error !== undefined) throw hit.error;
+        return hit.value;
+      }
+      try {
+        const value = vault.get(service);
+        if (value === undefined) kept.delete(service);
+        else kept.set(service, { value, at: now() });
+        return value;
+      } catch (error) {
+        kept.set(service, { error, at: now() });
+        throw error;
+      }
     },
   };
 };
@@ -149,6 +159,20 @@ export const readSecretValue = (
   return stored !== undefined ? stored || undefined : readFile(file);
 };
 
+/**
+ * Every value a token file may currently hold, for comparisons that must not miss one (the Cue guard): the keychain's
+ * `dori-<name>` when this is the vault's directory (a refusal is skipped, not fatal) and the file itself.
+ */
+export const secretCandidates = (path: string, vault: Vault = defaultVault(), home: string = vaultDir()): string[] => {
+  const found = [readFile(path)];
+  if (resolve(dirname(path)) === resolve(home)) {
+    try {
+      found.push(vault.get(`${SERVICE_PREFIX}${basename(path)}`));
+    } catch {}
+  }
+  return found.filter((v): v is string => !!v);
+};
+
 /** A token file named by its full path (any directory): `readSecretValue(dirname(path), basename(path))`, same file read. */
 export const readSecretPath = (
   path: string,
@@ -180,7 +204,10 @@ export const writeSecret = (security: Security, name: string, value: string): vo
   if (!SECRET_NAME.test(name)) throw new Error("a secret name is 1-64 letters, digits, dot, dash or underscore");
   if (!value) throw new Error(`a secret cannot be empty (${name})`);
   const hex = Buffer.from(value, "utf8").toString("hex");
-  const r = security.script(`add-generic-password -U -a ${ACCOUNT} -s ${SERVICE_PREFIX}${name} -X ${hex}\n`);
+  // -T names the reader the item trusts: every dori read goes through this same `security`, so none of them prompts.
+  const r = security.script(
+    `add-generic-password -U -a ${ACCOUNT} -s ${SERVICE_PREFIX}${name} -T ${SECURITY_BIN} -X ${hex}\n`,
+  );
   if (r.code !== 0) throw new Error(`security could not store ${SERVICE_PREFIX}${name}: ${r.err.trim().slice(0, 160)}`);
 };
 

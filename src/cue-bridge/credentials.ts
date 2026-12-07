@@ -6,7 +6,7 @@
  * that belongs to another bot on Discord, is refused before anything is sent. Nothing here logs a token value.
  */
 import { join } from "node:path";
-import { readSecretPath } from "../vault.ts";
+import { readSecretPath, secretCandidates } from "../vault.ts";
 
 export type DiscordCreds = {
   readonly cueToken: string;
@@ -92,12 +92,12 @@ export const loadCredentials = (
 };
 
 /**
- * The Cue bot token, after the guard: it must differ from every other bot token file (compared by content, never
- * logged), and the caller then checks the Discord identity with `identifyToken` + `assertOwnBot`.
+ * The Cue bot token, after the guard: it must differ from every other bot token, in its file and in the keychain both
+ * (compared by content, never logged), and the caller then checks the Discord identity with `identifyToken` + `assertOwnBot`.
  */
 export const assertCueToken = (home: string, token: string): void => {
   for (const file of OTHER_TOKEN_FILES) {
-    if (readSecret(join(home, file)) === token)
+    if (secretCandidates(join(home, file)).includes(token))
       throw new CredentialError(
         `${file} holds this same token; the Cue bot needs its own token and never speaks as another bot`,
       );
