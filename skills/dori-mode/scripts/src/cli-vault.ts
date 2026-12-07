@@ -6,11 +6,10 @@ import {
   keychainVault,
   readSecretValue,
   realSecurity,
-  vaultFiles,
   vaultDir,
-  vaultNames,
   writeSecret,
 } from "../../../../src/vault.ts";
+import { vaultFiles, vaultNames } from "../../../../src/vault-list.ts";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 

@@ -8,18 +8,16 @@ import {
   type Ran,
   type Security,
   hasSecret,
-  keychainItems,
   keychainVault,
   parseFindPassword,
   readSecretPath,
   readSecretValue,
   vaultDir,
-  vaultFiles,
   vaultOff,
-  vaultNames,
   writeSecret,
   writeSecretOnce,
 } from "../src/vault.ts";
+import { keychainItems, vaultFiles, vaultNames } from "../src/vault-list.ts";
 
 const FAKE = "fake-token-1234";
 
@@ -214,4 +212,15 @@ test("a new secret file is made once: a second first run keeps the first value",
   expect(writeSecretOnce(f, "second")).toBe(false);
   expect(readFileSync(f, "utf8")).toBe("first");
   expect(statSync(f).mode & 0o777).toBe(0o600);
+});
+
+test("security -g's real stderr (macOS, captured with fake values) parses, quoted and hex, at column 0 or indented", () => {
+  // Captured 2026-12-07 on this Mac: `security find-generic-password -a dori -s dori-fmt-selftest -g 2>&1 >/dev/null`.
+  const quoted =
+    'keychain: "/Users/x/Library/Keychains/login.keychain-db"\nclass: "genp"\nattributes:\n    "svce"<blob>="dori-fmt-selftest"\npassword: "fake-abc"\n';
+  const hex = 'password: 0x66616B6501EAB080  "fake\\001\\352\\260\\200"\n';
+  expect(parseFindPassword(quoted)).toBe("fake-abc");
+  expect(parseFindPassword(hex)).toBe("fake\u0001가");
+  expect(parseFindPassword('    password: "fake-abc"\n')).toBe("fake-abc");
+  expect(parseFindPassword(`    ${hex}`)).toBe("fake\u0001가");
 });

@@ -6,7 +6,7 @@
  * that belongs to another bot on Discord, is refused before anything is sent. Nothing here logs a token value.
  */
 import { join } from "node:path";
-import { readSecretValue } from "../vault.ts";
+import { readSecretPath } from "../vault.ts";
 
 export type DiscordCreds = {
   readonly cueToken: string;
@@ -30,9 +30,13 @@ export class CredentialError extends Error {
   }
 }
 
+/** Keychain first, then the file (src/vault.ts); a keychain that will not hand an item over is a CredentialError too. */
 const readSecret = (path: string): string | undefined => {
-  const parts = path.split("/");
-  return readSecretValue(parts.slice(0, -1).join("/"), parts.at(-1) ?? "");
+  try {
+    return readSecretPath(path);
+  } catch (e) {
+    throw new CredentialError(e instanceof Error ? e.message : String(e));
+  }
 };
 
 export type TokenIdentity = { readonly id: string; readonly bot: boolean };
