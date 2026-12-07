@@ -32,7 +32,8 @@ export const smsFetch =
       headers: { "x-hub": key },
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw new Error(`대문 ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    // The door's own words stay out: this message goes to 도리방 and into the task history.
+    if (!res.ok) throw new Error(`대문 ${res.status}: 도리톡 대문이 문자를 내주지 않았어요`);
     const o = (await res.json()) as { sms?: SmsHit | null };
     return o.sms ?? null;
   };
@@ -129,5 +130,6 @@ export const smsDeps = (config: DoriConfig, since: number, stopped: () => boolea
   stopped,
 });
 
+/** The stderr line: never the code itself, since the pane log keeps it. */
 export const smsLine = (s: SmsHit): string =>
-  `${s.code ? `번호 ${s.code}` : "번호 없음"} · ${s.from || "보낸 이 없음"} · ${new Date(s.t).toLocaleTimeString("ko-KR")}`;
+  `${s.code ? "번호 있음" : "번호 없음"} · ${s.from || "보낸 이 없음"} · ${new Date(s.t).toLocaleTimeString("ko-KR")}`;

@@ -198,7 +198,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       history,
       w ? [w.title, ...titles.filter((t) => t !== w.title)] : [],
       w ? (d.tips?.(w.app) ?? []) : [],
-      onWeb ? (seen.page ? webView(seen.page) : "(페이지를 아직 못 읽었어요)") : undefined,
+      onWeb ? (seen.page ? webView(seen.page, d.codeSince !== undefined) : "(페이지를 아직 못 읽었어요)") : undefined,
     );
     const thought = await d.think(tier, q);
     const dec = "text" in thought ? parseDecision(thought.text) : undefined;

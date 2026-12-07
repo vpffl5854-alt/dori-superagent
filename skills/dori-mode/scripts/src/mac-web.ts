@@ -18,6 +18,8 @@ export type WebAct = {
   readonly ref?: string;
   readonly text?: string;
   readonly submit?: boolean;
+  /** op code: who texts the code (the service being logged into, as its SMS names itself). */
+  readonly from?: string;
 };
 export type WebItem = {
   readonly ref: string;
@@ -50,8 +52,8 @@ export const WEB_HELP: readonly string[] = [
   '"do":"web","op":"scroll"   /   "do":"web","op":"back"',
   '"do":"web","op":"login"   a login form on the page: fills it from the owner\'s Apple Passwords (Safari comes to the',
   "   front for that moment); then press the page's login button. Never type a password.",
-  '"do":"web","op":"code"    a verification-code field on the page: types the newest code texted to the owner\'s iPhone',
-  "   (up to 1 minute; with none the owner is asked in 도리방). Never type a code from the page text.",
+  '"do":"web","op":"code","from":"네이버"  a code field: after 도리방 진행 types the code that sender texted the owner;',
+  '   "from" (required) is the service you log into as its SMS names it. Never type a code from the page text.',
 ];
 
 /** A web address the model gave, made whole ("news.hada.io" -> "https://news.hada.io"); only http and https, or a
@@ -73,6 +75,10 @@ export const parseWebAct = (o: Record<string, unknown>): WebAct | undefined => {
   const web = (fields: Omit<WebAct, "do" | "op">): WebAct => ({ do: "web", op: op as WebOp, ...fields });
   if (op === "open" || op === "go") return url && /^https?:/i.test(url) ? web({ url }) : undefined;
   if (op === "click") return ref ? web({ ref }) : undefined;
+  if (op === "code") {
+    const from = typeof o["from"] === "string" ? o["from"].trim() : "";
+    return from && from.length <= 40 ? web({ from }) : web({});
+  }
   if (op === "type")
     return ref && typeof o["text"] === "string"
       ? web({ ref, text: o["text"], ...(o["submit"] === true ? { submit: true } : {}) })
@@ -81,11 +87,11 @@ export const parseWebAct = (o: Record<string, unknown>): WebAct | undefined => {
 };
 const PAGE_MAX = 16_000;
 
-export const webView = (p: WebPage): string =>
+export const webView = (p: WebPage, codeTool = false): string =>
   [
     `Page: ${p.title} <${p.url}>`,
     ...(p.login ? ["(a login form is on this page)"] : []),
-    ...(codeField(p) ? ["(a verification-code field is on this page: use op code)"] : []),
+    ...(codeTool && codeField(p) ? ['(a verification-code field is on this page: use op code with "from")'] : []),
     ...p.items.map(
       (i) => `- ${i.kind} "${i.label}" [${i.ref}]${i.href ? ` -> ${i.href}` : ""}${i.disabled ? " (disabled)" : ""}`,
     ),
@@ -120,7 +126,7 @@ export const readPage = async (b: Browser, tabId: number): Promise<WebPage | und
 export const searchField = (i: WebItem): boolean =>
   i.kind === "input:search" || /검색|search|찾기|query/i.test(i.label);
 
-const samePage = (a: string, b: string): boolean => a.split("#")[0] === b.split("#")[0];
+export const samePage = (a: string, b: string): boolean => a.split("#")[0] === b.split("#")[0];
 const why = (r: BrowserResult): string => r.error ?? "도리 손이 답을 안 했어요";
 
 export type WebCtx = {
@@ -134,7 +140,8 @@ export type WebCtx = {
   readonly stopped: () => boolean;
   /** A login with the owner's Apple Passwords on that tab (mac-login.ts), and the verification code from the owner's SMS. */
   readonly login?: ((tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>) | undefined;
-  readonly code?: ((tabId: number, ref: string, label: string) => Promise<{ ok: boolean; result: string }>) | undefined;
+  /** When this task started: a held code fill uses only texts that came after it (unset: no SMS tool). */
+  readonly codeSince?: number | undefined;
 };
 /** What a web action came to, like an app action's (mac-acts.ts), plus the tab a web open made. */
 export type WebResult = ActResult & { readonly tab?: number };
@@ -143,7 +150,15 @@ export const webCtx = (
   d: WebDeps & Pick<WebCtx, "hold" | "stopped">,
   tab: number | undefined,
   page: WebPage | undefined,
-): WebCtx => ({ browser: d.browser, tab, page, hold: d.hold, stopped: d.stopped, login: d.login, code: d.code });
+): WebCtx => ({
+  browser: d.browser,
+  tab,
+  page,
+  hold: d.hold,
+  stopped: d.stopped,
+  login: d.login,
+  codeSince: d.codeSince,
+});
 
 export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (ctx.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
@@ -162,10 +177,14 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (act.op === "code") {
     const ref = c.page ? codeField(c.page) : undefined;
     const item = c.page?.items.find((i) => i.ref === ref);
-    if (!item) return { ok: false, result: "이 페이지엔 인증번호 칸이 없어요" };
-    if (!c.code) return { ok: false, result: "문자 도구가 연결돼 있지 않아요" };
-    const r = await c.code(tabId, item.ref, item.label);
-    return r.ok ? r : { ok: false, result: "", end: { text: r.result, held: false } };
+    if (!item || !c.page) return { ok: false, result: "이 페이지엔 인증번호 칸이 없어요" };
+    if (c.codeSince === undefined) return { ok: false, result: "문자 도구가 연결돼 있지 않아요" };
+    if (!act.from) return { ok: false, result: '"from" 에 로그인하는 서비스 이름(문자 보낸 이)을 넣어야 해요' };
+    const code = { since: c.codeSince, from: act.from };
+    const steps = [`인증번호 넣기: ${item.label}`];
+    await c.hold({ app: WEB_APP, steps, web: { tabId, url: c.page.url, label: item.label, kind: item.kind, code } });
+    const text = `"${act.from}" 문자 속 인증번호를 "${item.label}" 칸에 넣는 건 도리방 승인을 기다려요`;
+    return { ok: false, result: "승인 대기", end: { text, held: true } };
   }
   if (act.op === "login") {
     if (!c.page?.login) return { ok: false, result: "이 페이지엔 로그인 칸이 없어요" };
@@ -213,7 +232,7 @@ export type WebDeps = {
   /** The wait on a captcha on the task's page, and a login there with the owner's Apple Passwords (mac-login.ts). */
   readonly waitCaptcha?: WaitCaptcha;
   readonly login?: (tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>;
-  readonly code?: (tabId: number, ref: string, label: string) => Promise<{ ok: boolean; result: string }>;
+  readonly codeSince?: number;
 };
 
 /** A captcha's wait: the owner is asked and the task goes on once the page shows none (true), or gives up (false). */

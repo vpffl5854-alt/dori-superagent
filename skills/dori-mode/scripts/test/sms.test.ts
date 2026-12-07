@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 
 import type { BrowserCmd, BrowserResult } from "../src/browser-bridge.ts";
 import { codeField, fillCode, noSmsText } from "../src/mac-login.ts";
-import { doWeb, type WebPage, webView } from "../src/mac-web.ts";
+import { approvalText, type MacTask } from "../src/mac.ts";
+import { doWeb, parseWebAct, type WebPage, webCtx, webView } from "../src/mac-web.ts";
 import { parseSince, type SmsHit, smsFetch, smsFetchOf, waitSms } from "../src/sms.ts";
 
 const hit = (o: Partial<SmsHit> = {}): SmsHit => ({
@@ -113,60 +114,54 @@ const web = (answer: (c: BrowserCmd) => BrowserResult = () => ({ ok: true })) =>
   return { sent, browser };
 };
 
-test("code op: 페이지의 인증번호 칸을 찾아 문자 속 번호를 넣는다(모델에게 칸이 있다고 알린다)", async () => {
+test("code op: 보낸 이(from)를 받아 도리방 승인을 걸고, 그 자리에선 아무것도 넣지 않는다", async () => {
+  expect(parseWebAct({ op: "code", from: " 네이버 " })).toEqual({ do: "web", op: "code", from: "네이버" });
+  expect(parseWebAct({ op: "code" })).toEqual({ do: "web", op: "code" });
+  expect(parseWebAct({ op: "code", from: "x".repeat(41) })).toEqual({ do: "web", op: "code" });
   const w = web();
-  const typed: string[] = [];
-  const r = await doWeb(
-    { do: "web", op: "code" },
+  const held: MacTask[] = [];
+  const ctx = webCtx(
+    { browser: w.browser, codeSince: 1_000, hold: async (t) => void held.push(t), stopped: () => false },
+    7,
+    codePage,
+  );
+  expect(ctx.codeSince).toBe(1_000);
+  const r = await doWeb({ do: "web", op: "code", from: "네이버" }, ctx);
+  expect(r.ok).toBe(false);
+  expect(r.end?.held).toBe(true);
+  expect(held).toEqual([
     {
-      browser: w.browser,
-      tab: 7,
-      page: codePage,
-      hold: async () => undefined,
-      stopped: () => false,
-      code: async (tabId, ref, label) => {
-        typed.push(`${tabId}:${ref}:${label}`);
-        return { ok: true, result: "넣었음" };
+      app: "Safari",
+      steps: ["인증번호 넣기: 인증번호"],
+      web: {
+        tabId: 7,
+        url: codePage.url,
+        label: "인증번호",
+        kind: "input:text",
+        code: { since: 1_000, from: "네이버" },
       },
     },
-  );
-  expect(r).toEqual({ ok: true, result: "넣었음" });
-  expect(typed).toEqual(["7:e1:인증번호"]);
-  expect(webView(codePage)).toContain("verification-code field");
+  ]);
+  expect(approvalText("x", held[0]!, held[0]!.steps)).toContain('"네이버" 문자 속 인증번호 → "인증번호" 칸');
+  expect(w.sent).toHaveLength(0);
+  expect(webView(codePage, true)).toContain("verification-code field");
+  expect(webView(codePage)).not.toContain("verification-code field");
 });
 
-test("code op: 칸이 없거나 도구가 없으면 못 한다; 문자를 못 받으면 도리방에 물어보고 일을 멈춘다", async () => {
+test("code op: 칸이 없거나, 문자 도구가 없거나, from 이 없으면 승인도 걸지 않는다", async () => {
   const w = web();
-  const base = { browser: w.browser, tab: 7, hold: async () => undefined, stopped: () => false };
-  const noField = await doWeb({ do: "web", op: "code" }, { ...base, page: { ...codePage, items: [] } });
-  expect(noField.result).toContain("인증번호 칸이 없어요");
-  const noTool = await doWeb({ do: "web", op: "code" }, { ...base, page: codePage });
-  expect(noTool.ok).toBe(false);
-  const asked: string[] = [];
-  const none = await doWeb(
-    { do: "web", op: "code" },
-    {
-      ...base,
-      page: codePage,
-      code: (tabId, ref, label) =>
-        fillCode(
-          tabId,
-          ref,
-          label,
-          {
-            browser: w.browser,
-            since: 1,
-            latest: async () => null,
-            ask: async (t) => void asked.push(t),
-          },
-          { waitMs: 0 },
-        ),
-    },
+  const held: MacTask[] = [];
+  const base = { browser: w.browser, tab: 7, hold: async (t: MacTask) => void held.push(t), stopped: () => false };
+  const noField = await doWeb(
+    { do: "web", op: "code", from: "네이버" },
+    { ...base, codeSince: 1, page: { ...codePage, items: [] } },
   );
-  expect(none.ok).toBe(false);
-  expect(none.end?.held).toBe(false);
-  expect(none.end?.text).toContain("지브가 넣어야");
-  expect(asked).toEqual([noSmsText("인증번호", 0)]);
+  expect(noField.result).toContain("인증번호 칸이 없어요");
+  const noTool = await doWeb({ do: "web", op: "code", from: "네이버" }, { ...base, page: codePage });
+  expect(noTool.result).toContain("문자 도구");
+  const noFrom = await doWeb({ do: "web", op: "code" }, { ...base, codeSince: 1, page: codePage });
+  expect(noFrom.result).toContain('"from"');
+  expect(held).toHaveLength(0);
   expect(w.sent).toHaveLength(0);
 });
 
@@ -189,4 +184,20 @@ test("fillCode: 이 일을 시작한 때(since)로 문자를 묻고, 번호를 �
   expect(w.sent).toEqual([{ op: "type", args: { tabId: 7, ref: "e1", text: "482911" } }]);
   expect(asked).toHaveLength(0);
   expect(ranges[0]?.since).toBe(1_000);
+});
+
+test("fillCode: 기다려도 문자가 없으면 도리방에 '문자 안 옴'을 묻고 아무것도 넣지 않는다", async () => {
+  const w = web();
+  const asked: string[] = [];
+  const r = await fillCode(
+    7,
+    "e1",
+    "인증번호",
+    { browser: w.browser, since: 1, from: "네이버", latest: async () => null, ask: async (t) => void asked.push(t) },
+    { waitMs: 0 },
+  );
+  expect(r.ok).toBe(false);
+  expect(r.result).toContain("지브가 넣어야");
+  expect(asked).toEqual([noSmsText("인증번호", 0)]);
+  expect(w.sent).toHaveLength(0);
 });
