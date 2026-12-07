@@ -99,11 +99,11 @@ running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
         else j += 2
       }
       if ($j == "review") {
-        # --help anywhere on the line ends the CLI at its usage before any review starts: review o/r#20 --help
-        # and review --help o/r#20 both print usage. A help that is a flag value (e.g. --text --help) does not count.
-        # passes the text on, so a token after a value-taking flag is not the own --help and does not count.
+        # --help exactly, two dashes, whole token: that is what the CLI reads as its usage, wherever it sits on the line
+        # (review o/r#20 --help and review --help o/r#20 both print usage and start no review). A single-dash -help is
+        # not the CLI help but a value or a positional, so it must not let a running review push through.
         for (k = i + 1; k <= NF; k++) {
-          if ($k ~ /^-{1,2}help(=|$)/ && $k !~ /=/) { usage = 1; break }
+          if ($k == "--help") { usage = 1; break }
         }
         if (usage) continue
         at = 0

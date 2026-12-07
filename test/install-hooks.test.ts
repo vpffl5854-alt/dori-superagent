@@ -229,7 +229,7 @@ test("a liveRepo whose HEAD has no body is reported as not installed, the clone 
   const r = install();
   // The clone is the only root "installed" may name: a line naming both would read as a guarded liveRepo.
   const summary = r.out + r.err;
-  const guardedLine = summary.includes(`installed in: ${src}. NOT installed (no body at HEAD) in: ${live}`);
+  const guardedLine = summary.includes(`Installed in: ${src}`) && summary.includes(`NOT installed (no body at HEAD) in: ${live}`);
   expect([r.code, guarded(src), guarded(live), guardedLine]).toEqual([0, true, false, true]);
   expect(summary).toContain(`Pre-push guard: NOT installed in ${live}: its HEAD has no ops/hooks/pre-push`);
 });

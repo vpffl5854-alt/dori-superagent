@@ -162,7 +162,7 @@ if [ -n "$live" ] && [ ! -e "$live/.git" ]; then
 elif [ -n "$not_installed" ]; then
   say "Pre-push guard: NOT installed in:$not_installed (see above)."
 elif [ -n "$unguarded" ]; then
-  echo "Pre-push guard: installed in:$guarded. NOT installed (no body at HEAD) in:$unguarded (see above)." >&2
+  say "Pre-push guard: (see above for the root with no body at HEAD)."
 elif [ -n "$live" ]; then
   echo "Pre-push guard: installed in$guarded."
 else

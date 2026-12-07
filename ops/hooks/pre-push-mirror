@@ -25,7 +25,10 @@ blob=""
 if [ -n "$checkout" ] && [ -e "$checkout/.git" ]; then
   for path in ops/hooks/pre-push skills/dori-mode/scripts/ops/hooks/pre-push; do
     # The blob at HEAD, not this checkout's copy of it: the commit being pushed is what the push is guarded by.
-    blob="$(git -C "$checkout" rev-parse -q --verify "HEAD:$path" 2>/dev/null)" && break
+    # A git that cannot answer (unborn HEAD, a broken repository) is not a checkout without the body: the push is
+    # refused below rather than let through on a guard that never ran.
+    if out="$(git -C "$checkout" rev-parse -q --verify "HEAD:$path" 2>/dev/null)"; then blob="$out"; break; fi
+    git -C "$checkout" cat-file -e "HEAD" 2>/dev/null || { echo "pre-push: git cannot read $checkout at all; nothing guards this push." >&2; exit 1; }
     blob=""
   done
 fi
