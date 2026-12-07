@@ -118,11 +118,12 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       return void console.log(`DORICHAT_MAC solved ${mp.id}`);
     }
     if (mp) {
-      const ok = decidePending(config, mp.id, mp.action === "go");
-      const text = !ok
+      const held = decidePending(config, mp.id, mp.action === "go");
+      const ok = held !== undefined;
+      const text = !held
         ? `${mp.id}: 이미 처리했어요`
         : mp.action === "go"
-          ? `${mp.id}: 진행 — 맥손이 할게요`
+          ? `${mp.id}: 진행 — ${held === "iphone" ? "아이폰 손" : "맥손"}이 할게요`
           : `${mp.id}: 버렸어요`;
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
