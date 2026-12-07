@@ -16,6 +16,24 @@ test("nothing new on the branch: no restart, no check, and the owner hears there
   expect(r.told[0]).toContain("새 코드가 없어요");
 });
 
+// The branch tip is the commit already checked out: --force is the only way to check it again (the 0ee0d6f case).
+test("--force with the tip already checked out runs the check on it, without a merge", async () => {
+  const r = rig({ tip: OLD });
+  expect((await go(r, true)).outcome).toBe("deployed");
+  expect(r.git.some((a) => a[0] === "merge")).toBe(false);
+  expect(r.head()).toBe(OLD);
+  expect(r.restarts()).toBe(1);
+  expect(r.told[0]).toContain("시험 통과");
+});
+
+test("--force re-running the checked-out tip puts the same commit back when the check fails", async () => {
+  const r = rig({ tip: OLD, results: [{ name: "도리톡", status: "fail", detail: "x", ms: 1 }] });
+  expect((await go(r, true)).outcome).toBe("rolled-back");
+  expect(r.git).toContainEqual(["reset", "--hard", OLD]);
+  expect(r.head()).toBe(OLD);
+  expect(r.state.get("deploy-blocked")).toBe(OLD);
+});
+
 test("new code that passes the check stays, and the owner hears it with every scenario line", async () => {
   const r = rig();
   expect((await go(r)).outcome).toBe("deployed");

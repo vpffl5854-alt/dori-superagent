@@ -111,6 +111,8 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     lines,
   });
   if (to === head) {
+    // --force on a tip already checked out re-runs the check on it without a merge: nothing to roll back to but itself.
+    if (o.force) return await keepOrRollBack(d, o, head, head, requiredScenarios([]));
     await d.tell({ outcome: "nothing", to: head, text: `[배포] 받을 새 코드가 없어요(배포본이 이미 ${short(head)})` });
     return done("nothing");
   }
