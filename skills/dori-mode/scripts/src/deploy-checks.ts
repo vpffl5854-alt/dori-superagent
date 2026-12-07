@@ -84,7 +84,7 @@ export const finishRollback = async (d: DeployDeps, head: string, branch: string
       ? `끊겼던 되돌리기를 마치지 못했어요(${again.join(", ")}): 서비스가 시험 안 된 코드일 수 있어요. 확인이 필요해요`
       : `끊겼던 되돌리기를 마쳤어요: 서비스를 ${short(head)} 로 다시 띄움`;
     const kind = again.length ? "rollback-failed" : "needs-check";
-    await d.tell({ outcome: kind, to: "", text: `[배포] ${what}` });
+    await d.tell({ outcome: kind, to: head, text: `[배포] ${what}` });
   }
 };
 

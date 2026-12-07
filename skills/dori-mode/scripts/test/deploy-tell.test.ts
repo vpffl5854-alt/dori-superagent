@@ -87,7 +87,8 @@ test("a deployed result keeps away from 도리방 and waits in the briefing line
     lead: true,
   });
   expect(r.room).toHaveLength(0);
-  expect(r.briefed).toEqual(["[배포] aaaaaaa → ccccccc 반영, 시험 통과"]);
+  // The briefing puts it under its own [배포] section, so the line does not say [배포] twice.
+  expect(r.briefed).toEqual(["aaaaaaa → ccccccc 반영, 시험 통과"]);
 });
 
 test("the same result for the same commit is not sent to 도리방 twice within an hour; the lead still hears it", async () => {
@@ -135,7 +136,7 @@ test("the briefing reads the waiting deploys and clears them only once sent", ()
   const state = mkdtempSync(join(tmpdir(), "dori-briefing-"));
   const path = join(state, "deploy-tell-briefing.jsonl");
   expect(deployBriefing(state).lines).toEqual([]);
-  writeFileSync(path, "[배포] a → b 반영, 시험 통과\n[배포] b → c 반영, 시험 통과\n");
+  writeFileSync(path, "a → b 반영, 시험 통과\nb → c 반영, 시험 통과\n");
   const d = deployBriefing(state);
   expect(d.lines).toHaveLength(2);
   d.clear();
@@ -145,6 +146,13 @@ test("the briefing reads the waiting deploys and clears them only once sent", ()
 test("the words the owner reads carry no bracket mark, but a package refusal that kept one is stripped", () => {
   expect(withoutMark("[pkg] [배포] 백업")).toBe("[배포] 백업");
   expect(withoutMark("[배포] 백업")).toBe("[배포] 백업");
+});
+
+test("a room with no chatId is a failed ring: nothing remembered, nothing counted as heard by 지브", async () => {
+  const r = rig();
+  const deps = { ...r.deps, room: () => Promise.reject(new Error("no chatId")) };
+  expect(await deliverDeployTell(deps, out("rollback-failed"))).toEqual({ room: true, lead: true });
+  expect(r.disk()).toBeUndefined();
 });
 
 test("a quiet hour is recorded only once the room actually sent, so a failed ring still rings next time", async () => {

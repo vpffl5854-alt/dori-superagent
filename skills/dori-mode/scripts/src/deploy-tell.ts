@@ -70,6 +70,9 @@ export const tellKey = (t: DeployTell): string => `${t.kind ?? t.outcome} ${t.to
 /** A line says what happened in brackets: `[rolled-back] [배포] …`, or the `[배포]` every deploy line starts with. */
 export const withoutMark = (text: string): string => text.replace(/^\[[a-z-]+\]\s/, "");
 
+/** The line as it goes into the briefing's own [배포] section: the `[배포]` prefix would be said twice. */
+export const briefingLine = (text: string): string => withoutMark(text).replace(/^\[배포\]\s*/, "");
+
 const parse = (raw: string | undefined): Seen => {
   try {
     const v = JSON.parse(raw ?? "") as unknown;
@@ -106,7 +109,7 @@ export const deliverDeployTell = async (
       // not sent, so not remembered: the next one of its kind rings
     }
   } else if (t.outcome === "deployed") {
-    d.briefing?.append(withoutMark(t.text).split("\n")[0] ?? t.text);
+    d.briefing?.append(briefingLine(t.text).split("\n")[0] ?? t.text);
   }
   return { room, lead };
 };
@@ -134,13 +137,18 @@ export const deployTell = async (
   const harness = (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness;
   const deps: DeployTellDeps = {
     now: Date.now,
-    log: console.log,
-    room: (t) => bot?.cfg.chatId && bot.tg.send({ chatId: bot.cfg.chatId }, `[회귀 시험] ${withoutMark(t)}`),
+    log: (line) => console.log(withoutMark(line)),
+    // No chat to ring is a failed ring, not a quiet one: the line stays unremembered, so it rings again once chatId is set.
+    room: (t) =>
+      bot?.cfg.chatId
+        ? bot.tg.send({ chatId: bot.cfg.chatId }, `[회귀 시험] ${withoutMark(t).slice(0, 4000)}`)
+        : Promise.reject(new Error("dorichat has no chatId to ring")),
     lead: (t) => harness?.length && run([...harness, "send", "lead", "--text", t.slice(0, 1500)]),
     briefing: { append: (l) => appendFileSync(briefingPath(config.stateDir), `${l}\n`) },
     sent: fileSent(join(config.stateDir, "deploy-tell.json")),
   };
-  // A package refusal is a rollback that did not happen: it rings like one.
+  // A package refusal is a rollback that did not happen: it rings like one, under its own name for the quiet hour.
   const outcome = told.outcome === "pkg" ? "rollback-failed" : told.outcome;
-  await deliverDeployTell(deps, { outcome, text: told.text, ...("to" in told && told.to ? { to: told.to } : {}) });
+  const to = "to" in told ? told.to : "";
+  await deliverDeployTell(deps, { outcome, kind: told.outcome, text: told.text, ...(to ? { to } : {}) });
 };

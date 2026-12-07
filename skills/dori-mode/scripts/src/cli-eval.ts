@@ -142,8 +142,7 @@ const evalCmd: Command = async ({ opt, values, config }) => {
 };
 
 /** The command line to run this same deploy again in the foreground: everything after the runtime, minus `--background`. */
-export const backgroundArgv = (argv: readonly string[]): string[] =>
-  argv.slice(1).filter((a) => a !== "--background" && a !== "--background=true");
+export const backgroundArgv = (argv: readonly string[]): string[] => argv.slice(1).filter((a) => a !== "--background");
 
 /** Runs this same deploy as its own session, detached from the caller: the lead pane stays free to answer the room
  * scenarios, and a restart of the caller's own service (the 도리방 listener) cannot take the deploy down with it. */

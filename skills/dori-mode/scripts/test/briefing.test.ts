@@ -34,9 +34,10 @@ test("deploys that went live are a briefing section, right after the night's fix
     shorts: [],
     approvals: [],
     fixes: ["c79ba48: 검증 고침"],
-    deploys: ["[배포] aaaaaaa → bbbbbbb 반영, 시험 통과"],
+    deploys: ["aaaaaaa → bbbbbbb 반영, 시험 통과"],
   });
-  expect(text).toContain("[배포] 1건\n- [배포] aaaaaaa → bbbbbbb 반영, 시험 통과");
+  expect(text).toContain("[배포] 1건\n- aaaaaaa → bbbbbbb 반영, 시험 통과");
+  expect(text.split("\n").filter((l) => l.includes("[배포]"))).toHaveLength(1);
   expect(text.indexOf("[배포]")).toBeGreaterThan(text.indexOf("[어젯밤 고친 것]"));
   expect(
     renderBriefing({ now, finished: [], working: [], lost: [], faults: [], shorts: [], approvals: [] }),

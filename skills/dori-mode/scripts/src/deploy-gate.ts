@@ -68,7 +68,7 @@ export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployRes
   if (!release) {
     await d.tell({
       outcome: "busy",
-      to: "",
+      to: o.branch,
       text: "[배포] 다른 배포가 한 시간 넘게 끝나지 않아 이번 것은 반영하지 못했어요: dori-skill deploy --background 를 다시 돌려 주세요",
     });
     return { outcome: "busy", from: "", to: "", lines: ["다른 배포가 돌고 있어요"] };
