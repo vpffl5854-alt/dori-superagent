@@ -1,5 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -45,7 +54,8 @@ const hookPath = (repo: string) => resolve(repo, git(repo, "rev-parse", "--git-p
 const probe = (cwd: string, hook = hookPath(cwd)) =>
   Bun.spawnSync(["/bin/bash", hook, "--path-is-not-a-push"], { cwd, env: gitEnv });
 const guardOf = (repo: string) => probe(repo).stdout.toString().trim() === "ran guard";
-const shimOf = (repo: string) => readFileSync(hookPath(repo), "utf8").includes("pre-push.body");
+// The shim is the installed file: the one that resolves a body at the checkout's HEAD rather than carrying a copy of it.
+const shimOf = (repo: string) => readFileSync(hookPath(repo), "utf8").includes("DORI_PRE_PUSH_BODY");
 
 test("install-hooks writes the shim into a fresh checkout, and it resolves the body", () => {
   // The checkout's own copy, so the installer's default root (its script location) is this throwaway repo.
@@ -136,9 +146,69 @@ test("a foreign root does not undo an earlier root's install, and the failure is
   ]);
 });
 
+test("install-hooks exits 3 for a root whose HEAD has no body, apart from an install and a failure", () => {
+  // install.sh printed a body-less root as installed before: the shim was there, so nothing guards its pushes and the
+  // operator read success. The outcome has its own status and its own machine-readable line.
+  const repo = checkout({ omit: ["pre-push"] });
+  const r = install(repo);
+  const err = r.stderr.toString();
+  // git names the root through its resolved toplevel (/private/var/... for /var/... on macOS), so the line is matched at its end.
+  expect([r.exitCode, err.includes(`install-hooks: unresolved: ${realpathSync(repo)}\n`), shimOf(repo)]).toEqual([
+    3,
+    true,
+    true,
+  ]);
+  const mixed = checkout();
+  const both = install(mixed, mixed, repo);
+  expect([both.exitCode, both.stderr.toString().includes("install-hooks: failed in")]).toEqual([3, false]);
+});
+
+test("each push runs the body from a work dir of its own, and leaves none behind", () => {
+  // Two pushes at once used to share one pre-push.body beside the shim. Each run now writes its body to a fresh dir
+  // whose name the body reports, and the trap removes it however the push ends: a refusal (here exit 1) leaves nothing.
+  const spy = join(mkdtempSync(join(tmpdir(), "dori-shim-spy-")), "spy");
+  roots.push(dirname(spy));
+  const body = "#!/bin/bash\n" + `printf '%s\\n' "$0" >> '${spy}'\n` + 'exit "${FAIL:-0}"\n';
+  const repo = checkout({ write: { "ops/hooks/pre-push": body } });
+  install(repo);
+  const push = (env: Record<string, string> = {}) =>
+    Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
+      cwd: repo,
+      env: { ...gitEnv, ...env },
+    }).exitCode;
+  const [first, second] = [push(), push({ FAIL: "1" })];
+  const ran = readFileSync(spy, "utf8").trim().split("\n");
+  const dirs = ran.map((p) => dirname(p));
+  expect([first, second]).toEqual([0, 1]);
+  expect([new Set(dirs).size, ran.every((p) => /\/pre-push$/.test(p))]).toEqual([2, true]);
+  // Removed however the push ended: the run that exited 1 left nothing behind either.
+  expect(dirs.filter((d) => existsSync(d))).toEqual([]);
+  expect(readdirSync(join(hookPath(repo), "..")).filter((n) => n.startsWith(".pre-push."))).toEqual([]);
+  // The path is the checkout's .git/hooks under its real name, so $(dirname "$0")/../.. still names the checkout.
+  expect(dirs.every((d) => realpathSync(resolve(d, "..")) === join(realpathSync(repo), ".git", "hooks"))).toBe(true);
+});
+
+test("the push's stdin, git's ref-update list, reaches the body unchanged", () => {
+  // git hands a pre-push hook the ref lines on stdin. The copy the shim writes must not cut the body off from them.
+  const seen = join(mkdtempSync(join(tmpdir(), "dori-shim-stdin-")), "stdin.txt");
+  roots.push(dirname(seen));
+  const body = `#!/bin/bash\ncat >'${seen}'\n`;
+  const repo = checkout({ write: { "ops/hooks/pre-push": body } });
+  install(repo);
+  const refs =
+    "refs/heads/lane 1111111111111111111111111111111111111111 refs/heads/lane 2222222222222222222222222222222222222222\n";
+  const r = Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
+    cwd: repo,
+    env: gitEnv,
+    stdin: new TextEncoder().encode(refs),
+  });
+  expect([r.exitCode, readFileSync(seen, "utf8")]).toEqual([0, refs]);
+});
+
 test("a checkout whose HEAD has no body still gets the shim, which keeps its pushes and says why", () => {
   // A checkout older than the guard (no ops/hooks/pre-push at HEAD) is not a failure: the shim it gets explains
-  // itself, so its pushes go through unguarded instead of stopping with a stack of bash errors.
+  // itself, so its pushes go through unguarded instead of stopping with a stack of bash errors. It is not an install
+  // either (exit 3, unresolved: line), which is what install.sh reads to keep the root out of "installed".
   const repo = checkout({ omit: ["pre-push"] });
   const r = install(repo);
   const run = Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
@@ -146,7 +216,7 @@ test("a checkout whose HEAD has no body still gets the shim, which keeps its pus
     env: gitEnv,
   });
   expect([r.exitCode, shimOf(repo), r.stderr.toString().includes("no ops/hooks/pre-push is at")]).toEqual([
-    0,
+    3,
     true,
     true,
   ]);

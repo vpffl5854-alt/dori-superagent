@@ -13,6 +13,10 @@
 # Several roots install into each one's own hooks dir (their worktrees share it). Every root is attempted even when an
 # earlier one fails: the failing roots are named as they fail, the installs that worked are said to have worked, and the
 # exit is 1 if any root failed.
+#
+# Wrote the shim but resolved no body at that root's HEAD is its own outcome, neither install nor failure: exit 3, with
+# `install-hooks: unresolved: <root>` on stderr per root. A caller that folded it into "installed" claimed a push guard
+# those roots do not have.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,6 +24,7 @@ roots=("$@")
 [ ${#roots[@]} -gt 0 ] || roots=("$(cd "$here/../.." && pwd)")
 
 failed=()
+unresolved=()
 for root in "${roots[@]}"; do
   if [ ! -d "$root/.git" ] && [ ! -f "$root/.git" ]; then
     echo "install-hooks: $root is not a git checkout; no guard there" >&2
@@ -57,15 +62,22 @@ for root in "${roots[@]}"; do
   chmod +x "$dest"
   # The shim reads the body from $root's HEAD, not from $here: the installer may be running from another clone or a
   # worktree. A shim that cannot resolve a body there is still written, since it keeps that checkout's pushes and says
-  # why; only the body it could not find is reported, and the root still counts as installed.
+  # why, but it is not installed: the root is reported as unresolved, out of "installed" and out of the failure count.
   if [ "$(DORI_PREPUSH_REPO="$root" DORI_PREPUSH_INSTALLED_AT="$dest_dir" "${BASH:-bash}" "$dest" --path-is-not-a-push </dev/null 2>/dev/null)" = "ran guard" ]; then
     echo "install-hooks: wrote $dest"
     continue
   fi
   echo "install-hooks: wrote $dest, but no ops/hooks/pre-push is at $root's HEAD; its pushes go unguarded until it has one" >&2
+  echo "install-hooks: unresolved: $root" >&2
+  unresolved+=("$root")
 done
 
-[ ${#failed[@]} -eq 0 ] && exit 0
-# A one-line machine-readable tail, so a caller reads the outcome instead of re-parsing each root's message.
-echo "install-hooks: failed in ${#failed[@]} of ${#roots[@]} roots: ${failed[*]}" >&2
-exit 1
+# A one-line machine-readable tail, so a caller reads the outcome instead of re-parsing each root's message. A failure
+# comes first with its own status: a caller testing only for 0 must not read unresolved roots as installed.
+if [ ${#failed[@]} -gt 0 ]; then
+  echo "install-hooks: failed in ${#failed[@]} of ${#roots[@]} roots: ${failed[*]}" >&2
+  exit 1
+fi
+[ ${#unresolved[@]} -eq 0 ] && exit 0
+echo "install-hooks: wrote the shim but found no body at the HEAD of ${#unresolved[@]} of ${#roots[@]} roots: ${unresolved[*]}" >&2
+exit 3
