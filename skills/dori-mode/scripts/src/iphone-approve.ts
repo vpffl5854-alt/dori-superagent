@@ -32,7 +32,8 @@ export const iphoneDecided = (config: DoriConfig): string => iphoneDir(config, "
 
 export const iphoneCallback = (go: boolean, id: string): string => `ip:${go ? "go" : "drop"}:${id}`;
 export const parseIphonePress = (data: string | undefined): { go: boolean; id: string } | undefined => {
-  const m = /^ip:(go|drop):([A-Za-z0-9-]+)$/.exec(data ?? "");
+  // Exactly newId()'s shape: the id becomes a file name, so nothing but m + base-36 gets through.
+  const m = /^ip:(go|drop):(m[0-9a-z]{4,20})$/.exec(data ?? "");
   return m?.[1] && m[2] ? { go: m[1] === "go", id: m[2] } : undefined;
 };
 
@@ -100,7 +101,12 @@ const withdraw = async (pending: string, decided: string, sleep: (ms: number) =>
   try {
     rmSync(pending);
     return undefined;
-  } catch {
+  } catch (e) {
+    // A hold still on disk was not claimed by a press: it cannot be answered later as a yes, so nothing is waited for.
+    if (existsSync(pending)) {
+      console.log(`IPHONE_APPROVE_WITHDRAW_ERROR ${String(e).slice(0, 160)}`);
+      return undefined;
+    }
     for (let i = 0; i < 10; i++) {
       if (existsSync(decided)) return take(decided);
       await sleep(500);

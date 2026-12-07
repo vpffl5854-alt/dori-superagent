@@ -8,7 +8,7 @@ import { type Command, die } from "./cli-context.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { askIphone, ownShot } from "./iphone-approve.ts";
 
-const USAGE = "dori approve iphone --kind K --target T [--shot PNG]";
+const USAGE = "dori approve iphone --kind K --target T [--shot PNG]  |  dori approve iphone K T";
 
 const approve: Command = async ({ config, positionals, opt }) => {
   const [what, k, t] = positionals;
