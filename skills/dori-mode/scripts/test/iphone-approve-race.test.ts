@@ -111,8 +111,9 @@ test("a hold that cannot be withdrawn is a no at once, and only newId-shaped ids
   const b = bot(async (_sent, tick) => {
     if (tick === 10) chmodSync(iphonePending(config), 0o500);
   });
-  const ok = await quietly(() => askIphone(config, { kind: "결제", target: "결제 버튼" }, b.deps));
-  chmodSync(iphonePending(config), 0o700);
+  const ok = await quietly(() => askIphone(config, { kind: "결제", target: "결제 버튼" }, b.deps)).finally(() =>
+    chmodSync(iphonePending(config), 0o700),
+  );
   expect(ok).toBe(false);
   expect(b.sent.at(-1)?.text).toContain("시간이 지나서 거절했어요");
   expect(parseIphonePress("ip:go:mmxdh5numtw")).toEqual({ go: true, id: "mmxdh5numtw" });
@@ -133,8 +134,10 @@ test("a 도리방 that never answers still ends the ask as a no, by the deadline
 test("the shot folder must be the hand's own, inside this user's temp folder, with no detours", () => {
   const dir = mkdtempSync(join(tmpdir(), "dori-iphone-t-"));
   homes.push(dir);
-  writeFileSync(join(dir, "s.png"), "P");
+  writeFileSync(join(dir, "s.png"), "P", { mode: 0o600 });
   expect(ownShot(join(dir, "s.png"))).toBe(true);
+  writeFileSync(join(dir, "open.png"), "P", { mode: 0o644 });
+  expect(ownShot(join(dir, "open.png"))).toBe(false);
   const elsewhere = mkdtempSync(join(tmpdir(), "elsewhere-"));
   homes.push(elsewhere);
   writeFileSync(join(elsewhere, "real.png"), "P");
@@ -145,4 +148,24 @@ test("the shot folder must be the hand's own, inside this user's temp folder, wi
   writeFileSync(join(shared, "s.png"), "P");
   expect(ownShot(join(shared, "s.png"))).toBe(realpathSync(tmpdir()).startsWith("/private/tmp"));
   rmSync(shared, { recursive: true, force: true });
+});
+
+test("a signal takes the hold back at once: a press right after it finds nothing to approve", async () => {
+  const { config } = world();
+  let drop: (() => void) | undefined;
+  let stop = false;
+  const l = listener();
+  const b = bot(async (sent, tick) => {
+    if (tick !== 1) return;
+    stop = true;
+    drop?.();
+    await press(config, l.tg, `ip:go:${idOf(sent)}`);
+  });
+  const onHold = (f: () => void) => {
+    drop = f;
+  };
+  const deps = { ...b.deps, aborted: () => stop, onHold };
+  expect(await quietly(() => askIphone(config, { kind: "결제", target: "결제 버튼" }, deps))).toBe(false);
+  expect(l.answers[0]).toContain("이미 처리했어요");
+  empty(config);
 });

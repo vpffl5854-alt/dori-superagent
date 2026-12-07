@@ -21,7 +21,7 @@ export const world = () => {
   homes.push(home);
   const config = { stateDir: join(home, "state"), incidents: { harness: ["true"] } } as unknown as DoriConfig;
   const shot = join(home, "screen.png");
-  writeFileSync(shot, "PNG");
+  writeFileSync(shot, "PNG", { mode: 0o600 });
   return { home, config, shot };
 };
 

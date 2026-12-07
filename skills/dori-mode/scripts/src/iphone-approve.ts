@@ -50,21 +50,27 @@ export type ApproveDeps = {
   readonly graceMs?: number;
   /** Set when the waiting process is told to stop (SIGTERM): the hold is withdrawn, a no. */
   readonly aborted?: () => boolean;
+  /** Handed a way to take the hold back at once (a signal handler calls it before anything else can happen). */
+  readonly onHold?: (drop: () => void) => void;
 };
 
 /**
- * Only a photo the hand put in its own temp folder (`$TMPDIR/dori-iphone-…/`, this user's, 0700) is deleted after sending: a path
+ * Only a photo the hand put in its own temp folder (`$TMPDIR/dori-iphone-…/`, this user's, folder 0700 and file 0600) is deleted after sending: a path
  * anywhere else, even elsewhere in the temp folder, is not ours to remove.
  */
 export const ownShot = (path: string): boolean => {
   try {
-    const parent = dirname(realpathSync(path));
-    const st = statSync(parent);
+    const real = realpathSync(path);
+    const parent = dirname(real);
+    const mine = (p: string) => {
+      const st = statSync(p);
+      return st.uid === process.getuid?.() && (st.mode & 0o077) === 0;
+    };
     return (
       basename(parent).startsWith("dori-iphone-") &&
       parent.startsWith(`${realpathSync(tmpdir())}${sep}`) &&
-      st.uid === process.getuid?.() &&
-      (st.mode & 0o077) === 0
+      mine(parent) &&
+      mine(real)
     );
   } catch {
     return false;
@@ -102,7 +108,7 @@ const take = (path: string): string => {
  * The hold is taken back; a press that claimed it first (the listener removes the hold before writing the answer)
  * still counts, so its answer is waited for a moment.
  */
-const withdraw = async (pending: string, decided: string, sleep: (ms: number) => Promise<void>) => {
+const withdraw = async (pending: string, decided: string, sleep: (ms: number) => Promise<void>, hurry: boolean) => {
   try {
     rmSync(pending);
     return undefined;
@@ -112,7 +118,7 @@ const withdraw = async (pending: string, decided: string, sleep: (ms: number) =>
       console.log(`IPHONE_APPROVE_WITHDRAW_ERROR ${String(e).slice(0, 160)}`);
       return undefined;
     }
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < (hurry ? 1 : 10); i++) {
       if (existsSync(decided)) return take(decided);
       await sleep(500);
     }
@@ -143,7 +149,10 @@ export const decideIphone = (
   return "decided";
 };
 
-/** Leftovers of dead waiters (holds and answers older than a hold's life) go before a new hold is made. */
+/**
+ * Leftovers of dead waiters (holds and answers older than a hold's life) go before a new hold is made. A live waiter
+ * never holds one that long (its whole ask ends by then); after a Mac sleep it may, and losing it is a no, never a yes.
+ */
 export const pruneIphone = (config: DoriConfig, now = Date.now()): void => {
   for (const dir of [iphonePending(config), iphoneDecided(config)])
     for (const f of readdirSync(dir))
@@ -184,6 +193,7 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   const pending = iphoneDir(config, "pending", `${id}.json`);
   const decided = iphoneDir(config, "decided", id);
   writeFileSync(pending, JSON.stringify({ id, iphone: { kind: a.kind, target: a.target } }));
+  d.onHold?.(() => rmSync(pending, { force: true }));
   let messageId: number | undefined;
   const TIMEOUT = "시간이 지나서";
   let why = TIMEOUT;
@@ -215,7 +225,7 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
     why = "보내다 오류가 나서";
     console.log(`IPHONE_APPROVE_ERROR ${String(e).slice(0, 200)}`);
   }
-  const late = await withdraw(pending, decided, sleep);
+  const late = await withdraw(pending, decided, sleep, d.aborted?.() === true);
   // A press that beat the timeout still counts; after 멈춰, an abort or an error nobody will act on it.
   if (late === "go" && why === TIMEOUT) return true;
   if (late) console.log(`IPHONE_APPROVE_LATE ${id} ${late} ignored`);

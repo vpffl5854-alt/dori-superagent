@@ -25,11 +25,14 @@ const approve: Command = async ({ config, positionals, opt }) => {
       bot && chatId ? `IPHONE_REFUSED ${USAGE}` : "IPHONE_REFUSED no 도리방 bot (dorichat.tokenFile / chatId)",
     );
   }
-  // The first signal withdraws the hold within a tick (a no); a second one ends at once, still a no.
+  // The first signal takes the hold back at once (a press after it finds nothing) and ends within a tick, a no;
+  // a second one ends right away, still a no.
   let stop = false;
+  let drop: (() => void) | undefined;
   const onSignal = () => {
     if (stop) process.exit(1);
     stop = true;
+    drop?.();
   };
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
@@ -48,6 +51,9 @@ const approve: Command = async ({ config, positionals, opt }) => {
       photo: async (bytes, filename, caption) => void (await bot.tg.sendPhoto({ chatId }, bytes, filename, caption)),
       clear: (messageId) => bot.tg.clearMarkup({ chatId }, messageId),
       aborted: () => stop,
+      onHold: (f) => {
+        drop = f;
+      },
     },
   ).catch((e: unknown) => {
     console.log(`IPHONE_APPROVE_ERROR ${String(e).slice(0, 200)}`);
