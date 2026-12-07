@@ -46,20 +46,25 @@ export type ApproveDeps = {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly waitMs?: number;
   readonly tickMs?: number;
+  /** Slack past the wait for 도리방's calls (20 s): the whole ask ends by then even when Telegram stalls. */
+  readonly graceMs?: number;
   /** Set when the waiting process is told to stop (SIGTERM): the hold is withdrawn, a no. */
   readonly aborted?: () => boolean;
 };
 
 /**
- * Only a photo the hand put in its own temp folder (`$TMPDIR/dori-iphone-…/`) is deleted after sending: a path
+ * Only a photo the hand put in its own temp folder (`$TMPDIR/dori-iphone-…/`, this user's, 0700) is deleted after sending: a path
  * anywhere else, even elsewhere in the temp folder, is not ours to remove.
  */
 export const ownShot = (path: string): boolean => {
   try {
     const parent = dirname(realpathSync(path));
+    const st = statSync(parent);
     return (
       basename(parent).startsWith("dori-iphone-") &&
-      [tmpdir(), "/tmp"].some((d) => parent.startsWith(`${realpathSync(d)}${sep}`))
+      parent.startsWith(`${realpathSync(tmpdir())}${sep}`) &&
+      st.uid === process.getuid?.() &&
+      (st.mode & 0o077) === 0
     );
   } catch {
     return false;
@@ -141,7 +146,25 @@ export const decideIphone = (
 /** Leftovers of dead waiters (holds and answers older than a hold's life) go before a new hold is made. */
 export const pruneIphone = (config: DoriConfig, now = Date.now()): void => {
   for (const dir of [iphonePending(config), iphoneDecided(config)])
-    for (const f of readdirSync(dir)) if (old(join(dir, f), now)) rmSync(join(dir, f), { force: true });
+    for (const f of readdirSync(dir))
+      try {
+        if (old(join(dir, f), now)) rmSync(join(dir, f), { force: true });
+      } catch {
+        // gone already (another waiter swept it): nothing to do
+      }
+};
+
+/** A 도리방 call that has not answered by `ms` is a failure (fetch itself has no timeout). */
+const within = async <T>(p: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`도리방 did not answer in ${Math.round(ms)} ms`)), Math.max(0, ms));
+  });
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 /** Asks 도리방 and waits; true only when the owner pressed 진행. */
@@ -154,6 +177,8 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   const sleep = d.sleep ?? ((ms: number) => Bun.sleep(ms));
   const waitMs = d.waitMs ?? 600_000;
   const tickMs = d.tickMs ?? 2_000;
+  const deadline = Date.now() + waitMs + (d.graceMs ?? 20_000);
+  const left = () => deadline - Date.now();
   pruneIphone(config);
   const id = newId();
   const pending = iphoneDir(config, "pending", `${id}.json`);
@@ -164,19 +189,21 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   let why = TIMEOUT;
   try {
     if (shot)
-      await d
-        .photo(shot, `iphone${extname(a.shot ?? "") || ".png"}`, `📱 지금 아이폰 화면 (${id})`)
-        .catch((e: unknown) => console.log(`IPHONE_APPROVE_PHOTO_ERROR ${String(e).slice(0, 160)}`));
-    messageId = await d.say(iphoneText(id, a, Math.round(waitMs / 60_000)), {
+      await within(
+        d.photo(shot, `iphone${extname(a.shot ?? "") || ".png"}`, `📱 지금 아이폰 화면 (${id})`),
+        left(),
+      ).catch((e: unknown) => console.log(`IPHONE_APPROVE_PHOTO_ERROR ${String(e).slice(0, 160)}`));
+    const keyboard = {
       inline_keyboard: [
         [
           { text: "진행", callback_data: iphoneCallback(true, id) },
           { text: "버리기", callback_data: iphoneCallback(false, id) },
         ],
       ],
-    });
+    };
+    messageId = await within(d.say(iphoneText(id, a, Math.round(waitMs / 60_000)), keyboard), left());
     console.log(`IPHONE_APPROVE_HELD ${id}`);
-    for (let left = waitMs; left > 0; left -= tickMs) {
+    for (let t = waitMs; t > 0 && left() > 0; t -= tickMs) {
       await sleep(tickMs);
       if (isStopped(config) || d.aborted?.()) {
         why = isStopped(config) ? '"멈춰"라서' : "아이폰 손이 기다림을 그만둬서";
@@ -195,8 +222,8 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   if (late === "drop") return false;
   if (late === "go") why = `진행을 받았지만 ${why}`;
   if (messageId !== undefined) {
-    await d.clear(messageId).catch(() => undefined);
-    await d.say(`${id}: ${why} 거절했어요. 아이폰 손은 하지 않아요`).catch(() => undefined);
+    await within(d.clear(messageId), 5_000).catch(() => undefined);
+    await within(d.say(`${id}: ${why} 거절했어요. 아이폰 손은 하지 않아요`), 5_000).catch(() => undefined);
   }
   return false;
 };

@@ -54,7 +54,8 @@ const approve: Command = async ({ config, positionals, opt }) => {
     return false;
   });
   console.log(ok ? "IPHONE_APPROVED" : "IPHONE_REFUSED");
-  process.exitCode = ok ? 0 : 1;
+  // A 도리방 call left hanging past its deadline must not keep the process (and the hand) waiting.
+  process.exit(ok ? 0 : 1);
 };
 
 export const approveCommands: Readonly<Record<string, Command>> = { approve };

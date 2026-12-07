@@ -1,16 +1,29 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   askIphone,
   decideIphone,
   iphoneDecided,
   iphonePending,
+  ownShot,
   parseIphonePress,
   pruneIphone,
 } from "../src/iphone-approve.ts";
 import { decidePending, macDir } from "../src/mac-jobs.ts";
-import { bot, cleanHomes, empty, idOf, listener, press, quietly, world } from "./iphone-fakes.ts";
+import { bot, cleanHomes, empty, homes, idOf, listener, press, quietly, world } from "./iphone-fakes.ts";
 
 afterEach(cleanHomes);
 
@@ -105,4 +118,31 @@ test("a hold that cannot be withdrawn is a no at once, and only newId-shaped ids
   expect(parseIphonePress("ip:go:mmxdh5numtw")).toEqual({ go: true, id: "mmxdh5numtw" });
   for (const bad of ["ip:go:../x", "ip:go:m", "ip:go:Mabc1", "ip:ok:mabc12"])
     expect(parseIphonePress(bad)).toBeUndefined();
+});
+
+test("a 도리방 that never answers still ends the ask as a no, by the deadline", async () => {
+  const { config } = world();
+  const b = bot();
+  const hang = { ...b.deps, say: () => new Promise<number>(() => {}), waitMs: 30, tickMs: 10, graceMs: 30 };
+  const started = Date.now();
+  expect(await quietly(() => askIphone(config, { kind: "결제", target: "결제 버튼" }, hang))).toBe(false);
+  expect(Date.now() - started).toBeLessThan(2_000);
+  empty(config);
+});
+
+test("the shot folder must be the hand's own, inside this user's temp folder, with no detours", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-iphone-t-"));
+  homes.push(dir);
+  writeFileSync(join(dir, "s.png"), "P");
+  expect(ownShot(join(dir, "s.png"))).toBe(true);
+  const elsewhere = mkdtempSync(join(tmpdir(), "elsewhere-"));
+  homes.push(elsewhere);
+  writeFileSync(join(elsewhere, "real.png"), "P");
+  symlinkSync(join(elsewhere, "real.png"), join(dir, "link.png"));
+  expect(ownShot(join(dir, "link.png"))).toBe(false);
+  const shared = join("/tmp", `dori-iphone-${process.pid}`);
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, "s.png"), "P");
+  expect(ownShot(join(shared, "s.png"))).toBe(realpathSync(tmpdir()).startsWith("/private/tmp"));
+  rmSync(shared, { recursive: true, force: true });
 });
