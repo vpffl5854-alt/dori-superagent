@@ -10,10 +10,14 @@ export const codeAgain = async (
   const page = await readPage(b, w.tabId);
   if (!page) return { ok: false, note: "그 사파리 탭을 못 읽었어요 (닫혔거나 도리 손이 꺼졌어요)" };
   if (!samePage(page.url, w.url)) return { ok: false, note: `페이지가 바뀌어서 인증번호를 안 넣었어요 (${page.url})` };
+  // The approved field itself, not "some code field is filled": another box being full must not stop this one, and a
+  // full box of the approved name must (2026-12-08 review).
+  const approved = page.items.find((i) => i.label === w.label && i.kind.startsWith("input"));
+  if (!approved) return { ok: false, note: `"${w.label}" 칸이 페이지에 없어서 안 넣었어요` };
+  if (approved.filled === true) return { ok: false, note: allFilledText() };
   const field = codeField(page);
-  if (field.allFilled) return { ok: false, note: allFilledText() };
-  const item = page.items.find((i) => i.ref === field.ref && i.label === w.label);
-  if (!item) return { ok: false, note: `"${w.label}" 칸이 페이지에 없어서 안 넣었어요` };
+  if (field.ref !== approved.ref) return { ok: false, note: `"${w.label}" 칸이 더 이상 인증번호 칸이 아니에요` };
+  const item = approved;
   const r = await fillCode(w.tabId, item.ref, item.label, { ...d, browser: b });
   return { ok: r.ok, note: r.result };
 };
