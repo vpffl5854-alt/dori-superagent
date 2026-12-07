@@ -28,8 +28,12 @@ export const macWorking = (config: DoriConfig): boolean => {
   }
 };
 
-/** How the 맥손 tab is found, however it was launched (`dori-skill mac serve`, `dori mac serve`, `bun …/cli.ts mac serve`). */
-export const MAC_SERVE = "mac serve$";
+/**
+ * How the 맥손 tab is found, however it was launched: `dori-skill mac serve` and `dori mac serve` both exec into
+ * `bun …/cli.ts mac serve` / `bun …/dori.js mac serve`. Only a bun process counts, so the `hc send <t> "… mac serve"`
+ * that mac-hand runs for a moment is never taken for a serve that came back.
+ */
+export const MAC_SERVE = "^([^ ]*/)?bun .* mac serve$";
 const MAC_WAIT_MS = 240_000;
 const MAC_KICK_MS = 30_000;
 const MAC_POLL_MS = 5_000;

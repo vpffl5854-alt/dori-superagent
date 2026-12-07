@@ -128,7 +128,7 @@ test("a 맥손 tab that needs a new tab (back only after 150s) still comes back:
   expect(gaps.every((g) => g === 30_000)).toBe(true);
 });
 
-test("a 맥손 tab that never comes back is given up after 4 minutes of real time, even when each kickstart is slow", async () => {
+test("a 맥손 tab that never comes back is given up after 4 minutes of wall-clock time, even if launchctl itself is slow to answer", async () => {
   const m = mac({ labels: {}, tab: "up", comesBack: false, kickMs: 20_000 });
   expect(await restartAll(cfg, [], m.io)).toEqual(["mac serve (맥손 탭: 새로 안 뜸)"]);
   const gaps = m.kicks.slice(1).map((t, i) => t - (m.kicks[i] ?? 0));
