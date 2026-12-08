@@ -61,6 +61,10 @@ describe("backlog", () => {
     expect(readFileSync(approved.brief, "utf8")).toContain("Approved (answer: postgres or sqlite?) (도리방 진행 버튼)");
     backlogApprove(d, "plain-yes", "backlog approve");
     expect(readFileSync(d.store.item("plain-yes")!.brief, "utf8")).toContain("Approved (backlog approve)");
+    // The daily re-registration of the same id must not break while it waits for a lane, and must not replace it.
+    expect(() => add("plain-yes")).toThrow("item plain-yes is already approved");
+    expect(() => add("plain-yes", { reopen: true })).toThrow("item plain-yes is already approved");
+    expect(d.store.item("plain-yes")!.status).toBe("approved");
     // The first answer stays in the brief; a second press adds nothing to it.
     backlogApprove(d, "asked-but-yes", "도리방 진행 버튼");
     expect(readFileSync(approved.brief, "utf8")).toContain("Approved (도리방 진행 버튼)");

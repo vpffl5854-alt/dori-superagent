@@ -98,5 +98,5 @@ test("the briefing names only undecided questions and says the approved ones in 
   const text = printed.join("\n");
   expect(text).toContain("[승인 기다리는 것] 1건\n- #2: postgres or sqlite?");
   expect(text).not.toContain("[승인 기다리는 것] 2건");
-  expect(text).toContain("[승인됨, 시작 대기] 3개 — old, hunt-bun-1: oven-sh/bun#1, fix-a");
+  expect(text).toContain("[승인됨, 시작 대기] 3개 — hunt-bun-1: oven-sh/bun#1, fix-a, old");
 });

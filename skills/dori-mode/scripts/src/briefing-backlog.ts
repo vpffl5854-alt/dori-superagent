@@ -62,9 +62,12 @@ export const approvedItems = (home: string, stateDir: string): string[] => {
   const record = pressed(stateDir);
   const rows = items(home);
   const inBacklog = new Set(rows.map((r) => r.id));
-  const waiting = rows
-    .filter(({ id, b }) => b.status === "approved" || (b.status === "open" && agreed(record, id)))
-    .map(({ id, b }) => b.title ?? id);
-  const gone = Object.keys(record).filter((id) => agreed(record, id) && DECIDED_ID.test(id) && !inBacklog.has(id));
-  return [...new Set([...gone, ...waiting])];
+  const waiting = new Map(
+    rows
+      .filter(({ id, b }) => b.status === "approved" || (b.status === "open" && agreed(record, id)))
+      .map(({ id, b }) => [id, b.title ?? id]),
+  );
+  for (const id of Object.keys(record))
+    if (agreed(record, id) && DECIDED_ID.test(id) && !inBacklog.has(id)) waiting.set(id, id);
+  return [...waiting.values()];
 };

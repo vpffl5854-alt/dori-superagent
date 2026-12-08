@@ -30,7 +30,8 @@ export function backlogAdd(
   const cwd = resolve(opts.cwd ?? process.cwd());
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
   const old = d.store.item(id);
-  if (old && (old.status === "open" || old.status === "running"))
+  // An approved item is still an open one the loop will start: the day's re-registration must not fail on it.
+  if (old && (old.status === "open" || old.status === "approved" || old.status === "running"))
     throw new Refusal(`item ${id} is already ${old.status}`);
   // A closed item is not silently reopened: the daily hunt re-registers the same issue every day, and a done/dropped
   // verdict would be thrown away each morning. Reopening is explicit (--reopen) and keeps the old log for the reason.

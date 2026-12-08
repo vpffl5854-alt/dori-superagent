@@ -64,17 +64,17 @@ const readDecided = (config: DoriConfig): Record<string, string> => {
 const writeDecided = (config: DoriConfig, d: Record<string, string>): void =>
   writeFileSync(decidedPath(config), JSON.stringify(d));
 
+const hx = (config: DoriConfig, argv: readonly string[]): Promise<boolean> =>
+  run([...harnessOf(config), ...argv], { timeoutMs: 60_000 }).then((r) => r.code === 0);
+
 const act = async (config: DoriConfig, p: Press): Promise<boolean> => {
-  const h = harnessOf(config);
-  const lead = leadText(p);
-  // The backlog status follows the press: approve leaves the question queue and the loop may start it, drop retires it.
-  // 보류 has no backlog command by design; a hold is a pause with no deadline, and the loop leaves the item as it is.
-  if (p.action === "go") return (await run([...h, "backlog", "approve", p.id], { timeoutMs: 60_000 })).code === 0;
-  if (lead) return (await run([...h, "send", "lead", "--text", lead], { timeoutMs: 60_000 })).code === 0;
-  if (p.action === "drop")
+  // go approves (and tells the lead, so it starts now) or drop retires; both must land or the press goes unrecorded.
+  if (p.action === "go")
     return (
-      (await run([...h, "backlog", "drop", p.id, "--text", "도리방 버튼으로 버림"], { timeoutMs: 60_000 })).code === 0
+      (await hx(config, ["backlog", "approve", p.id])) &&
+      (await hx(config, ["send", "lead", "--text", leadText(p) ?? ""]))
     );
+  if (p.action === "drop") return hx(config, ["backlog", "drop", p.id, "--text", "도리방 버튼으로 버림"]);
   return true;
 };
 

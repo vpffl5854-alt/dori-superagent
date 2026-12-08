@@ -163,21 +163,24 @@ const recordingDori = (home: string, results: Record<string, number> = {}) => {
   return { bin: stub, calls };
 };
 
-test("a go press moves the backlog item to approved and a second tab of the same row retries the status", async () => {
+test("a go press approves the item, tells the lead to start it, and a second tab of the same row retries it", async () => {
   const { home, config } = world();
   const dori = recordingDori(home);
   (config as unknown as { incidents: { harness: string[] } }).incidents.harness = [dori.bin];
   const press = approvalPress("go");
+  const calls = [
+    `backlog approve ${KEY}`,
+    `send lead --text [도리방] 지브가 버튼으로 승인했어: backlog ${KEY} 진행해. 끝나면 도리방에 한 줄로 알려줘.`,
+  ];
   {
     const first = realTelegramRecording(() => ok(true));
     await quietly(() => handle(config, first.tg, cfg, press));
-    expect(dori.calls()).toEqual([`backlog approve ${KEY}`]);
+    expect(dori.calls()).toEqual(calls);
     expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "go" });
 
     const again = realTelegramRecording(() => ok(true));
     await quietly(() => handle(config, again.tg, cfg, press));
-    expect(dori.calls()).toHaveLength(2);
-    expect(dori.calls()[1]).toBe(`backlog approve ${KEY}`);
+    expect(dori.calls()).toEqual([...calls, ...calls]);
     expect(again.methods()).toEqual(["answerCallbackQuery"]);
   }
 });
@@ -191,7 +194,7 @@ test("a drop press retires the backlog item", async () => {
   expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "drop" });
 });
 
-test("a press whose status failed is not filed as answered, so the next briefing asks it again", async () => {
+test("a press whose status failed is not filed as answered and the lead is not told, so the next briefing asks again", async () => {
   const { home, config } = world();
   const dori = recordingDori(home, { [`backlog approve ${KEY}`]: 1 });
   (config as unknown as { incidents: { harness: string[] } }).incidents.harness = [dori.bin];
