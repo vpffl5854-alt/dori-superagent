@@ -25,7 +25,7 @@ function guard(line: string): number {
   const table = join(dirname(psDir), "ps.txt");
   writeFileSync(table, `${line}\n`);
   put(psDir, "ps", `#!/bin/sh\ncat '${table}'\n`);
-  const bunDir = put(bin(), "bun", "#!/bin/sh\n[ \"$1\" = \"-e\" ] || exit 1\nexit 1\n");
+  const bunDir = put(bin(), "bun", '#!/bin/sh\n[ "$1" = "-e" ] || exit 1\nexit 1\n');
   const r = Bun.spawnSync(["/bin/bash", hook, "origin", "https://example.invalid/r.git"], {
     cwd: join(import.meta.dir, ".."),
     stdin: new Blob(["refs/heads/x 1111 refs/heads/x 2222\n"]),
