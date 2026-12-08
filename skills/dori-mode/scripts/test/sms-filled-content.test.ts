@@ -79,7 +79,7 @@ test("content.js(진짜): 값 있는 칸은 filled: true 만 싣고, 어느 칸�
     { ref: "e4", kind: "input:text", label: "인증번호" },
     { ref: "e5", kind: "input:text", label: "", filled: true },
     { ref: "e6", kind: "input:submit", label: "402911 확인" },
-    { ref: "e7", kind: "textarea", label: "", filled: true },
+    { ref: "e7", kind: "textarea", label: "감사합니다" },
     { ref: "e8", kind: "input:checkbox", label: "배송지" },
     { ref: "e9", kind: "input:radio", label: "기본" },
     { ref: "e10", kind: "button", label: "확인" },

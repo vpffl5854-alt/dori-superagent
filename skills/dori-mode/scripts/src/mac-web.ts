@@ -176,10 +176,10 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (act.op === "code") {
     const field = c.page ? codeField(c.page) : {};
     const item = c.page?.items.find((i) => i.ref === field.ref);
-    if (field.allFilled) return { ok: false, result: allFilledText() };
-    if (!item || !c.page) return { ok: false, result: "이 페이지엔 인증번호 칸이 없어요" };
     if (c.codeSince === undefined) return { ok: false, result: "문자 도구가 연결돼 있지 않아요" };
     if (!act.from) return { ok: false, result: '"from" 에 로그인하는 서비스 이름(문자 보낸 이)을 넣어야 해요' };
+    if (field.allFilled) return { ok: false, result: allFilledText() };
+    if (!item || !c.page) return { ok: false, result: "이 페이지엔 인증번호 칸이 없어요" };
     const code = { since: c.codeSince, from: act.from, ref: item.ref };
     const steps = [`인증번호 넣기: ${item.label}`];
     await c.hold({ app: WEB_APP, steps, web: { tabId, url: c.page.url, label: item.label, kind: item.kind, code } });

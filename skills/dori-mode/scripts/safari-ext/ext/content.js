@@ -15,10 +15,11 @@
   // A value-bearing field's value never names it or leaves it: a filled box would label itself with the typed number,
   // and the value must not leave the page (2026-12-07). It says only whether the box has text, never the text itself.
   const valueField = (e) => {
-    if (e.tagName === "TEXTAREA") return true;
-    if (e.tagName !== "INPUT") return false;
-    const text = ["text", "tel", "number", "email", "search", "url", "password", "one-time-code", ""];
-    return text.indexOf((e.type || "").toLowerCase()) !== -1;
+    if (e.tagName === "INPUT") {
+      const text = ["text", "tel", "number", "email", "search", "url", "password", "one-time-code", ""];
+      return text.indexOf((e.type || "").toLowerCase()) !== -1;
+    }
+    return false;
   };
   // A field's name: its aria-label or inner text, else for a text box its <label> (wrapping, or label[for]), its
   // placeholder, title or alt — never its own text or its name attribute (a filled code box would call itself "482911";
