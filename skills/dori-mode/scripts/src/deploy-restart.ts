@@ -173,10 +173,18 @@ const macTab = async (): Promise<void> => {
  * and never killed; a tab that cannot be brought back (com.dori.mac-hand missing or off) is not stopped at all. Either
  * way the tab is marked as still on the old code, so 맥손 머리 skips rather than passing on old code.
  */
+/** Whether this Mac has no 맥손 tab at all: a tab that exists but runs no serve is the state a restart heals. */
+const noMacTab = async (io: RestartIo): Promise<boolean> => {
+  const r = await io.run(["sh", "-c", "hc ls 2>/dev/null | grep -c '맥손' || true"], { timeoutMs: 10_000 });
+  return r.out.trim() === "0";
+};
+
 const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: string[]): Promise<void> => {
   const pattern = MAC_SERVE;
   const up = async () => (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).code === 0;
-  if (!(await up())) return io.macStale(false);
+  // No serve is exactly the state this heals: a tab left as a bare shell after the serve died. Keep going and open the
+  // tab again; only a machine with no 맥손 tab at all is nothing to do (the tab itself is the check inside macTab).
+  if (!(await up()) && (await noMacTab(io))) return io.macStale(false);
   const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });
   if (hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled)) return io.macStale(true);
   for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);
