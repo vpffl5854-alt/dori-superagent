@@ -105,6 +105,16 @@ describe("backlog", () => {
     expect(kept.log.at(-1)?.text).toBe("도리방 진행 버튼 (이미 running)");
   });
 
+  test("a closed source issue retires an approved item too", async () => {
+    const { w, d, add } = setup();
+    add("from-issue", { source: "acme/app#9" });
+    backlogApprove(d, "from-issue", "backlog approve");
+    w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "CLOSED" }) });
+    const run = await loopTick(d);
+    expect(run.synced).toEqual(["from-issue dropped (acme/app#9 closed)"]);
+    expect(d.store.item("from-issue")!.status).toBe("dropped");
+  });
+
   test("import turns labelled issues into items once, with priority and decision labels", async () => {
     const { w, d } = setup();
     w.gh = (argv) =>

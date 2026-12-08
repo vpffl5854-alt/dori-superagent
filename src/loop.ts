@@ -52,7 +52,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
             run.findings.push(`${item.id} READY and its PR merged: dori done ${item.id}`);
           }
         }
-      } else if (item.status === "open" && item.source) {
+      } else if ((item.status === "open" || item.status === "approved") && item.source) {
         const [repo, n] = item.source.split("#");
         if ((await ghState(d, "issue", repo!, n!)) === "CLOSED") {
           item.status = "dropped";

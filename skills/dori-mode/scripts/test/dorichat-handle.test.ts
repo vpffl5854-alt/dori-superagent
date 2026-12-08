@@ -180,7 +180,7 @@ test("a go press approves the item, tells the lead to start it, and a second tab
 
     const again = realTelegramRecording(() => ok(true));
     await quietly(() => handle(config, again.tg, cfg, press));
-    expect(dori.calls()).toEqual([...calls, ...calls]);
+    expect(dori.calls()).toEqual([...calls, `backlog approve ${KEY}`]);
     expect(again.methods()).toEqual(["answerCallbackQuery"]);
   }
 });
@@ -192,6 +192,18 @@ test("a drop press retires the backlog item", async () => {
   await quietly(() => handle(config, realTelegramRecording(() => ok(true)).tg, cfg, approvalPress("drop")));
   expect(dori.calls()).toEqual([`backlog drop ${KEY} --text 도리방 버튼으로 버림`]);
   expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "drop" });
+});
+
+test("a new press keeps the answers already recorded for other items", async () => {
+  const { home, config } = world();
+  const dori = recordingDori(home);
+  (config as unknown as { incidents: { harness: string[] } }).incidents.harness = [dori.bin];
+  writeFileSync(join(home, "state", "dorichat-decided.json"), JSON.stringify({ earlier: "go" }));
+  await quietly(() => handle(config, realTelegramRecording(() => ok(true)).tg, cfg, approvalPress("drop")));
+  expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({
+    earlier: "go",
+    [KEY]: "drop",
+  });
 });
 
 test("a drop after a go changes the mind: the item is retired and the later answer is the one recorded", async () => {
