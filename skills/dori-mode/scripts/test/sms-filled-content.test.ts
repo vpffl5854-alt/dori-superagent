@@ -27,12 +27,7 @@ globalThis.location = { href: "https://nid.naver.com/verify" };
 globalThis.document = {
   title: "t",
   body: { innerText: "" },
-  querySelectorAll: (s) => (s.includes("a[href],button") ? els : []),
-  querySelector: (s) => {
-    const m = /^label\[for="(.+)"\]$/.exec(s);
-    const hit = m && els.find((e) => e.tagName === "LABEL" && e.getAttribute("for") === m[1]);
-    return hit || null;
-  },
+  querySelectorAll: (q) => (q.includes("a[href],button") ? els : []),
 };
 globalThis.getComputedStyle = () => ({ visibility: "visible", display: "block" });
 globalThis.browser = {
@@ -86,5 +81,7 @@ test("content.js(진짜): 값 있는 칸은 filled: true 만 싣고, 어느 칸�
     { ref: "e8", kind: "button", label: "확인" },
   ]);
   expect(JSON.stringify(items)).not.toMatch(/482911/);
+  const typed = items.filter((i) => i["kind"] === "input:text").map((i) => i["label"]);
+  expect(typed.join(" ")).not.toMatch(/482911/);
   // 이 실행기에서는 칸의 textarea 값이 이름으로 안 읽혀 이름이 빈다(값 자체는 어디에도 안 실린다).
 });

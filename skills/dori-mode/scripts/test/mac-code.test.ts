@@ -82,7 +82,8 @@ test("codeAgain: 이름이 같은 칸 둘이면 승인한 칸(ref)에만 넣고,
   const s = safari([two, two]);
   expect((await codeAgain(s.browser, second, sms())).ok).toBe(true);
   expect(s.sent.at(-1)).toEqual({ op: "type", args: { tabId: 7, ref: "e2", text: "482911" } });
-  const first = safari([pageOf(two.items.map((i, n) => (n === 0 ? { ...i, filled: true } : i)))]);
+  const listed = pageOf(two.items.map((i, n) => (n === 1 ? { ...i, filled: true } : i)));
+  const first = safari([listed, listed]);
   expect((await codeAgain(first.browser, second, sms())).note).toContain("칸에 이미 글이 있어요");
   expect(first.sent.filter((c) => c.op === "type")).toHaveLength(0);
 });

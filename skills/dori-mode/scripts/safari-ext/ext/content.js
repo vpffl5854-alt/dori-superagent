@@ -27,10 +27,9 @@
   // A field's name: its aria-label or inner text, else for a text box its <label> (wrapping, or label[for]), its
   // placeholder, title or alt — never its own text or its name attribute (a filled code box would call itself "482911";
   // "otp"/"code" is what a name attribute usually says). Selects and buttons keep the value fallback as before.
+  let labelFor = new Map();
   const writtenFor = (e) => {
-    const id = e.getAttribute("id");
-    const label = id ? document.querySelectorAll("label").find((l) => l.getAttribute("for") === id) : null;
-    const node = label || e.closest("label");
+    const node = labelFor.get(e.getAttribute("id")) || e.closest("label");
     return node && node.innerText;
   };
   const labelOf = (e) => {
@@ -55,6 +54,11 @@
   };
   let refs = new Map();
   const snapshot = () => {
+    labelFor = new Map();
+    for (const l of document.querySelectorAll("label")) {
+      const to = l.getAttribute("for");
+      if (to) labelFor.set(to, l);
+    }
     refs = new Map();
     const items = [];
     let n = 0;

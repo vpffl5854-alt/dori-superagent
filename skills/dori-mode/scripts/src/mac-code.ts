@@ -13,7 +13,8 @@ export const codeAgain = async (
   // The held press carries the ref of the reading the owner approved (mac-web.ts WebPress.code.ref): that box is the
   // one to fill, and it is looked up by that ref alone. A filled approved box is never typed over.
   const held = w.code?.ref;
-  const approved = held ? page.items.find((i) => i.ref === held) : undefined;
+  if (!held) return { ok: false, note: "인증번호 칸 승인 정보가 없어요" };
+  const approved = page.items.find((i) => i.ref === held);
   if (!approved) return { ok: false, note: `"${w.label}" 칸이 페이지에 없어서 안 넣었어요` };
   if (approved.filled === true) return { ok: false, note: allFilledText() };
   if (codeField({ items: [approved] }).ref !== approved.ref)
@@ -21,7 +22,7 @@ export const codeAgain = async (
   const stillEmpty = async (tabId: number) => {
     const read = await readPage(b, tabId);
     const box = (read ? read.items : []).filter((i) => i.ref === approved.ref)[0];
-    return box ? box.filled !== true : false;
+    return box ? box.filled !== true : true;
   };
   const r = await fillCode(w.tabId, approved.ref, approved.label, { ...d, browser: b, stillEmpty });
   return { ok: r.ok, note: r.result };
