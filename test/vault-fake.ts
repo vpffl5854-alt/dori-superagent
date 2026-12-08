@@ -1,5 +1,8 @@
 import type { Ran, Security } from "../src/vault.ts";
 
+const STORE =
+  /^add-generic-password -U -a dori -s (\S+) -T \/usr\/bin\/security (?:-X ([0-9a-f]*)|-w "((?:[^"\\]|\\.)*)")\n$/;
+
 /** A recorder standing in for `security`: values by service, every line it was given. */
 export const fakeSecurity = (
   stored: Record<string, string> = {},
@@ -11,12 +14,7 @@ export const fakeSecurity = (
     calls,
     call: (args) => {
       calls.push(args.join(" "));
-      if (args[0] === "add-generic-password") {
-        // The value arrives as hex on the command line: no line length, so a 2 KB RSA key stores whole (2026-12-07).
-        const hex = args[args.indexOf("-X") + 1] ?? "";
-        stored[args[args.indexOf("-s") + 1] ?? ""] = Buffer.from(hex, "hex").toString("utf8");
-        return { code: 0, out: "", err: "" } as Ran;
-      }
+      if (args[0] === "add-generic-password") return { code: 1, out: "", err: "a value never goes on argv" } as Ran;
       if (args[0] === "find-generic-password") {
         const service = args[args.indexOf("-s") + 1] ?? "";
         const value = stored[service];
@@ -35,7 +33,13 @@ export const fakeSecurity = (
     },
     script: (text) => {
       lines.push(text);
-      return { code: 1, out: "", err: "writing through security -i is not used" } as Ran;
+      // Like the real reader: a line past its 4 KB buffer runs the tail as a command and fails.
+      if (text.length > 4096) return { code: 1, out: "", err: 'security: unknown command "5657"' } as Ran;
+      const add = text.match(STORE);
+      if (!add) return { code: 1, out: "", err: "bad line" } as Ran;
+      stored[add[1] ?? ""] =
+        add[2] !== undefined ? Buffer.from(add[2], "hex").toString("utf8") : (add[3] ?? "").replace(/\\(.)/g, "$1");
+      return { code: 0, out: "", err: "" } as Ran;
     },
   };
 };

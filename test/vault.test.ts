@@ -11,6 +11,7 @@ import {
   readSecretValue,
   vaultDir,
   vaultOff,
+  SECURITY_LINE_MAX,
   writeSecret,
 } from "../src/vault.ts";
 import { keychainItems, vaultFiles, vaultNames } from "../src/vault-list.ts";
@@ -30,22 +31,36 @@ test("the keychain is read before the file, and the file is the fallback", () =>
   expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "linux"), dir)).toBe(`${FAKE}-file`);
 });
 
-test("a value is written as arguments, so a secret longer than security -i's line length stores whole", () => {
+test("a value goes only on security -i's stdin, never on argv; the 2 KB key fits as quoted text", () => {
   const stored: Record<string, string> = {};
   const security = fakeSecurity(stored);
   writeSecret(security, "cheapllm-key", FAKE);
   expect(stored["dori-cheapllm-key"]).toBe(FAKE);
-  expect(security.calls).toHaveLength(1);
-  expect(security.calls[0]).toContain(`-X ${Buffer.from(FAKE).toString("hex")}`);
-  // security -i cuts its input at about a kilobyte and runs the tail as a command: on 2026-12-07 a 2 KB RSA key
-  // failed to migrate with `unknown command "5657..."`. The CLI form has no such limit.
-  const big = JSON.stringify({ priv: "M".repeat(2034) });
+  // On 2026-12-07 the 2 KB mac-password.key as hex overflowed security -i's 4 KB line (`unknown command "5657..."`);
+  // printable text is quoted instead of hexed, so it fits, and quotes and backslashes come back as they went in.
+  const big = JSON.stringify({ priv: "M".repeat(2000), q: 'a "b" \\c' });
   writeSecret(security, "mac-password.key", big);
   expect(stored["dori-mac-password.key"]).toBe(big);
-  expect(security.lines).toEqual([]);
+  writeSecret(security, "multi", "line one\nline two");
+  expect(stored["dori-multi"]).toBe("line one\nline two");
+  expect(security.lines[2]).toContain(`-X ${Buffer.from("line one\nline two").toString("hex")}`);
+  expect(security.calls).toEqual([]);
   expect(hasSecret(security, "cheapllm-key")).toBe(true);
   expect(hasSecret(security, "nope")).toBe(false);
+  const argv = security.calls.join(" ");
+  for (const v of [FAKE, big]) {
+    expect(argv).not.toContain(v);
+    expect(argv).not.toContain(Buffer.from(v).toString("hex"));
+  }
   expect(() => writeSecret(security, "empty", "")).toThrow();
+});
+
+test("a value too long for the security -i line is refused, never moved to a command line", () => {
+  const security = fakeSecurity();
+  expect(() => writeSecret(security, "huge", "x".repeat(SECURITY_LINE_MAX))).toThrow("too long for security -i");
+  expect(() => writeSecret(security, "huge", "\n".repeat(SECURITY_LINE_MAX / 2))).toThrow("not stored");
+  expect(security.lines).toEqual([]);
+  expect(security.calls).toEqual([]);
 });
 
 test("a -g answer is read as text or as the hex security uses for anything else", () => {
