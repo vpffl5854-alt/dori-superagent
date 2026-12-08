@@ -14,15 +14,23 @@ const clean = (t) => (!t ? "" : t).replace(/\s+/g, " ").trim().slice(0, 70);
 // A value-bearing field's value never names it or leaves it: a filled box would label itself with the typed number,
 // and the value must not leave the page (2026-12-07). It says only whether the box has text, never the text itself.
 const valueField = (e) => {
-  if (e.tagName === "TEXTAREA") return true;
-  return e.tagName === "INPUT" && /^(radio|checkbox|hidden|submit|button|reset|image|file)$/i.test(e.type) === false;
+  const tag = e.tagName;
+  if (tag === "TEXTAREA") return true;
+  if (tag === "INPUT") {
+    const type = (e.type || "").toLowerCase();
+    const captionOnly = ["submit", "button", "reset", "image"];
+    return captionOnly.indexOf(type) === -1;
+  }
+  return false;
 };
+// A box's text never names it (a filled code box would label itself with the number): a value field says only that it
+// has text (filled), and takes its name from its placeholder, title, name or alt. A select's value is still its name.
 const labelOf = (e) => {
   const named = e.getAttribute("aria-label") || e.innerText;
   if (named) return clean(named);
   if (valueField(e)) return clean(e.placeholder || e.title || e.name || e.alt);
-  const shown = e.tagName === "SELECT" ? "" : e.value;
-  return clean(shown || e.placeholder || e.title || e.name || e.alt);
+  if (e.tagName === "SELECT") return clean(e.placeholder || e.title || e.name);
+  return clean(e.value || e.placeholder || e.title || e.name || e.alt);
 };
 const kindOf = (e) => {
   const tag = e.tagName.toLowerCase();

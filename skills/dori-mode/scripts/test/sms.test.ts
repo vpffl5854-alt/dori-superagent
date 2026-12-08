@@ -144,8 +144,8 @@ test("code op: 보낸 이(from)를 받아 도리방 승인을 걸고, 그 자리
   ]);
   expect(approvalText("x", held[0]!, held[0]!.steps)).toContain('"네이버" 문자 속 인증번호 → "인증번호" 칸');
   expect(w.sent).toHaveLength(0);
-  expect(webView(codePage, true)).toContain("verification-code field");
-  expect(webView(codePage)).not.toContain("verification-code field");
+  expect(webView(codePage, true)).toContain("a code field is here");
+  expect(webView(codePage)).not.toContain("a code field is here");
 });
 
 test("code op: 칸이 없거나, 문자 도구가 없거나, from 이 없으면 승인도 걸지 않는다", async () => {

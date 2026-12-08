@@ -18,6 +18,12 @@ export const codeAgain = async (
   const field = codeField(page);
   if (field.ref !== approved.ref) return { ok: false, note: `"${w.label}" 칸이 더 이상 인증번호 칸이 아니에요` };
   const item = approved;
-  const r = await fillCode(w.tabId, item.ref, item.label, { ...d, browser: b });
+  // The wait for the SMS can run a minute: the field is read again at the moment of typing, not only here.
+  const stillEmpty = async (tabId: number, ref: string) => {
+    const now = await readPage(b, tabId);
+    const box = now?.items.find((i) => i.ref === ref || (i.label === w.label && i.kind.startsWith("input")));
+    return box ? box.filled !== true : undefined;
+  };
+  const r = await fillCode(w.tabId, item.ref, item.label, { ...d, browser: b, stillEmpty });
   return { ok: r.ok, note: r.result };
 };

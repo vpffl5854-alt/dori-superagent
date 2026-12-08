@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { codeField } from "../src/mac-login.ts";
+import { codeField, fillCode } from "../src/mac-login.ts";
 import { doWeb, type WebPage } from "../src/mac-web.ts";
 
 test("codeField: 차 있는 칸은 건너뛰고 빈 칸을 고르며, 모두 차 있으면 넣을 칸을 주지 않는다", () => {
@@ -68,4 +68,22 @@ test("op type: 차 있는 칸에는 글을 넣지 않는다(지브가 그 탭에
   });
   expect(empty.r).toEqual({ ok: true, result: "입력함" });
   expect(empty.sent).toEqual([{ op: "type", args: { tabId: 7, ref: "e3", text: "482911", submit: false } }]);
+});
+
+test("fillCode: 문자를 기다리는 사이 칸이 차면 넣지 않는다(지브가 먼저 넣었을 수 있음)", async () => {
+  const sent: unknown[] = [];
+  const deps = {
+    browser: async (c: unknown) => (sent.push(c), { ok: true }),
+    since: 1,
+    from: "네이버",
+    latest: async () => ({ t: 1, from: "네이버", text: "[Web발신] 인증번호 [482911]", code: "482911" }),
+    ask: async () => undefined,
+  };
+  const alsoFilled = await fillCode(7, "e3", "인증번호", { ...deps, stillEmpty: async () => false }, { waitMs: 0 });
+  expect(alsoFilled.ok).toBe(false);
+  expect(alsoFilled.result).toContain("칸에 이미 글이 있어요");
+  expect(sent).toHaveLength(0);
+  const stillEmpty = await fillCode(7, "e3", "인증번호", { ...deps, stillEmpty: async () => true }, { waitMs: 0 });
+  expect(stillEmpty.ok).toBe(true);
+  expect(sent).toEqual([{ op: "type", args: { tabId: 7, ref: "e3", text: "482911" } }]);
 });

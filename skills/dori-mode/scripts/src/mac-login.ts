@@ -146,19 +146,18 @@ export const codeField = (page: { readonly items: readonly CodeFieldItem[] }): C
 };
 /** 모든 인증번호 칸이 차 있을 때: 번호를 넣지 않고 그렇다고 말한다. */
 export const allFilledText = (): string => `칸에 이미 글이 있어요. 넣지 않았어요`;
-
 export type CodeDeps = {
   readonly browser: Browser;
-  /** 이 일에서 인증번호를 받기 시작하는 때(ms): 그 전 문자는 쓰지 않는다. */
+  /** 이 일에서 인증번호를 받기 시작하는 때(ms); 보낸 이(번호·이름 일부)를 주면 그 이의 문자만 쓴다. */
   readonly since: number;
-  /** 보낸 이(번호·이름 일부): 주면 그 보낸 이의 문자만 쓴다. */
   readonly from?: string;
   readonly latest: SmsFetch;
   readonly ask: (text: string) => Promise<void>;
   /** 도리방 "멈춰": 기다리던 중이면 바로 그만둔다. */
   readonly stopped?: () => boolean;
+  /** 다시 읽은 페이지에서 그 칸이 아직 비었는지: 조건을 기다리는 동안 지브가 직접 넣었으면 쓰지 않는다. */
+  readonly stillEmpty?: (tabId: number, ref: string) => Promise<boolean | undefined>;
 };
-
 export const noSmsText = (label: string, secs: number): string =>
   `맥손이 "${label}" 칸에 넣을 인증번호를 ${secs}초 기다렸는데 문자가 안 왔어요. 아이폰 단축어가 켜져 있는지 보고, 사파리 그 탭의 칸에 번호를 직접 넣어 주세요.`;
 /** The door could not be asked: the Shortcut is not the problem, the Mac's hub key or the Worker is. */
@@ -196,6 +195,8 @@ export const fillCode = async (
     await d.ask(noSmsText(label, Math.round(waitMs / 1000)));
     return { ok: false, result: `인증번호 문자가 안 와서 "${label}" 칸은 지브가 넣어야 해요 (도리방에 물었어요)` };
   }
+  if (d.stopped?.()) return { ok: false, result: '도리방 "멈춰"로 인증번호 기다리기를 멈췄어요' };
+  if ((await d.stillEmpty?.(tabId, ref)) === false) return { ok: false, result: allFilledText() };
   const r = await d.browser({ op: "type", args: { tabId, ref, text: hit.code } });
   return r.ok
     ? { ok: true, result: `문자 속 인증번호를 "${label}" 칸에 넣었어요 (${hit.from || "보낸 이 없음"})` }

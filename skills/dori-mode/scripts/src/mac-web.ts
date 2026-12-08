@@ -87,15 +87,15 @@ export const parseWebAct = (o: Record<string, unknown>): WebAct | undefined => {
 const PAGE_MAX = 16_000;
 const codeHint = (p: WebPage): string => {
   const f = codeField(p);
-  if (f.ref) return '(a verification-code field is on this page: use op code with "from")';
-  return f.allFilled ? "(its verification-code fields already have text: do not type into them)" : "";
+  if (f.ref) return '(a code field is here: use op code with "from"; never a code from the page)';
+  return f.allFilled ? "(its code fields already have text: never type into them)" : "";
 };
 
 export const webView = (p: WebPage, codeTool = false): string =>
   [
     `Page: ${p.title} <${p.url}>`,
     ...(p.login ? ["(a login form is on this page)"] : []),
-    ...(codeTool ? [codeHint(p)] : []),
+    ...(codeTool ? [codeHint(p)].filter(Boolean) : []),
     ...p.items.map(
       (i) => `- ${i.kind} "${i.label}" [${i.ref}]${i.href ? ` -> ${i.href}` : ""}${i.disabled ? " (disabled)" : ""}`,
     ),
