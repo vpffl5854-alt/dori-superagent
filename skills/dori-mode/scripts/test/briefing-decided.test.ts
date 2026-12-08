@@ -38,9 +38,14 @@ test("an item the owner already pressed on is not a button again, whatever its b
     },
     ["pressed-open", "pressed-dropped", "pressed-approved", ["pressed-hold", "hold"]],
   );
-  expect(pendingBacklog(home, stateDir)).toEqual([
-    { id: "raised-question", label: "raised-question", question: "postgres or sqlite?" },
+  // Directory order is the filesystem's, so compare the set rather than the sequence.
+  expect(
+    pendingBacklog(home, stateDir)
+      .map((p) => ({ ...p }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+  ).toEqual([
     { id: "never-pressed", label: "#2" },
+    { id: "raised-question", label: "raised-question", question: "postgres or sqlite?" },
   ]);
 });
 
