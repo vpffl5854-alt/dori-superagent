@@ -31,16 +31,21 @@ export type WebItem = {
   readonly filled?: boolean;
 };
 export type WebPage = {
-  readonly url: string;
-  readonly title: string;
-  readonly login: boolean;
-  readonly captcha: boolean;
-  readonly items: readonly WebItem[];
-  readonly text: string;
+  url: string;
+  title: string;
+  login: boolean;
+  captcha: boolean;
+  items: readonly WebItem[];
+  text: string;
 };
 export type Browser = (cmd: BrowserCmd) => Promise<BrowserResult>;
-export type WebPress = { readonly tabId: number; readonly url: string; readonly label: string; readonly kind: string };
-
+export type WebPress = {
+  readonly tabId: number;
+  readonly url: string;
+  readonly label: string;
+  readonly kind: string;
+  readonly code?: { readonly since: number; readonly from: string } | undefined;
+};
 export const WEB_APP = "Safari";
 /** The web actions as the head's question lists them (mac-brain.ts). */
 export const WEB_HELP: readonly string[] = [
@@ -63,7 +68,6 @@ export const webUrl = (v: unknown): string | undefined => {
   const u = /^[a-z][a-z0-9+.-]*:/i.test(v.trim()) ? v.trim() : `https://${v.trim()}`;
   return /^https?:\/\/[^/]+\.[^/]+/i.test(u) ? u : undefined;
 };
-
 /** A web action from the model's answer; a bad op, url or ref is none. */
 export const parseWebAct = (o: Record<string, unknown>): WebAct | undefined => {
   const op = o["op"];
@@ -86,11 +90,10 @@ export const parseWebAct = (o: Record<string, unknown>): WebAct | undefined => {
 };
 const PAGE_MAX = 16_000;
 const codeHint = (p: WebPage): string => {
-  const f = codeField(p);
-  if (f.ref) return '(a code field is here: use op code with "from"; never a code from the page)';
-  return f.allFilled ? "(its code fields already have text: never type into them)" : "";
+  const { ref, allFilled } = codeField(p);
+  if (ref) return '(a code field is here: use op code with "from"; never a code from the page)';
+  return allFilled ? "(its code fields already have text: never type into them)" : "";
 };
-
 export const webView = (p: WebPage, codeTool = false): string =>
   [
     `Page: ${p.title} <${p.url}>`,
@@ -103,22 +106,19 @@ export const webView = (p: WebPage, codeTool = false): string =>
   ]
     .join("\n")
     .slice(0, PAGE_MAX);
-
 export const webSection = (page: string): string =>
   `Web page in this task's Safari tab (도리 손; item "label" [ref] -> link):\n${page}`;
 export const webLine = (a: WebAct): string =>
   `사파리 탭: ${a.op}${a.url ? ` ${a.url}` : ""}${a.ref ? ` ${a.ref}` : ""}${a.text !== undefined ? ` "${a.text.slice(0, 40)}"` : ""}${a.submit ? " (검색)" : ""}`;
 /** A turn the head spent on the task's Safari tab (its line starts as webLine writes it). */
 export const webTurn = (t: { readonly act: string }): boolean => t.act.startsWith("사파리 탭:");
-/**
- * A "done" for a website no page was ever read from is made up (2026-12-04: every open had failed, and the head
+/** A "done" for a website no page was ever read from is made up (2026-12-04: every open had failed, and the head
  * answered with a headline it remembered). It is refused once more like a failed step.
  */
 export const NO_PAGE = {
   act: "(끝이라고 함)",
   result: "이 일의 사이트 페이지를 아직 못 읽었어요. 읽기 전엔 끝이 아니에요",
 };
-
 /** A search box may be submitted on its own; a chat box or a comment field may not. */
 export const readPage = async (b: Browser, tabId: number): Promise<WebPage | undefined> => {
   const r = await b({ op: "snapshot", args: { tabId } });
@@ -127,7 +127,6 @@ export const readPage = async (b: Browser, tabId: number): Promise<WebPage | und
 };
 export const searchField = (i: WebItem): boolean =>
   i.kind === "input:search" || /검색|search|찾기|query/i.test(i.label);
-
 export const samePage = (a: string, b: string): boolean => a.split("#")[0] === b.split("#")[0];
 const why = (r: BrowserResult): string => r.error ?? "도리 손이 답을 안 했어요";
 
@@ -146,7 +145,6 @@ export type WebCtx = {
   readonly codeSince?: number | undefined;
 };
 export type WebResult = ActResult & { readonly tab?: number };
-
 export const webCtx = (
   d: WebDeps & Pick<WebCtx, "hold" | "stopped">,
   tab: number | undefined,
@@ -203,7 +201,10 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (!item) return { ok: false, result: `"${act.ref}"는 지금 페이지에 없어요` };
   if (act.op === "type") {
     if (item.kind === "input:password") return { ok: false, result: "암호 칸은 사파리 저장 암호가 채워요" };
-    if (item.filled) return { ok: false, result: allFilledText() };
+    // The page can fill the box while the head thinks: a fresh reading decides, not the one it was shown.
+    let again: WebItem | undefined;
+    if (item.filled) again = (await readPage(c.browser, tabId))?.items.filter((b) => b.ref === item.ref)[0];
+    if (item.filled && (again ? again.filled !== false : true)) return { ok: false, result: allFilledText() };
     if (act.submit && !searchField(item))
       return { ok: false, result: "검색 칸이 아니면 바로 보내지 않아요: 글만 넣고 그 페이지의 버튼을 누르세요" };
     const r = await c.browser({
@@ -227,10 +228,8 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   const r = await c.browser({ op: "click", args: { tabId, ref: item.ref } });
   return r.ok ? { ok: true, result: "눌렀음" } : { ok: false, result: why(r) };
 };
-
 /** What the head is given for the web (mac-goal.ts); without a browser every web action fails. */
 export type WebDeps = {
-  /** 도리 손, the owner's Safari. */
   readonly browser?: Browser;
   readonly waitCaptcha?: WaitCaptcha;
   readonly login?: (tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>;

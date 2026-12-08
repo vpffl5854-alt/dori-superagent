@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-// Safari's page side of 도리 손, run as a page script in a page-less runtime (no bun test mock between it and the DOM):
-// a filled field must come back as filled:true with none of its text, and a value field's text is never its label.
+// Safari's page side of 도리 손, run as a page script in a page-less runtime: a filled field comes back as filled:true
+// with none of its text, a value field's text never names it, and a named one (wrapping label) keeps its name.
 const CONTENT = resolve(import.meta.dir, "../safari-ext/ext/content.js");
 
 const RUNNER = `
@@ -13,6 +13,7 @@ const el = (f) => ({
   type: f.type,
   value: f.value || "",
   innerText: "",
+  closest: () => (f.attrs && f.attrs.wrap ? { innerText: f.attrs.wrap } : null),
   placeholder: f.attrs && f.attrs.placeholder,
   disabled: false,
   isConnected: true,
@@ -27,6 +28,11 @@ globalThis.document = {
   title: "t",
   body: { innerText: "" },
   querySelectorAll: (s) => (s.includes("a[href],button") ? els : []),
+  querySelector: (s) => {
+    const m = /^label\[for="(.+)"\]$/.exec(s);
+    const hit = m && els.find((e) => e.tagName === "LABEL" && e.getAttribute("for") === m[1]);
+    return hit || null;
+  },
 };
 globalThis.getComputedStyle = () => ({ visibility: "visible", display: "block" });
 globalThis.browser = {
@@ -57,6 +63,8 @@ const snapshotOf = async (boxes: Record<string, unknown>[]) => {
 };
 
 const BOXES = [
+  { tagName: "LABEL", attrs: { wrap: "인증번호 설명" } },
+  { tagName: "INPUT", type: "text", value: "482911", attrs: { wrap: "인증번호 설명" } },
   { tagName: "INPUT", type: "text", value: "482911", attrs: { placeholder: "인증번호" } },
   { tagName: "INPUT", type: "text", value: "", attrs: { placeholder: "인증번호" } },
   { tagName: "INPUT", type: "submit", value: "402911 확인" },
@@ -67,11 +75,13 @@ const BOXES = [
 test("content.js(진짜): 값 있는 칸은 filled: true 만 싣고, 어느 칸의 값도 항목에 남지 않는다", async () => {
   const items = await snapshotOf(BOXES);
   expect(items).toEqual([
-    { ref: "e1", kind: "input:text", label: "인증번호", filled: true },
-    { ref: "e2", kind: "input:text", label: "인증번호" },
-    { ref: "e3", kind: "input:submit", label: "402911 확인" },
-    { ref: "e4", kind: "textarea", label: "", filled: true },
-    { ref: "e5", kind: "button", label: "확인" },
+    { ref: "e1", kind: "label", label: "인증번호 설명" },
+    { ref: "e2", kind: "input:text", label: "인증번호 설명", filled: true },
+    { ref: "e3", kind: "input:text", label: "인증번호", filled: true },
+    { ref: "e4", kind: "input:text", label: "인증번호" },
+    { ref: "e5", kind: "input:submit", label: "402911 확인" },
+    { ref: "e6", kind: "textarea", label: "", filled: true },
+    { ref: "e7", kind: "button", label: "확인" },
   ]);
   expect(JSON.stringify(items)).not.toMatch(/482911/);
 });

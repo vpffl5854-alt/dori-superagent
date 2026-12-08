@@ -23,14 +23,14 @@ const valueField = (e) => {
   }
   return false;
 };
-// A box's text never names it (a filled code box would label itself with the number): a value field says only that it
-// has text (filled), and takes its name from its placeholder, title, name or alt. A select's value is still its name.
+// What names a field, in order: its aria-label, its inner text, the <label> written for it, its placeholder, title, name
+// or alt. A field's own text never names it: a filled code box would label itself with the number.
 const labelOf = (e) => {
   const named = e.getAttribute("aria-label") || e.innerText;
   if (named) return clean(named);
-  if (valueField(e)) return clean(e.placeholder || e.title || e.name || e.alt);
-  if (e.tagName === "SELECT") return clean(e.placeholder || e.title || e.name);
-  return clean(e.value || e.placeholder || e.title || e.name || e.alt);
+  const own = e.closest("label");
+  if (own) return clean(own.innerText);
+  return clean(e.placeholder || e.title || e.name || e.alt || (valueField(e) ? "" : e.value));
 };
 const kindOf = (e) => {
   const tag = e.tagName.toLowerCase();
