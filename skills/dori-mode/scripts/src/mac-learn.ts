@@ -40,14 +40,15 @@ export const readHistory = (dir: string, since: number): HistoryEntry[] => {
 
 /**
  * A failure worth fixing in the code: not one held for the owner's button, stopped by them, waiting while they used
- * the app, refused as not doable, or met with a locked screen. Those are 맥손 doing what it should.
+ * the app, refused as not doable, asking the owner for a value the goal lacks, or met with a locked screen. Those
+ * are 맥손 doing what it should.
  */
 export const fixableFailure = (e: HistoryEntry): boolean =>
   !e.ok &&
   !e.held &&
   // A regression-check job (`dori eval`/`deploy`) is a probe of this Mac's state, not a task that went wrong.
   !e.goal.startsWith(EVAL_GOAL_MARK) &&
-  !/멈춰|쓰는 중|할 수 없는 일|잠겨 있거나|꺼져 있어요|내가 쓰지 않은 글/.test(e.text);
+  !/멈춰|쓰는 중|할 수 없는 일|잠겨 있거나|꺼져 있어요|내가 쓰지 않은 글|더 알려 주세요/.test(e.text);
 
 /** How the live check's 맥손 goals begin (live-eval-scenarios.ts), so the nightly fixer leaves them out. */
 export const EVAL_GOAL_MARK = "[회귀 시험]";

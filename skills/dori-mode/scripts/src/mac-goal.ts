@@ -10,8 +10,6 @@ import {
   MAX_TURNS,
   nextTier,
   parseDecision,
-  parsePlan,
-  planPrompt,
   prompt,
   type Tier,
   type Turn,
@@ -24,6 +22,7 @@ import { photo, type RunOpts } from "./mac-run.ts";
 import type { Thought } from "./mac-think.ts";
 import { askCaptcha, type TabSeen, tabPage } from "./mac-captcha.ts";
 import { doWeb, NO_PAGE, type WebDeps, type WebResult, webCtx, webTurn, webView } from "./mac-web.ts";
+import { askText, type Intent, resolveIntent } from "./mac-intent.ts";
 
 export type GoalDeps = RunOpts &
   WebDeps & {
@@ -49,6 +48,8 @@ export type GoalResult = {
   readonly tiers: readonly Tier[];
   readonly held: boolean;
   readonly plan?: readonly string[];
+  /** What the gate made of the goal; its `missing` set means the run stopped there to ask the owner. */
+  readonly intent?: Intent;
   /** When every step that worked can be replayed by name, menu or key in one app: worth keeping as a recipe. */
   readonly recipe?: MacTask;
   readonly before?: Uint8Array<ArrayBuffer>;
@@ -74,6 +75,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     return names.get(a) ?? a;
   };
   let plan: readonly string[] = [];
+  let intent: Intent | undefined;
   /** The Safari tab this task opened, and whether the last action was on it (then its page is shown, not an app). */
   let tab: number | undefined;
   let onWeb = false;
@@ -106,6 +108,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       tiers,
       held,
       ...(plan.length ? { plan } : {}),
+      ...(intent ? { intent } : {}),
       ...(recipe ? { recipe } : {}),
       ...(before ? { before } : {}),
       ...(after ? { after } : {}),
@@ -126,19 +129,13 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     return "switched";
   };
 
-  // The gate: a "not feasible" from DeepSeek is asked of Sonnet once more; Sonnet's no ends the task untouched.
-  for (;;) {
-    const thought = await d.think(tier, planPrompt(goal, [...new Set((await windows()).map((w) => w.app))]));
-    const p = "text" in thought ? parsePlan(thought.text) : undefined;
-    if (p?.feasible === true) plan = p.milestones;
-    if (p?.feasible === false) {
-      history.push({ act: "할 수 있나 판단", result: `안 됨: ${p.reason}` });
-      if (tier === "sonnet") return finish(false, `할 수 없는 일이라 손대지 않았어요: ${p.reason}`);
-      toSonnet();
-      continue;
-    }
-    break;
-  }
+  // The gate (mac-intent.ts): the typed intent, or the request ends untouched, or it asks for what the goal lacks.
+  const apps = async () => [...new Set((await windows()).map((w) => w.app))];
+  const gate = await resolveIntent(goal, { think: d.think, tier: () => tier, toSonnet, apps, history });
+  if ("stop" in gate) return finish(false, gate.stop);
+  intent = gate.intent;
+  plan = intent.milestones;
+  if (intent.missing.length) return finish(false, askText(intent.missing));
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     if (d.stopped()) return finish(false, '도리방 "멈춰"로 멈췄어요');
