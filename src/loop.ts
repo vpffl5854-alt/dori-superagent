@@ -30,6 +30,7 @@ export async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: st
 async function sync(d: Deps, run: LoopRun): Promise<void> {
   for (const item of d.store.items()) {
     try {
+      const approvedBeforeStart = item.status === "approved" || Boolean(item.log.some((e) => e.kind === "approve"));
       if (item.status === "running") {
         const lane = d.store.lane(item.id);
         if (lane?.status === "done") {
@@ -38,10 +39,14 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           run.synced.push(`${item.id} done (lane done)`);
         } else if (!lane || lane.status === "lost") {
           const why = lane ? "lane lost" : "lane record missing";
-          item.status = "open";
+          // A yes still holds after a lost lane: the item goes back to the front of the line rather than back to a
+          // question, and only an item the owner has not started yet gets a retry question.
+          const wasApproved = approvedBeforeStart;
+          item.status = wasApproved ? "approved" : "open";
           item.attempts += 1;
-          if (item.attempts >= MAX_ATTEMPTS) item.decision = `${why} ${item.attempts} times; retry, re-brief or drop?`;
-          log(d, item, "reopen", `${why}, attempt ${item.attempts}`);
+          if (!wasApproved && item.attempts >= MAX_ATTEMPTS)
+            item.decision = `${why} ${item.attempts} times; retry, re-brief or drop?`;
+          log(d, item, wasApproved ? "approve" : "reopen", `${why}, attempt ${item.attempts}`);
           run.synced.push(`${item.id} reopened (${why}, attempt ${item.attempts})`);
         } else if (lane.status === "ready") {
           const m = lane.final?.evidence.map((e) => PR_RE.exec(e)).find(Boolean);

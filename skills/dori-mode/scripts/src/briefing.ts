@@ -128,6 +128,7 @@ export const plainPrompt = (text: string): string =>
 /** The rewrite is used only when it kept every link and number of the original; otherwise the original goes out. */
 export const keepsFacts = (original: string, rewritten: string): boolean => {
   if (rewritten.trim().length < 20) return false;
-  const facts = original.match(/https?:\/\/\S+|\$[\d.,]+|\d[\d,]*(?:\.\d+)?건/g) ?? [];
+  const facts =
+    original.match(/https?:\/\/\S+|\$[\d.,]+|[\d.,]+개|["“]?[^\n:,]*(?:\d[\d,]*(?:\.\d+)?건|승인됨|대기)/g) ?? [];
   return facts.every((f) => rewritten.includes(f));
 };
