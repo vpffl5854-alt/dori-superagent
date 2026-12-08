@@ -49,6 +49,7 @@ const world = () => {
   mkdirSync(fixDir, { recursive: true });
   const config = {
     stateDir,
+    harness: ["true"],
     incidents: { harness: ["true"] },
     fixer: { dir: fixDir, home, live: join(home, "live"), repo: "vpffl5854-alt/dori-superagent" },
   } as unknown as DoriConfig;

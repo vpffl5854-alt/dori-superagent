@@ -35,17 +35,18 @@ export const approvalKeyboard = (
     ),
 });
 
-/** What the lead is told for a press: only 진행 is work for the lead; 버리기 drops the item itself, 보류 tells nobody. */
+/** What the lead hears for a press. A yes is started by the hourly loop, so the lead is told it happened and asked only
+ * for the finish report (a second start by the lead would race the loop's lane); 버리기 and 보류 tell nobody. */
 export const leadText = (p: Press): string | undefined =>
   p.action === "go"
-    ? `[도리방] 지브가 버튼으로 승인했어: backlog ${p.id} 진행해. 끝나면 도리방에 한 줄로 알려줘.`
+    ? `[도리방] 지브가 approve 했어: backlog ${p.id}. 레인 시작은 루프가 해 — 직접 start 하지 말고, 끝나면 도리방에 한 줄로 알려줘.`
     : undefined;
 
-/** The short answer shown on the owner's phone right after the press. */
+/** The short answer shown on the owner's phone right after the press. A yes is the loop's start, not the lead's. */
 export const pressAnswer = (p: Press, ok: boolean): string =>
   !ok
     ? `${p.id}: 처리 못 했어요. 다시 눌러 주세요`
-    : `${p.id}: ${LABELS[p.action]}${p.action === "go" ? " — 리드에게 넘겼어요" : ""}`;
+    : `${p.id}: ${LABELS[p.action]}${p.action === "go" ? " — 루프가 레인으로 시작해요" : ""}`;
 
 /** The lead's inbox line for text the owner typed in 도리방, with how to answer there. */
 export const forwardText = (text: string, replyArgv: readonly string[]): string =>

@@ -30,6 +30,9 @@ export async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: st
 async function sync(d: Deps, run: LoopRun): Promise<void> {
   for (const item of d.store.items()) {
     try {
+      // The last press/drop/decide is the owner's answer; an approve after it is the one that holds.
+      const lastWord = item.log.reduce((best, e, i) => (["approve", "drop", "decide"].includes(e.kind) ? i : best), -1);
+      const approvedBeforeStart = lastWord >= 0 && item.log[lastWord]!.kind === "approve";
       if (item.status === "running") {
         const lane = d.store.lane(item.id);
         if (lane?.status === "done") {
@@ -38,10 +41,14 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           run.synced.push(`${item.id} done (lane done)`);
         } else if (!lane || lane.status === "lost") {
           const why = lane ? "lane lost" : "lane record missing";
-          item.status = "open";
+          // A yes still holds after a lost lane: the item goes back to the front of the line rather than back to a
+          // question, and only an item the owner has not started yet gets a retry question.
+          const wasApproved = approvedBeforeStart;
+          item.status = wasApproved ? "approved" : "open";
           item.attempts += 1;
-          if (item.attempts >= MAX_ATTEMPTS) item.decision = `${why} ${item.attempts} times; retry, re-brief or drop?`;
-          log(d, item, "reopen", `${why}, attempt ${item.attempts}`);
+          if (!wasApproved && item.attempts >= MAX_ATTEMPTS)
+            item.decision = `${why} ${item.attempts} times; retry, re-brief or drop?`;
+          log(d, item, "reopen", `${why}${wasApproved ? " (승인 유지)" : ""}, attempt ${item.attempts}`);
           run.synced.push(`${item.id} reopened (${why}, attempt ${item.attempts})`);
         } else if (lane.status === "ready") {
           const m = lane.final?.evidence.map((e) => PR_RE.exec(e)).find(Boolean);
@@ -52,7 +59,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
             run.findings.push(`${item.id} READY and its PR merged: dori done ${item.id}`);
           }
         }
-      } else if (item.status === "open" && item.source) {
+      } else if ((item.status === "open" || item.status === "approved") && item.source) {
         const [repo, n] = item.source.split("#");
         if ((await ghState(d, "issue", repo!, n!)) === "CLOSED") {
           item.status = "dropped";
@@ -85,14 +92,22 @@ async function pull(
   let starts = Math.max(0, Math.min(maxLanes - open, maxStarts));
   const candidates = d.store
     .items()
-    .filter((i) => i.status === "open" && !i.decision && !isOpenLane(d.store.lane(i.id)?.status ?? "done"))
+    .filter((i) => (i.status === "open" || i.status === "approved") && !i.decision)
+    .filter((i) => !isOpenLane(d.store.lane(i.id)?.status ?? "done"))
     .filter((i) => {
       const problem = briefPlacementProblem(i.brief);
       if (problem)
         run.findings.push(`${i.id} needs Placement, not started: ${problem.replaceAll("\n", " ")} -> fix ${i.brief}`);
       return !problem;
     })
-    .sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    // A yes given in 도리방 is started before other open work; inside each group priority (1 first), age, then id.
+    .sort(
+      (a, b) =>
+        (a.status === "approved" ? 0 : 1) - (b.status === "approved" ? 0 : 1) ||
+        a.priority - b.priority ||
+        a.createdAt - b.createdAt ||
+        a.id.localeCompare(b.id),
+    );
   if (candidates.length > 0 && (host.load1 > (maxLoad ?? host.cores) || host.memFreePct < MEM_FREE_MIN_PCT)) {
     run.held.push(
       `host busy: load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`,
@@ -124,6 +139,8 @@ async function pull(
       run.findings.push(`${item.id} started in ${refText(lane.sessionRef)} but the lead was not told: ${why}`);
     }
     item.status = "running";
+    // Pressed in 도리방 while the lane was being opened: the loop opened it, so the pending question is answered.
+    delete item.decision;
     log(d, item, "start", "lane opened by the hourly loop");
     run.started.push(`${item.id} (p${item.priority})`);
   }
@@ -139,7 +156,7 @@ function ask(d: Deps, run: LoopRun): void {
   const now = d.now();
   for (const item of d.store.items()) {
     if (item.status !== "open" || !item.decision) continue;
-    const line = `[DECIDE ${item.id}] ${item.decision} -> dori backlog decide ${item.id} --text '...' | dori backlog drop ${item.id}`;
+    const line = `[DECIDE ${item.id}] ${item.decision} -> dori backlog approve ${item.id} | dori backlog decide ${item.id} --text '...' | dori backlog drop ${item.id}`;
     if (item.askedAt === undefined) {
       item.askedAt = now;
       log(d, item, "ask", item.decision);
@@ -157,7 +174,7 @@ export function summary(run: LoopRun): string {
   const s = run.status!;
   const lines = [
     `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${s.adhoc.length ? ` (not from backlog: ${s.adhoc.join(", ")})` : ""}` +
-      ` | items open ${s.items.open} (decide ${s.items.decide}) running ${s.items.running}` +
+      ` | items open ${s.items.open} (decide ${s.items.decide}) approved ${s.items.approved} running ${s.items.running}` +
       ` | load ${s.host.load1.toFixed(1)}/${s.host.cores} mem-free ${s.host.memFreePct}%`,
   ];
   for (const k of ["synced", "findings", "started", "held"] as const)
@@ -195,6 +212,7 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
       adhoc: lanes.filter((l) => !running.has(l.key)).map((l) => l.key),
       items: {
         open: items.filter((i) => i.status === "open").length,
+        approved: items.filter((i) => i.status === "approved").length,
         decide: items.filter((i) => i.status === "open" && i.decision).length,
         running: running.size,
       },

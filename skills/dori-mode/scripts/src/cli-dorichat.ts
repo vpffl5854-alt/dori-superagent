@@ -4,15 +4,7 @@ import { join } from "node:path";
 import { type Command, die } from "./cli-context.ts";
 import { appendDecision } from "./cli-decisions.ts";
 import type { DoriConfig } from "./config.ts";
-import {
-  type Approval,
-  approvalKeyboard,
-  forwardText,
-  leadText,
-  parsePress,
-  type Press,
-  pressAnswer,
-} from "./dorichat.ts";
+import { type Approval, approvalKeyboard, forwardText, parsePress, pressAnswer } from "./dorichat.ts";
 import { rememberText } from "./decisions.ts";
 import { parseMacPress, stopWord } from "./mac.ts";
 import { macGoal } from "./mac-brain.ts";
@@ -24,6 +16,7 @@ import { type DorichatConfig, dorichatBot } from "./dorichat-bot.ts";
 import type { Telegram } from "./messenger/telegram.ts";
 import { decideFix, startDeploy } from "./cli-fixer-decide.ts";
 import { parseFixPress } from "./fixer.ts";
+import { press, pressReply } from "./dorichat-press.ts";
 import { run } from "./run.ts";
 
 type Update = {
@@ -61,21 +54,8 @@ const readDecided = (config: DoriConfig): Record<string, string> => {
     return {};
   }
 };
-const writeDecided = (config: DoriConfig, d: Record<string, string>): void =>
-  writeFileSync(decidedPath(config), JSON.stringify(d));
 
-const act = async (config: DoriConfig, p: Press): Promise<boolean> => {
-  const h = harnessOf(config);
-  const lead = leadText(p);
-  if (lead) return (await run([...h, "send", "lead", "--text", lead], { timeoutMs: 60_000 })).code === 0;
-  if (p.action === "drop")
-    return (
-      (await run([...h, "backlog", "drop", p.id, "--text", "도리방 버튼으로 버림"], { timeoutMs: 60_000 })).code === 0
-    );
-  return true;
-};
-
-/** One 도리방 update: a button press, or text the owner typed. Exported so a test can drive it with a fake Telegram. */
+/** One 도리방 update: a press or typed text. Exported so a test can drive it with a fake Telegram. */
 export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: Update): Promise<void> => {
   const cq = u.callback_query;
   if (cq) {
@@ -144,16 +124,18 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
     }
     const p = parsePress(cq.data);
     if (!p) return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id }));
-    // A second tap can land before the buttons are gone: an item already decided is not acted on again.
-    const decided = readDecided(config);
-    if (decided[p.id])
-      return void (await tg.call("answerCallbackQuery", {
-        callback_query_id: cq.id,
-        text: `${p.id}: 이미 처리했어요 (${decided[p.id]})`,
-      }));
-    const ok = await act(config, p);
-    if (ok) writeDecided(config, { ...decided, [p.id]: p.action });
-    await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: pressAnswer(p, ok) });
+    // A second tap or a change of mind lands before the buttons go: the last answer wins.
+    const ok = await press(
+      {
+        config,
+        harness: harnessOf(config),
+        decidedPath: decidedPath(config),
+        read: () => readDecided(config),
+        log: console.log,
+      },
+      p,
+    );
+    await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: pressReply(p, ok) });
     console.log(`DORICHAT_PRESS ${p.action} ${p.id} ok=${ok}`);
     if (!ok || !cq.message) return;
     // The decided item's row goes away, so the same yes cannot be given twice. A press whose row is already gone

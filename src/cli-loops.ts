@@ -1,4 +1,6 @@
-import { backlogAdd, backlogDecide, backlogDrop, backlogImport, IMPORT_LIMIT } from "./backlog.ts";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { backlogAdd, backlogApprove, backlogDecide, backlogDrop, backlogImport, IMPORT_LIMIT } from "./backlog.ts";
 import { requirePlacement } from "./placement.ts";
 import { need, one, textOf, USAGE, type Args } from "./cli-args.ts";
 import { dutyTick } from "./duty.ts";
@@ -6,6 +8,25 @@ import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { HOUR, loopTick, msUntilNext, summary } from "./loop.ts";
 import { acquire, release } from "./loop-lock.ts";
+
+/** A re-registered or retired item is new work: the press recorded against its last run (in the dorichat skill's
+ * stateDir) no longer answers it. A file that cannot be rewritten is said, not swallowed. */
+const forgetPress = (root: string, id: string): void => {
+  const path = join(process.env["DORI_STATE_DIR"] ?? join(root, "state"), "dorichat-decided.json");
+  let seen: Record<string, string>;
+  try {
+    seen = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
+  } catch {
+    return; // no record yet, or nothing readable to prune
+  }
+  if (!(id in seen)) return;
+  delete seen[id];
+  try {
+    writeFileSync(path, JSON.stringify(seen));
+  } catch (e) {
+    console.log(`FORGET_FAILED ${id} ${e instanceof Error ? e.message : String(e)}`);
+  }
+};
 
 export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<number> {
   if (x === "stop") {
@@ -125,6 +146,7 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
       ...(p !== undefined ? { priority: Number(p) } : {}),
       ...(a.flags.has("reopen") ? { reopen: true } : {}),
     });
+    if (a.flags.has("reopen")) forgetPress(d.store.root, item.id);
     console.log(`ADDED ${item.id} p${item.priority}${item.decision ? " (needs decision)" : ""}`);
   } else if (x === "list" || x === undefined) {
     for (const i of d.store.items()) {
@@ -132,6 +154,10 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
         `${i.id.padEnd(24)} ${i.status.padEnd(8)} p${i.priority}  ${i.decision ? `DECIDE: ${i.decision}` : i.title}`,
       );
     }
+  } else if (x === "approve") {
+    const id = need(a.pos[2], "item id");
+    backlogApprove(d, id, "backlog approve");
+    console.log(`APPROVED ${id}`);
   } else if (x === "decide") {
     const id = need(a.pos[2], "item id");
     backlogDecide(d, id, await textOf(a));
@@ -139,6 +165,7 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
   } else if (x === "drop") {
     const id = need(a.pos[2], "item id");
     backlogDrop(d, id, one(a, "text"));
+    forgetPress(d.store.root, id);
     console.log(`DROPPED ${id}`);
   } else if (x === "import") {
     const { added, needsPlacement, capped } = await backlogImport(
