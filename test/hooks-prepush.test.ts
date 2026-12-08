@@ -22,6 +22,7 @@ const { DORI_ALLOW_PUSH_DURING_REVIEW: _o, GIT_DIR: _g, GIT_WORK_TREE: _w, ...cl
 const gitEnv = { ...cleanEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const roots: string[] = [];
 const SKIPPED = "skipped: this platform's ps cannot read the process table; the stub ps cases ran";
+const SKIPPED_REVIEW = "skipped: a real review is running; the stub ps cases ran";
 const shell = "/usr/bin:/bin";
 const afterEachDir = () => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
@@ -181,11 +182,13 @@ test("the override lets the push through and says so on stderr", () => {
   expect([r.exitCode, r.stderr.toString().includes("DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, true]);
 });
 
-
 // An environment-dependent smoke test (no stub ps): a platform whose ps cannot read the table skips, named, not pass.
 test("the real ps reads the process table without the failure message", () => {
   const r = run(`${fakeBun()}:${shell}`);
   const err = r.stderr.toString();
+  // A real review running on this machine makes the guard do its job and block this push: that is the guard working, not
+  // ps failing, so the smoke test stands aside the same way it does on a platform whose ps cannot read the table.
+  if (err.includes("push blocked")) return console.warn(SKIPPED_REVIEW);
   if (err.includes("could not read")) return console.warn(SKIPPED);
   const blamed = ["could not read", "cannot see a review here", "no list from bun"];
   expect(blamed.filter((s) => err.includes(s))).toEqual([]);
