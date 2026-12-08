@@ -9,16 +9,22 @@ import { Refusal } from "./refusal.ts";
 import { HOUR, loopTick, msUntilNext, summary } from "./loop.ts";
 import { acquire, release } from "./loop-lock.ts";
 
-/** A re-registered or retired item is new work: the press recorded against its last run no longer answers it. */
+/** A re-registered or retired item is new work: the press recorded against its last run (in the dorichat skill's
+ * stateDir) no longer answers it. A file that cannot be rewritten is said, not swallowed. */
 const forgetPress = (root: string, id: string): void => {
-  const path = join(root, "state", "dorichat-decided.json");
+  const path = join(process.env["DORI_STATE_DIR"] ?? join(root, "state"), "dorichat-decided.json");
+  let seen: Record<string, string>;
   try {
-    const seen = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
-    if (!(id in seen)) return;
-    delete seen[id];
-    writeFileSync(path, JSON.stringify(seen));
+    seen = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
   } catch {
-    // No record yet, or nothing readable to prune.
+    return; // no record yet, or nothing readable to prune
+  }
+  if (!(id in seen)) return;
+  delete seen[id];
+  try {
+    writeFileSync(path, JSON.stringify(seen));
+  } catch (e) {
+    console.log(`FORGET_FAILED ${id} ${e instanceof Error ? e.message : String(e)}`);
   }
 };
 

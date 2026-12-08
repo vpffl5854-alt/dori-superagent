@@ -80,6 +80,13 @@ test("a plain-Korean rewrite is used only when every link, amount and count surv
   expect(keepsFacts(raw, "")).toBe(false);
 });
 
+test("a rewrite may reword the approved line but not drop it, and the counts stay as they were", () => {
+  const raw = "[승인됨, 시작 대기] 7개 — fix-a, fix-b\n[문제] 3건";
+  expect(keepsFacts(raw, "[승인됨, 시작 대기] 7개 — fix-a, fix-b 외 5\n[문제] 3건 발생")).toBe(true);
+  expect(keepsFacts(raw, "[문제] 3건 발생")).toBe(false);
+  expect(keepsFacts(raw, "[승인됨, 시작 대기] 7개 — fix-a\n[문제] 5건")).toBe(false);
+});
+
 test("alerts that could wait show up in their own section", () => {
   const text = renderBriefing({
     now,

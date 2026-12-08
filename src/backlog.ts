@@ -79,11 +79,8 @@ function openItem(d: Deps, id: string): Item {
  */
 export function backlogApprove(d: Deps, id: string, how: string): Item {
   const item = knownItem(d, id);
-  if (item.status === "running" || item.status === "done") {
-    delete item.decision;
-    log(d, item, "decide", `${how} (이미 ${item.status})`);
-    throw new Refusal(`item ${id} is already ${item.status}`);
-  }
+  // Nothing is written: a stale button must not clear a question on an item that is already under way.
+  if (item.status === "running" || item.status === "done") throw new Refusal(`item ${id} is already ${item.status}`);
   // A closed verdict is not reopened by a stale button: only --reopen brings a dropped item back.
   if (item.status === "dropped") throw new Refusal(`item ${id} is dropped`);
   const answer = item.decision;
