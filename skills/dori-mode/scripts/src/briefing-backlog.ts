@@ -53,12 +53,10 @@ export const pendingBacklog = (home: string, stateDir: string): Pending[] => {
 };
 
 /**
- * Started on the owner's yes but not yet a lane: the loop marks a pressed item approved (src/backlog.ts
- * backlogApprove) and opens it when a lane is free, so these are said in one line instead of asked again. A press
- * lands before the loop rewrites the status, so an open item pressed on counts too; one whose backlog file is gone is
- * listed by id. A hold is the owner's answer to wait and is not a yes.
+ * Waiting to start, by id so one item is never counted twice: approved in the backlog, a pressed open item the loop has
+ * not rewritten yet, and a pressed id whose file is gone only while no lane has claimed it (a lane's item is running).
  */
-export const approvedItems = (home: string, stateDir: string): string[] => {
+export const approvedItems = (home: string, stateDir: string, lanes: readonly string[] = []): string[] => {
   const record = pressed(stateDir);
   const rows = items(home);
   const inBacklog = new Set(rows.map((r) => r.id));
@@ -68,6 +66,6 @@ export const approvedItems = (home: string, stateDir: string): string[] => {
       .map(({ id, b }) => [id, b.title ?? id]),
   );
   for (const id of Object.keys(record))
-    if (agreed(record, id) && DECIDED_ID.test(id) && !inBacklog.has(id)) waiting.set(id, id);
+    if (agreed(record, id) && DECIDED_ID.test(id) && !inBacklog.has(id) && !lanes.includes(id)) waiting.set(id, id);
   return [...waiting.values()];
 };

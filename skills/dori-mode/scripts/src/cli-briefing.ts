@@ -1,6 +1,6 @@
 /** dori briefing [--no-send]: the morning briefing from Dori's own records, sent to the owner's Telegram. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   type Briefing,
   keepsFacts,
@@ -148,7 +148,11 @@ const briefing: Command = async ({ values, config }) => {
   const since = Math.max(Date.parse(lastAt ?? "") || 0, now.getTime() - MAX_WINDOW_MS);
   const chat = (config as { chatLanes?: readonly string[] }).chatLanes ?? [];
   const pending = pendingBacklog(home, config.stateDir);
-  const waiting = approvedItems(home, config.stateDir);
+  const waiting = approvedItems(
+    home,
+    config.stateDir,
+    files(join(home, "lanes"), ".json").map((f) => basename(f, ".json")),
+  );
   const deploys = deployBriefing(config.stateDir);
   let weather: string | undefined;
   if (cfg.weatherArgv?.length) {

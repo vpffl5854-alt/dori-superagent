@@ -26,24 +26,20 @@ const act = (h: readonly string[], p: Press): Promise<boolean> =>
 export const press = async (d: Deps, p: Press): Promise<boolean> => {
   const decided = d.read();
   const before = decided[p.id];
-  const ok = await act(d.harness, p).catch((e) => {
+  const s0 = await act(d.harness, p).catch((e) => {
     d.log(`DORICHAT_REPRESS ${p.id} ${e}`);
     return false;
   });
-  if (p.action !== "go") {
-    // The last answer wins; a failed status leaves the earlier answer as it was.
-    writeFileSync(d.decidedPath, JSON.stringify(ok ? { ...decided, [p.id]: p.action } : decided));
-    return ok;
-  }
-  // An approval is recorded once the status is set, and the lead's line is retried on the next tap until it lands.
-  if (ok) writeFileSync(d.decidedPath, JSON.stringify({ ...decided, [p.id]: "go" }));
-  if (ok && !before?.endsWith("+lead")) {
+  if (!s0) return false;
+  const after = { ...decided, [p.id]: p.action };
+  writeFileSync(d.decidedPath, JSON.stringify(after));
+  // The lead hears the first yes once; a repeat only asks again when the earlier line never landed.
+  if (p.action === "go" && !before?.endsWith("+lead")) {
     const told = await hx(d.harness, ["send", "lead", "--text", leadText(p) ?? ""]);
     if (!told) d.log(`DORICHAT_TELL_FAILED ${p.id}`);
-    const at = d.read();
-    writeFileSync(d.decidedPath, JSON.stringify({ ...at, [p.id]: told ? "go+lead" : "go" }));
+    writeFileSync(d.decidedPath, JSON.stringify({ ...d.read(), [p.id]: told ? "go+lead" : "go" }));
   }
-  return ok;
+  return true;
 };
 
 export const pressReply = (p: Press, ok: boolean): string => pressAnswer(p, ok);
