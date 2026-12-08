@@ -27,7 +27,7 @@ export type WebItem = {
   readonly label: string;
   readonly href?: string;
   readonly disabled?: boolean;
-  /** A text box that already has text (content.js says so, never the text): op code leaves it alone. */
+  /** A value field that already has text (content.js says so, never the text): op code leaves it alone. */
   readonly filled?: boolean;
 };
 export type WebPage = {
@@ -201,10 +201,6 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (!item) return { ok: false, result: `"${act.ref}"는 지금 페이지에 없어요` };
   if (act.op === "type") {
     if (item.kind === "input:password") return { ok: false, result: "암호 칸은 사파리 저장 암호가 채워요" };
-    // The page can fill the box while the head thinks: the reading taken now decides, not the one it was shown.
-    const now = await readPage(c.browser, tabId);
-    const box = now ? now.items.filter((b) => b.ref === item.ref)[0] : undefined;
-    if (now && (box ? box.filled === true : true)) return { ok: false, result: allFilledText() };
     if (act.submit && !searchField(item))
       return { ok: false, result: "검색 칸이 아니면 바로 보내지 않아요: 글만 넣고 그 페이지의 버튼을 누르세요" };
     const r = await c.browser({

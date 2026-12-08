@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 
 import type { BrowserCmd, BrowserResult } from "../src/browser-bridge.ts";
 import { codeAgain } from "../src/mac-code.ts";
-import { doWeb } from "../src/mac-web.ts";
 import type { SmsRange } from "../src/sms.ts";
 
 type Item = { ref: string; kind: string; label: string; filled?: boolean };
@@ -86,48 +85,4 @@ test("codeAgain: 이름이 같은 칸 둘이면 승인한 칸(ref)에만 넣고,
   const first = safari([pageOf(two.items.map((i, n) => (n === 0 ? { ...i, filled: true } : i)))]);
   expect((await codeAgain(first.browser, second, sms())).note).toContain("칸에 이미 글이 있어요");
   expect(first.sent.filter((c) => c.op === "type")).toHaveLength(0);
-});
-
-const typeInto = async (stale: Item, fresh: ReturnType<typeof pageOf>) => {
-  let snap = 0;
-  const sent: BrowserCmd[] = [];
-  const browser = async (c: BrowserCmd): Promise<BrowserResult> => {
-    sent.push(c);
-    if (c.op !== "snapshot") return { ok: true };
-    snap++;
-    const d = pageOf(snap > 1 ? fresh.items : [{ ref: "e1", kind: "button", label: "확인" }]);
-    return { ok: true, data: d };
-  };
-  const r = await doWeb(
-    { do: "web", op: "type", ref: stale.ref, text: "482911" },
-    { browser, tab: 7, page: pageOf([stale]), hold: async () => undefined, stopped: () => false },
-  );
-  return { r, sent };
-};
-
-test("op type: 다시 읽어 보니 그 칸이 비었으면 넣는다", async () => {
-  const got = await typeInto(
-    { ref: "e9", kind: "input:text", label: "인증번호", filled: true },
-    pageOf([{ ref: "e9", kind: "input:text", label: "인증번호" }]),
-  );
-  expect(got.sent.find((c) => c.op === "snapshot")).toBeDefined();
-  expect(got.r.result).not.toContain("더 이상");
-});
-
-test("op type: 다시 읽어도 그 칸이 차 있으면 넣지 않는다", async () => {
-  const got = await typeInto(
-    { ref: "e9", kind: "input:text", label: "인증번호", filled: true },
-    pageOf([{ ref: "e9", kind: "input:text", label: "인증번호", filled: true }]),
-  );
-  expect(got.r.result).toContain("칸에 이미 글이 있어요");
-  expect(got.sent.filter((c) => c.op === "type")).toHaveLength(0);
-});
-
-test("op type: 다시 읽은 페이지에 그 칸이 없으면 넣지 않는다", async () => {
-  const got = await typeInto(
-    { ref: "e9", kind: "input:text", label: "인증번호", filled: true },
-    pageOf([{ ref: "e1", kind: "button", label: "확인" }]),
-  );
-  expect(got.r.result).toContain("칸에 이미 글이 있어요");
-  expect(got.sent.filter((c) => c.op === "type")).toHaveLength(0);
 });

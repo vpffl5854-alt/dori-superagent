@@ -90,7 +90,7 @@ test("a task opens its own tab behind the owner's and touches no other tab", asy
 });
 
 test("only a search box is submitted from typing; a password field is never typed", async () => {
-  const f = fake((c) => (c.op === "snapshot" ? { ok: true, data: page() } : { ok: true }));
+  const f = fake();
   const c = { browser: f.browser, hold: async () => undefined, stopped: () => false, tab: 7, page: page() };
   expect((await doWeb({ do: "web", op: "type", ref: "e1", text: "bun", submit: true }, c)).ok).toBe(true);
   expect(f.sent.find((x) => x.op === "type")).toEqual({
@@ -102,7 +102,7 @@ test("only a search box is submitted from typing; a password field is never type
   expect(chat.result).toContain("검색 칸이 아니면");
   expect((await doWeb({ do: "web", op: "type", ref: "e5", text: "x" }, c)).ok).toBe(false);
   expect((await doWeb({ do: "web", op: "type", ref: "e9", text: "x" }, c)).result).toContain("없어요");
-  expect(f.sent.filter((x) => x.op === "type")).toHaveLength(1);
+  expect(f.sent).toHaveLength(1);
 });
 
 test("a pay/delete/post press on a page is held for 도리방 and not pressed", async () => {

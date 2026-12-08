@@ -19,8 +19,8 @@ export const codeAgain = async (
   if (codeField({ items: [approved] }).ref !== approved.ref)
     return { ok: false, note: `"${w.label}" 칸이 더 이상 인증번호 칸이 아니에요` };
   const stillEmpty = async (tabId: number) => {
-    const now = await readPage(b, tabId);
-    const box = now ? now.items.find((i) => i.ref === approved.ref) : undefined;
+    const read = await readPage(b, tabId);
+    const box = (read ? read.items : []).filter((i) => i.ref === approved.ref)[0];
     return box ? box.filled !== true : false;
   };
   const r = await fillCode(w.tabId, approved.ref, approved.label, { ...d, browser: b, stillEmpty });

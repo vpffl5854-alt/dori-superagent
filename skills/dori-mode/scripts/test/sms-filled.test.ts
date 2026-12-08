@@ -50,24 +50,6 @@ test("op code: 모든 인증번호 칸이 차 있으면 승인도 걸지 않고 
   expect(got.sent).toHaveLength(0);
 });
 
-test("op type: 차 있는 칸에는 글을 넣지 않는다(지브가 그 탭에서 넣은 번호를 덮어쓰지 않게)", async () => {
-  const filled = await run(page([{ ref: "e3", kind: "input:text", label: "인증번호", filled: true }]), {
-    do: "web",
-    op: "type",
-    ref: "e3",
-    text: "482911",
-  });
-  expect(filled.sent.filter((c) => (c as { op?: string }).op === "type")).toHaveLength(0);
-  const empty = await run(page([{ ref: "e3", kind: "input:text", label: "인증번호" }]), {
-    do: "web",
-    op: "type",
-    ref: "e3",
-    text: "482911",
-  });
-  expect(empty.r).toEqual({ ok: true, result: "입력함" });
-  expect(empty.sent.at(-1)).toEqual({ op: "type", args: { tabId: 7, ref: "e3", text: "482911", submit: false } });
-});
-
 test("fillCode: 문자를 기다리는 사이 칸이 차면 넣지 않는다(지브가 먼저 넣었을 수 있음)", async () => {
   const sent: unknown[] = [];
   const deps = {
