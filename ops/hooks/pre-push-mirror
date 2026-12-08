@@ -23,7 +23,7 @@ here="${DORI_PREPUSH_INSTALLED_AT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 checkout="${DORI_PREPUSH_REPO:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 blob=""
 if [ -n "$checkout" ] && [ -e "$checkout/.git" ]; then
-  for path in ops/hooks/pre-push skills/dori-mode/scripts/ops/hooks/pre-push; do
+  for path in ops/hooks/pre-push; do
     # The blob at HEAD, not this checkout's copy of it: the commit being pushed is what the push is guarded by.
     # A git that cannot answer (unborn HEAD, a broken repository) is not a checkout without the body: the push is
     # refused below rather than let through on a guard that never ran.
