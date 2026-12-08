@@ -31,7 +31,15 @@ for path in sorted(glob.glob(os.path.join(home, "lanes", "*.json"))):
     if key in chat or status != "working" or ref.get("runtime") != "hc": continue
     t = hc("get", ref.get("id", ""))
     if not t or t.get("state") != "live": continue
-    if (t.get("foreground") or {}).get("name") == "omo": continue
+    # Only an empty shell is a lane to bring back. Anything else in front (omo, devin, claude, codex …) is an agent
+    # already working there: typing an omo command into it lands as a message (2026-12-07, Devin lanes).
+    # The front program's whole command line decides: a bare interactive shell (`zsh`, `-zsh`) is empty; `sh -c "… devin …"`
+    # is an agent started through a shell and is busy.
+    fg = t.get("foreground") or {}
+    argv = fg.get("argv") or ([fg["name"]] if fg.get("name") else [])
+    bare = len(argv) <= 1 and os.path.basename(argv[0] if argv else "").lstrip("-") in ("zsh", "bash", "sh", "fish", "")
+    if not bare:
+        print(f"LANE_REVIVE_SKIP {key} {ref['id']}: busy {' '.join(argv)[:60]}"); continue
     f = session_file(key, lane.get("cwd", ""))
     if not f:
         print(f"LANE_REVIVE_SKIP {key} {ref['id']}: no session file"); continue
