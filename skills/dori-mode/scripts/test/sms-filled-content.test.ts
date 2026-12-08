@@ -65,6 +65,8 @@ const BOXES = [
   { tagName: "INPUT", type: "text", value: "482911", attrs: { name: "otp" } },
   { tagName: "INPUT", type: "submit", value: "402911 확인" },
   { tagName: "TEXTAREA", value: "감사합니다" },
+  { tagName: "INPUT", type: "checkbox", value: "on", attrs: { "aria-label": "배송지" } },
+  { tagName: "INPUT", type: "radio", value: "기본", attrs: { name: "배송" } },
   { tagName: "BUTTON", attrs: { "aria-label": "확인" } },
 ];
 
@@ -78,7 +80,9 @@ test("content.js(진짜): 값 있는 칸은 filled: true 만 싣고, 어느 칸�
     { ref: "e5", kind: "input:text", label: "", filled: true },
     { ref: "e6", kind: "input:submit", label: "402911 확인" },
     { ref: "e7", kind: "textarea", label: "", filled: true },
-    { ref: "e8", kind: "button", label: "확인" },
+    { ref: "e8", kind: "input:checkbox", label: "배송지" },
+    { ref: "e9", kind: "input:radio", label: "기본" },
+    { ref: "e10", kind: "button", label: "확인" },
   ]);
   expect(JSON.stringify(items)).not.toMatch(/482911/);
   const typed = items.filter((i) => i["kind"] === "input:text").map((i) => i["label"]);

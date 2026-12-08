@@ -14,8 +14,10 @@ export const codeAgain = async (
   // one to fill, and it is looked up by that ref alone. A filled approved box is never typed over.
   const held = w.code?.ref;
   if (!held) return { ok: false, note: "인증번호 칸 승인 정보가 없어요" };
-  const approved = page.items.find((i) => i.ref === held);
-  if (!approved) return { ok: false, note: `"${w.label}" 칸이 페이지에 없어서 안 넣었어요` };
+  const at = page.items.find((i) => i.ref === held);
+  if (!at || at.label !== w.label || at.kind !== w.kind)
+    return { ok: false, note: `"${w.label}" 칸을 다시 찾지 못했어요 (페이지가 다시 그려졌어요)` };
+  const approved = at;
   if (approved.filled === true) return { ok: false, note: allFilledText() };
   if (codeField({ items: [approved] }).ref !== approved.ref)
     return { ok: false, note: `"${w.label}" 칸이 더 이상 인증번호 칸이 아니에요` };
