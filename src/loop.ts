@@ -30,7 +30,9 @@ export async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: st
 async function sync(d: Deps, run: LoopRun): Promise<void> {
   for (const item of d.store.items()) {
     try {
-      const approvedBeforeStart = item.status === "approved" || Boolean(item.log.some((e) => e.kind === "approve"));
+      // The last press/drop/decide is the owner's answer; an approve after it is the one that holds.
+      const lastWord = item.log.reduce((best, e, i) => (["approve", "drop", "decide"].includes(e.kind) ? i : best), -1);
+      const approvedBeforeStart = lastWord >= 0 && item.log[lastWord]!.kind === "approve";
       if (item.status === "running") {
         const lane = d.store.lane(item.id);
         if (lane?.status === "done") {
@@ -46,7 +48,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           item.attempts += 1;
           if (!wasApproved && item.attempts >= MAX_ATTEMPTS)
             item.decision = `${why} ${item.attempts} times; retry, re-brief or drop?`;
-          log(d, item, wasApproved ? "approve" : "reopen", `${why}, attempt ${item.attempts}`);
+          log(d, item, "reopen", `${why}${wasApproved ? " (승인 유지)" : ""}, attempt ${item.attempts}`);
           run.synced.push(`${item.id} reopened (${why}, attempt ${item.attempts})`);
         } else if (lane.status === "ready") {
           const m = lane.final?.evidence.map((e) => PR_RE.exec(e)).find(Boolean);

@@ -11,7 +11,7 @@ import { Telegram } from "../src/messenger/telegram.ts";
 import { fakeClock } from "./fakes.ts";
 
 const KEY = "fix-self-20261204";
-const LEAD = `[도리방] 지브가 승인했어: backlog ${KEY} — 루프가 레인으로 시작해. 직접 start 하지 마. 끝나면 도리방에 한 줄로 알려줘.`;
+const LEAD = `[도리방] 지브가 approve 했어: backlog ${KEY}. 레인 시작은 루프가 해 — 직접 start 하지 말고, 끝나면 도리방에 한 줄로 알려줘.`;
 const homes: string[] = [];
 
 const ok = (result: unknown): HttpResponse => ({

@@ -25,10 +25,10 @@ test("each approval gets one row of 진행 · 보류 · 버리기; an id that ca
 });
 
 test("only 진행 is work for the lead; the answer says what happened, or that it did not", () => {
-  expect(leadText({ action: "go", id: "a" })).toContain("backlog a — 루프가 레인으로 시작해");
+  expect(leadText({ action: "go", id: "a" })).toContain("backlog a. 레인 시작은 루프가 해");
   expect(leadText({ action: "hold", id: "a" })).toBeUndefined();
   expect(leadText({ action: "drop", id: "a" })).toBeUndefined();
-  expect(pressAnswer({ action: "go", id: "a" }, true)).toBe("a: 진행 — 리드에게 넘겼어요");
+  expect(pressAnswer({ action: "go", id: "a" }, true)).toBe("a: 진행 — 루프가 레인으로 시작해요");
   expect(pressAnswer({ action: "drop", id: "a" }, false)).toContain("처리 못 했어요");
 });
 
