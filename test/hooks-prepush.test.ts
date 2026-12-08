@@ -186,8 +186,7 @@ test("the override lets the push through and says so on stderr", () => {
 test("the real ps reads the process table without the failure message", () => {
   const r = run(`${fakeBun()}:${shell}`);
   const err = r.stderr.toString();
-  // A real review running on this machine makes the guard do its job and block this push: that is the guard working, not
-  // ps failing, so the smoke test stands aside the same way it does on a platform whose ps cannot read the table.
+  // The guard blocking a real review is the guard working, not ps failing.
   if (err.includes("push blocked")) return console.warn(SKIPPED_REVIEW);
   if (err.includes("could not read")) return console.warn(SKIPPED);
   const blamed = ["could not read", "cannot see a review here", "no list from bun"];
