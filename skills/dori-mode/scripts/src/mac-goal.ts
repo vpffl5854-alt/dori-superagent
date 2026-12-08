@@ -1,8 +1,5 @@
-/**
- * One spoken Mac request ("계산기로 6 곱하기 7 해줘") worked out end to end: the gate and the plan first
- * (mac-brain.ts), then one action a turn with a look back at the last one, the hand doing each (mac-acts.ts), and the
- * result going into the next question. DeepSeek decides until it fails twice or gives up, then Sonnet.
- */
+/** One spoken Mac request end to end: the plan, then one action a turn with a look back; an acting task asks for the Mac
+ * password in 도리방 first (mac-password-ask.ts). */
 import {
   actLine,
   badAnswerNote,
@@ -17,29 +14,28 @@ import {
   type Turn,
   wantsSonnet,
 } from "./mac-brain.ts";
-import { findWindow, isPasswordApp, type MacTask, modelView, sheetPassword, type Win } from "./mac.ts";
+import { askCaptcha, type TabSeen, tabPage } from "./mac-captcha.ts";
 import { doAct, menuView } from "./mac-acts.ts";
 import type { Engine } from "./mac-engine.ts";
 import { photo, type RunOpts } from "./mac-run.ts";
 import type { Thought } from "./mac-think.ts";
-import { askCaptcha, type TabSeen, tabPage } from "./mac-captcha.ts";
+import { findWindow, isPasswordApp, type MacTask, modelView, sheetPassword, type Win } from "./mac.ts";
 import { doWeb, NO_PAGE, type WebDeps, type WebResult, webCtx, webTurn, webView } from "./mac-web.ts";
 
 export type GoalDeps = RunOpts &
   WebDeps & {
     readonly think: (tier: Tier, prompt: string) => Promise<Thought>;
     readonly openApp: (app: string, url?: string) => Promise<void>;
-    /** Hold a dangerous step for the owner's 진행. */
     readonly hold: (task: MacTask) => Promise<void>;
     /** The name the Mac shows for an app the model named in English or Korean ("TextEdit" -> "텍스트 편집기"). */
     readonly appName?: (app: string) => Promise<string>;
     readonly autoSend?: boolean;
     readonly settingsFree?: boolean;
-    /** A password / Touch ID sheet is up: tell the owner and wait until it closes (true) or gives up (false). */
     readonly waitPassword?: (app: string, inWindow?: string) => Promise<boolean>;
-    /** The tips learned for an app, and how one is learned after a task that failed one way and worked another. */
     readonly tips?: (app: string) => readonly string[];
     readonly learnTip?: (app: string, turns: readonly Turn[]) => Promise<void>;
+    /** 도리방's ask before the first acting step ("암호 요청을 먼저해야지", 지브 2026-12-08); false = do not start. */
+    readonly askPassword?: (engine: Engine, app: string, inWindow?: string) => Promise<boolean>;
   };
 
 export type GoalResult = {
@@ -49,24 +45,21 @@ export type GoalResult = {
   readonly tiers: readonly Tier[];
   readonly held: boolean;
   readonly plan?: readonly string[];
-  /** When every step that worked can be replayed by name, menu or key in one app: worth keeping as a recipe. */
   readonly recipe?: MacTask;
   readonly before?: Uint8Array<ArrayBuffer>;
   readonly after?: Uint8Array<ArrayBuffer>;
 };
-
+const ACTING = new Set<string>(["press", "type", "menu", "key"]);
 export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<GoalResult> => {
   let tier: Tier = wantsSonnet(goal) ? "sonnet" : "deepseek";
   const tiers: Tier[] = [tier];
   const history: Turn[] = [];
   const steps: { app: string; step: string }[] = [];
   const typed: string[] = [];
-  /** The app of the last action that failed: a task that ends well after it has a way worth remembering there. */
   let missed: string | undefined;
   let replayable = true;
   let fails = 0;
   let app: string | undefined;
-  /** The app's window the model chose with look; unset, the front titled one. */
   let title: string | undefined;
   const names = new Map<string, string>();
   const named = async (a: string): Promise<string> => {
@@ -82,6 +75,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
   let before: Uint8Array<ArrayBuffer> | undefined;
   /** Whether this run has done anything but look yet: only then can a password sheet on screen be its own. */
   let acted = false;
+  let asked = false;
   /** Password windows and app-window sheets seen before this run acted: left up by an earlier request (2026-12-03). */
   const stale = new Set<string>();
   const notedStale = new Set<string>();
@@ -126,7 +120,6 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     return "switched";
   };
 
-  // The gate: a "not feasible" from DeepSeek is asked of Sonnet once more; Sonnet's no ends the task untouched.
   for (;;) {
     const thought = await d.think(tier, planPrompt(goal, [...new Set((await windows()).map((w) => w.app))]));
     const p = "text" in thought ? parsePlan(thought.text) : undefined;
@@ -209,6 +202,13 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     }
     if (dec.plan) plan = dec.plan;
     const act = "app" in dec.act ? { ...dec.act, app: await named(dec.act.app) } : dec.act;
+    if (ACTING.has(act.do) && !asked && d.askPassword) {
+      asked = true;
+      const what = "app" in act ? act.app : "";
+      const ok = await d.askPassword(e, what, what ? findWindow(await windows(), what, title)?.id : undefined);
+      if (!ok) return finish(false, "맥 암호를 넣기 전에는 시작하지 않아요 (암호 요청에 답이 없었어요)");
+      history.push({ act: "맥 암호", result: "시작 전에 넣어 달라고 했어요" });
+    }
     const look = dec.reflect ? ` (돌아보기: ${dec.reflect})` : "";
     if (act.do === "done" && !pageRead && history.some(webTurn)) {
       history.push(NO_PAGE);

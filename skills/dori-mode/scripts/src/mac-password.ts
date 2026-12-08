@@ -13,7 +13,7 @@ import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { isPasswordApp, sheetPassword, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
-import { isStopped, macConfig, macDir, newId } from "./mac-jobs.ts";
+import { isStopped, macConfig, newId } from "./mac-jobs.ts";
 
 const PAGE = "https://doritalk.lsh5854.workers.dev/pw";
 const RSA = { name: "RSA-OAEP", hash: "SHA-256" } as const;
@@ -66,13 +66,15 @@ export const parseSealed = (data: string | undefined): { id: string; c: string }
     return undefined;
   }
 };
-const inbox = (config: DoriConfig, id: string): string => {
-  mkdirSync(macDir(config, "password"), { recursive: true, mode: 0o700 });
-  return macDir(config, "password", id);
-};
+
+/** Where one ask's sealed password lands: the ask's id is the 🔐 page's request id (mac-password-ask.ts). */
+const inbox = (config: DoriConfig, ask: string): string => join(dirname(config.stateDir), "mac", "asks", ask, "sealed");
+
 /** 도리방's listener drops the sealed text here for the task that asked (only the owner's message counts). */
-export const keepSealed = (config: DoriConfig, s: { id: string; c: string }): void =>
+export const keepSealed = (config: DoriConfig, s: { id: string; c: string }): void => {
+  mkdirSync(dirname(inbox(config, s.id)), { recursive: true, mode: 0o700 });
   writeFileSync(inbox(config, s.id), s.c, { mode: 0o600 });
+};
 
 export const pageUrl = (base: string, id: string, n: string, pub: string): string => `${base}#id=${id}&n=${n}&k=${pub}`;
 
@@ -119,6 +121,16 @@ export const sheetAsks = (snapshot: string): string =>
     .slice(0, 2)
     .join(" ");
 type Tell = (text: string, markup?: unknown) => Promise<void>;
+export type Say = Tell;
+export type AskProgress = () => Promise<boolean>;
+export type AskOpener = (payload: { readonly ask: string; readonly dialog: unknown }) => Promise<void>;
+export type WaitOpts = {
+  readonly ask?: string;
+  readonly progress?: AskProgress;
+  readonly pollMs?: number;
+  readonly opener?: AskOpener;
+  readonly inWindow?: string;
+};
 const tellDorichat =
   (config: DoriConfig): Tell =>
   async (text, reply_markup) => {
@@ -134,8 +146,10 @@ export const waitPassword = async (
   app: string,
   say: Tell = tellDorichat(config),
   inWindow?: string,
+  o: WaitOpts = {},
 ): Promise<boolean> => {
-  const target = inWindow ? ["--app", app] : [];
+  const win = o.inWindow ?? inWindow;
+  const target = win ? ["--app", app] : [];
   const c = macConfig(config);
   const ms = c.passwordWaitMs ?? 60_000;
   const mins = Math.max(1, Math.round(ms / 60_000));
@@ -151,27 +165,30 @@ export const waitPassword = async (
     one_time_keyboard: true,
   };
   console.log(`MAC_PASSWORD_WAIT ${app} ${id}`);
-  const first = await sheetUp(engine, inWindow);
+  const first = await sheetUp(engine, win);
   const firstText = first ? await snapshotText(engine, first.id) : "";
-  const asks = inWindow ? (sheetPassword(firstText) ?? "") : sheetAsks(firstText);
-  await say(
-    `🔐 맥 암호 창이 떴어요.${asks ? `\n창 내용: ${asks}` : ""}\n맞는 일이면 아래 [🔐 맥 암호 넣기]를 눌러 암호를 넣어 주세요. 채팅에는 안 남고 맥만 열 수 있게 잠가서 보내요(${mins}분 기다려요).`,
-    button,
-  );
+  const asks = win ? (sheetPassword(firstText) ?? "") : sheetAsks(firstText);
+  const text =
+    o.ask ??
+    `🔐 맥 암호 창이 떴어요.${asks ? `\n창 내용: ${asks}` : ""}\n맞는 일이면 아래 [🔐 맥 암호 넣기]를 눌러 암호를 넣어 주세요. 채팅에는 안 남고 맥만 열 수 있게 잠가서 보내요(${mins}분 기다려요).`;
+  await (o.opener ? o.opener({ ask: text, dialog: button }) : say(text, button));
   const done = async (text: string) => await say(text, { remove_keyboard: true });
   for (const until = Date.now() + ms; Date.now() < until && !isStopped(config); ) {
-    await Bun.sleep(2_000);
-    const w = await sheetUp(engine, inWindow);
+    await Bun.sleep(o.pollMs ?? 2_000);
+    const w = await sheetUp(engine, win);
+    if (w && o.progress && (await o.progress())) {
+      await done(o.ask ? "알았어요. 시작할게요" : "맥 암호 창이 닫혔어요. 맥손이 이어서 할게요");
+      return true;
+    }
     if (!w) {
       await done("맥 암호 창이 닫혔어요. 맥손이 이어서 할게요");
       return true;
     }
     const f = inbox(config, id);
     if (!existsSync(f)) continue;
-    const sealed = readFileSync(f, "utf8");
+    const got = await openSealed(config, readFileSync(f, "utf8")).catch(() => undefined);
     rmSync(f, { force: true });
-    const got = await openSealed(config, sealed).catch(() => ({}) as { id?: string; n?: string; pw?: string });
-    if (got.id !== id || got.n !== n || !got.pw) {
+    if (got?.id !== id || got.n !== n || !got.pw) {
       console.log("MAC_PASSWORD_REFUSED not this request");
       continue;
     }
@@ -187,7 +204,7 @@ export const waitPassword = async (
       return false;
     }
     await Bun.sleep(2_500);
-    if (!(await sheetUp(engine, inWindow))) {
+    if (!(await sheetUp(engine, win))) {
       console.log("MAC_PASSWORD_TYPED ok");
       await done("암호를 넣었어요. 맥손이 이어서 할게요");
       return true;
@@ -195,10 +212,14 @@ export const waitPassword = async (
     console.log("MAC_PASSWORD_TYPED still-open");
     await say("암호가 틀린 것 같아요. [🔐 맥 암호 넣기]를 다시 눌러 주세요", button);
   }
-  // Time is up (지브 2026-12-03): Escape closes the sheet as 허용 안 함, so nothing waits on a password nobody gave.
+  // The ask's own wait (mac-password-ask.ts) opened nothing to close: it answers no and leaves the Mac as it was.
+  if (o.ask) {
+    await done(`${mins}분 안에 진행이 없어서 시작하지 않았어요`);
+    return false;
+  }
   if (!isStopped(config)) await typeInto(config, "", ["--cancel", ...target]).catch(() => 3);
   await Bun.sleep(1_500);
-  const left = await sheetUp(engine, inWindow);
+  const left = await sheetUp(engine, win);
   console.log(`MAC_PASSWORD_TIMEOUT ${left ? "still-open" : "closed"}`);
   await done(
     left

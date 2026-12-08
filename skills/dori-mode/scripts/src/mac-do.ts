@@ -1,8 +1,5 @@
-/**
- * dori mac do: a spoken request run end to end. A request done before is replayed from its learned recipe with no
- * model at all; if the replay fails (the app changed), the head works it out again. A success made only of presses
- * in one app is learned for next time. 도리방 gets the before/after photos, what was done, and which model decided.
- */
+/** dori mac do: a spoken request end to end, its learned recipe replayed first, the head working it out again if that
+ * fails; 도리방 gets the photos, what was done, and the model. */
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +13,7 @@ import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.t
 import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
+import { askPasswordFirst } from "./mac-password-ask.ts";
 import { addTip, appendHistory, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
 import { explainPrompt, parseQuick, type Quick, volumeScript } from "./mac-quick.ts";
 import { runTask } from "./mac-run.ts";
@@ -24,6 +22,7 @@ import { askOmoProvider, withImage } from "./omo-provider.ts";
 import { run } from "./run.ts";
 
 type Learned = Record<string, MacTask>;
+// The login hand (mac-login.ts): the Safari tab raised, the front app read, a real click at a point.
 const loginHelpers = { activate: safariToFront, frontApp: frontBundle, click: handClick };
 const learnedPath = (config: DoriConfig): string => macDir(config, "learned.json");
 const readLearned = (config: DoriConfig): Learned =>
@@ -35,8 +34,7 @@ export const goalKey = (goal: string): string =>
     .replace(/[\s.,!?~]+/g, "")
     .toLowerCase();
 
-/** Opens an app in the background; a Korean name ("계산기") is found through Spotlight's localized names. */
-/** The name the Mac shows for an app (its display name, "TextEdit" -> "텍스트 편집기"); the name itself otherwise. */
+/** The name the Mac shows for an app (its display name, "TextEdit" -> "텍스트 편집기"). */
 export const shownAppName = async (app: string): Promise<string> => {
   const q = (field: string) =>
     run(
@@ -101,7 +99,6 @@ const runQuick = async (
 };
 
 export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResult & { replayed: boolean }> => {
-  /** 인증번호는 이 일을 시작한 뒤 온 문자만 쓴다. */
   const since = Date.now();
   const c = macConfig(config);
   const path = enginePath(c.engine);
@@ -157,6 +154,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       autoSend: c.autoSend ?? false,
       settingsFree: c.settingsFree ?? false,
       waitPassword: (app, inWindow) => waitPassword(config, engine, app, undefined, inWindow),
+      askPassword: (run, app, inWindow) => askPasswordFirst(config, run, app, inWindow),
       tips: (app) => tipsOf(macDir(config), app),
       learnTip: async (app, turns) => {
         const t = await ask("deepseek", c.think ?? {}, tipPrompt(goal, app, turns), run, macDir(config));
