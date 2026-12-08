@@ -194,6 +194,17 @@ test("a drop press retires the backlog item", async () => {
   expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "drop" });
 });
 
+test("a drop after a go changes the mind: the item is retired and the later answer is the one recorded", async () => {
+  const { home, config } = world();
+  const dori = recordingDori(home);
+  (config as unknown as { incidents: { harness: string[] } }).incidents.harness = [dori.bin];
+  await quietly(() => handle(config, realTelegramRecording(() => ok(true)).tg, cfg, approvalPress("go")));
+  expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "go" });
+  await quietly(() => handle(config, realTelegramRecording(() => ok(true)).tg, cfg, approvalPress("drop")));
+  expect(dori.calls().at(-1)).toBe(`backlog drop ${KEY} --text 도리방 버튼으로 버림`);
+  expect(JSON.parse(readFileSync(join(home, "state", "dorichat-decided.json"), "utf8"))).toEqual({ [KEY]: "drop" });
+});
+
 test("a press whose status failed is not filed as answered and the lead is not told, so the next briefing asks again", async () => {
   const { home, config } = world();
   const dori = recordingDori(home, { [`backlog approve ${KEY}`]: 1 });

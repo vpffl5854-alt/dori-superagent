@@ -95,6 +95,16 @@ describe("backlog", () => {
     expect(d.store.item("urgent-open")!.status).toBe("open");
   });
 
+  test("a yes that arrives after the loop already started the item is kept, not refused", async () => {
+    const { d, add, tick } = setup();
+    add("late-yes");
+    await tick({ maxStarts: 1 });
+    expect(d.store.item("late-yes")!.status).toBe("running");
+    const kept = backlogApprove(d, "late-yes", "도리방 진행 버튼");
+    expect(kept.status).toBe("running");
+    expect(kept.log.at(-1)?.text).toBe("도리방 진행 버튼 (이미 running)");
+  });
+
   test("import turns labelled issues into items once, with priority and decision labels", async () => {
     const { w, d } = setup();
     w.gh = (argv) =>

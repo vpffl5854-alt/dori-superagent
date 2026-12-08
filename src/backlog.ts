@@ -74,11 +74,17 @@ function openItem(d: Deps, id: string): Item {
 
 /**
  * The owner's yes on a backlog item. The item leaves the question queue at once (status approved, no decision) so the
- * morning briefing stops asking and the loop may start it; the brief keeps the answer for the lane to read.
- * Approving an item that is already approved (a second press, or a decided question) just refreshes its place in line.
+ * morning briefing stops asking and the loop may start it; the brief keeps the answer for the lane to read. A press
+ * that arrives after the loop already started it (or finished it) is the same yes and is kept as done: the status is
+ * the owner's answer either way.
  */
 export function backlogApprove(d: Deps, id: string, how: string): Item {
-  const item = openItem(d, id);
+  const item = knownItem(d, id);
+  if (item.status === "running" || item.status === "done") {
+    delete item.decision;
+    log(d, item, "approve", `${how} (이미 ${item.status})`);
+    return item;
+  }
   const answer = item.decision;
   appendFileSync(item.brief, `\n\nApproved${answer ? ` (answer: ${answer})` : ""} (${how})\n`);
   delete item.decision;
@@ -106,10 +112,17 @@ export function backlogDecide(d: Deps, id: string, answer: string): void {
   log(d, item, "decide", answer);
 }
 
+/** 버리기: the owner changes their mind about a yes that has not started yet; a running lane must be closed first. */
 export function backlogDrop(d: Deps, id: string, why = "dropped"): void {
   const item = knownItem(d, id);
+  // Already closed by the source issue or an earlier button: the owner's answer is the same and is kept.
+  if (item.status === "dropped" || item.status === "done") {
+    log(d, item, "drop", `${why} (이미 ${item.status})`);
+    return;
+  }
   if (item.status === "running") throw new Refusal(`item ${id} is running as a lane; close the lane first`);
   item.status = "dropped";
+  delete item.decision;
   log(d, item, "drop", why);
 }
 

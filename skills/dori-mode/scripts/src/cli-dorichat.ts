@@ -68,14 +68,12 @@ const hx = (config: DoriConfig, argv: readonly string[]): Promise<boolean> =>
   run([...harnessOf(config), ...argv], { timeoutMs: 60_000 }).then((r) => r.code === 0);
 
 const act = async (config: DoriConfig, p: Press): Promise<boolean> => {
-  // go approves (and tells the lead, so it starts now) or drop retires; both must land or the press goes unrecorded.
   if (p.action === "go")
     return (
       (await hx(config, ["backlog", "approve", p.id])) &&
       (await hx(config, ["send", "lead", "--text", leadText(p) ?? ""]))
     );
-  if (p.action === "drop") return hx(config, ["backlog", "drop", p.id, "--text", "도리방 버튼으로 버림"]);
-  return true;
+  return p.action === "drop" ? hx(config, ["backlog", "drop", p.id, "--text", "도리방 버튼으로 버림"]) : true;
 };
 
 /** One 도리방 update: a button press, or text the owner typed. Exported so a test can drive it with a fake Telegram. */
@@ -147,18 +145,19 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
     }
     const p = parsePress(cq.data);
     if (!p) return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id }));
-    // A second tap can land before the buttons are gone. The item is not acted on again, but the status must agree with
-    // the answer already given (a press that reached the record but not the backlog), so a go re-asks for approve and
-    // a drop for drop; a hold has no backlog status to set.
+    // A second tap (or a change of mind) lands before the buttons are gone: the last answer wins, and a repeat re-asks
     const decided = readDecided(config);
+    if (decided[p.id] && (decided[p.id] === p.action || p.action !== "hold")) {
+      const again = await act(config, p).catch(
+        (e) => (console.log(`DORICHAT_REPRESS ${p.action} ${p.id} ${e}`), false),
+      );
+      if (again) writeDecided(config, { ...readDecided(config), [p.id]: p.action });
+      return void (await tg.call("answerCallbackQuery", {
+        callback_query_id: cq.id,
+        text: again ? `${p.id}: ${pressAnswer(p, true)}` : `${p.id}: 처리 못 했어요. 다시 눌러 주세요`,
+      }));
+    }
     if (decided[p.id]) {
-      if (p.action !== "hold" && p.action === decided[p.id]) {
-        const again = await act(config, p).catch((e) => {
-          console.log(`DORICHAT_REPRESS ${p.action} ${p.id} error=${String(e).slice(0, 200)}`);
-          return false;
-        });
-        if (!again) console.log(`DORICHAT_REPRESS ${p.action} ${p.id} ok=false`);
-      }
       return void (await tg.call("answerCallbackQuery", {
         callback_query_id: cq.id,
         text: `${p.id}: 이미 처리했어요 (${decided[p.id]})`,
