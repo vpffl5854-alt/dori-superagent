@@ -18,10 +18,23 @@ const safari = (snapshots: ReturnType<typeof pageOf>[]) => {
   const sent: BrowserCmd[] = [];
   const browser = async (c: BrowserCmd): Promise<BrowserResult> => {
     sent.push(c);
-    const next = c.op === "snapshot" ? snapshots.shift() : undefined;
-    return c.op === "snapshot" ? (next ? { ok: true, data: next } : { ok: false, error: "닫힘" }) : { ok: true };
+    if (c.op !== "snapshot") return { ok: true };
+    const at = snapshots.length > 1 ? snapshots.shift() : snapshots[0];
+    return at ? { ok: true, data: at } : { ok: false, error: "닫힘" };
   };
   return { sent, browser };
+};
+const safariByRead = (pages: ReturnType<typeof pageOf>[]) => {
+  const sent: BrowserCmd[] = [];
+  let read = 0;
+  const browser = async (c: BrowserCmd): Promise<BrowserResult> => {
+    sent.push(c);
+    if (c.op !== "snapshot") return { ok: true };
+    const at = pages[read] ?? pages[pages.length - 1];
+    read++;
+    return at ? { ok: true, data: at } : { ok: false, error: "닫힘" };
+  };
+  return { sent, browser, reads: () => read };
 };
 const PAGE = pageOf([
   { ref: "e9", kind: "input:text", label: "인증번호" },
@@ -42,6 +55,7 @@ const sms = (ranges: SmsRange[] = []) => ({
     return { t: 2_000, from: "네이버", text: "인증번호 [482911]", code: "482911" };
   },
   ask: async () => undefined,
+  stillEmpty: async () => true,
 });
 
 test("codeAgain: 진행 뒤 같은 페이지·같은 칸에만, 그 보낸 이(from)·since 의 문자 번호를 넣는다", async () => {
@@ -71,12 +85,18 @@ test("codeAgain: 페이지가 바뀌었거나 칸이 없으면 문자를 묻지�
   for (const s of [moved, noField]) expect(s.sent.filter((c) => c.op === "type")).toHaveLength(0);
 });
 
-test("codeAgain: 승인한 칸이 이미 차 있으면 넣지 않고, 기다리는 사이 찼어도 넣지 않는다", async () => {
+test("codeAgain: 승인한 칸이 이미 차 있으면 넣지 않는다", async () => {
   const filled = safari([pageOf([{ ref: "e9", kind: "input:text", label: "인증번호", filled: true }])]);
   expect((await codeAgain(filled.browser, held, sms())).note).toContain("칸에 이미 글이 있어요");
   expect(filled.sent.filter((c) => c.op === "type")).toHaveLength(0);
-  const later = safari([PAGE, pageOf([{ ref: "e9", kind: "input:text", label: "인증번호", filled: true }])]);
-  expect((await codeAgain(later.browser, held, sms())).note).toContain("칸에 이미 글이 있어요");
+});
+
+test("codeAgain: 승인 직후엔 빈 칸인데 기다리는 사이 지브가 넣었으면 넣지 않는다", async () => {
+  const filled = pageOf([{ ref: "e9", kind: "input:text", label: "인증번호", filled: true }]);
+  const later = safariByRead([PAGE, filled]);
+  const r = await codeAgain(later.browser, held, sms());
+  expect(later.reads()).toBe(2);
+  expect(r.note).toContain("칸에 이미 글이 있어요");
   expect(later.sent.filter((c) => c.op === "type")).toHaveLength(0);
 });
 

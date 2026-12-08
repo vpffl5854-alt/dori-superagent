@@ -128,6 +128,7 @@ export const smsDeps = (config: DoriConfig, since: number, stopped: () => boolea
   latest: smsFetchOf(),
   ask: sayRoom(config),
   stopped,
+  stillEmpty: async () => false,
 });
 
 /** The stderr line: never the code itself, since the pane log keeps it. */

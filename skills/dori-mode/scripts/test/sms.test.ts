@@ -177,6 +177,7 @@ test("fillCode: 이 일을 시작한 때(since)로 문자를 묻고, 번호를 �
       return r.since === 1_000 ? hit() : null;
     },
     ask: async (t) => void asked.push(t),
+    stillEmpty: async () => true,
   });
   expect(ok.ok).toBe(true);
   expect(ok.result).toContain("인증번호");
@@ -193,7 +194,14 @@ test("fillCode: 기다려도 문자가 없으면 도리방에 '문자 안 옴'�
     7,
     "e1",
     "인증번호",
-    { browser: w.browser, since: 1, from: "네이버", latest: async () => null, ask: async (t) => void asked.push(t) },
+    {
+      browser: w.browser,
+      since: 1,
+      from: "네이버",
+      latest: async () => null,
+      ask: async (t) => void asked.push(t),
+      stillEmpty: async () => true,
+    },
     { waitMs: 0 },
   );
   expect(r.ok).toBe(false);

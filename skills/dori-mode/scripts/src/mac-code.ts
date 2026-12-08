@@ -21,10 +21,13 @@ export const codeAgain = async (
   if (approved.filled === true) return { ok: false, note: allFilledText() };
   if (codeField({ items: [approved] }).ref !== approved.ref)
     return { ok: false, note: `"${w.label}" 칸이 더 이상 인증번호 칸이 아니에요` };
+  // Never type over text, and never type blind: only a box read again as the same label and kind, and empty, is typed.
   const stillEmpty = async (tabId: number) => {
     const read = await readPage(b, tabId);
-    const box = (read ? read.items : []).filter((i) => i.ref === approved.ref)[0];
-    return box ? box.filled !== true : true;
+    if (!read) return false;
+    let box;
+    for (const i of read.items) if (i.ref === approved.ref) box = i;
+    return box && box.filled === true ? false : true;
   };
   const r = await fillCode(w.tabId, approved.ref, approved.label, { ...d, browser: b, stillEmpty });
   return { ok: r.ok, note: r.result };

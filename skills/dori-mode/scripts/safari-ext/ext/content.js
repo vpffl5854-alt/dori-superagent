@@ -25,8 +25,9 @@
   // "otp"/"code" is what a name attribute usually says). Selects and buttons keep the value fallback as before.
   let labelFor = new Map();
   const writtenFor = (e) => {
-    const node = labelFor.get(e.getAttribute("id")) || e.closest("label");
-    return node && node.innerText;
+    const id = e.getAttribute("id");
+    const node = labelFor.has(id) ? labelFor.get(id) : e.closest("label");
+    return node ? node.innerText : "";
   };
   const labelOf = (e) => {
     const named = e.getAttribute("aria-label") || e.innerText;
