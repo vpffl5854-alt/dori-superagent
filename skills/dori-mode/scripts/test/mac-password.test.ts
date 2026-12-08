@@ -4,7 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
-import { helperPath, openSealed, pageUrl, parseSealed, publicKey, sheetAsks } from "../src/mac-password.ts";
+import {
+  helperPath,
+  openSealed,
+  pageUrl,
+  parseSealed,
+  passwordChoices,
+  publicKey,
+  sheetAsks,
+  waitPassword,
+} from "../src/mac-password.ts";
+import type { Engine, Reply } from "../src/mac-engine.ts";
 
 const cfg = (): DoriConfig => {
   const d = mkdtempSync(join(tmpdir(), "mac-pw-"));
@@ -77,4 +87,69 @@ test("a password sheet inside an app's own window is seen, and the helper types 
   expect(src).toContain('"--app"');
   expect(src).toContain("kAXSheetRole");
   expect(src).toContain("not-in-sheet");
+});
+
+const access = (item: string) =>
+  [
+    "- window [ref=e1] app=SecurityAgent (focused)",
+    `  - statictext [ref=e3]: "security이(가) 키체인에 있는 ‘${item}’ 키의 기밀 정보를 사용하려고 합니다."`,
+    '  - statictext [ref=e4]: "허용하려면 ‘로그인’ 키체인 암호를 입력하십시오."',
+    "  - textfield [ref=e5] (focused)",
+    '  - button "항상 허용" [ref=e6]',
+    '  - button "거부" [ref=e7]',
+    '  - button "허용" [ref=e8]',
+  ].join("\n");
+
+test("our secret's keychain sheet takes the password and 항상 허용; others leave 항상 to the owner; the rest OK only", () => {
+  expect(passwordChoices(access("dori-discord-token"))).toEqual({
+    choices: [{ label: "🔐 암호 넣고 항상 허용", press: "항상 허용" }],
+  });
+  expect(passwordChoices(access("doritalk-owner-key")).choices).toEqual([
+    { label: "🔐 암호 넣고 항상 허용", press: "항상 허용" },
+  ]);
+  const other = passwordChoices(access("gh:github.com"));
+  expect(other.choices).toEqual([
+    { label: "🔐 암호 넣고 이번만 허용", press: "허용" },
+    { label: "🔐 암호 넣고 항상 허용", press: "항상 허용" },
+  ]);
+  expect(other.note).toContain("우리 비밀값이 아닌");
+  const sheet =
+    '- window [ref=e1] app=SecurityAgent\n  - button "확인" [ref=e4]\n  - statictext [ref=e5]: "security이(가) ‘로그인’ 키체인을 사용하고자 합니다."\n  - textfield [ref=e8]\n  - button "취소" [ref=e9]';
+  expect(passwordChoices(sheet)).toEqual({ choices: [{ label: "🔐 암호 넣고 확인" }] });
+});
+
+test("the helper presses the chosen sheet button through Accessibility, and types nothing when it is missing", async () => {
+  const src = await Bun.file(join(import.meta.dir, "..", "helpers", "mac-pw-type.swift")).text();
+  expect(src).toContain('"--press"');
+  expect(src).toContain("kAXPressAction");
+  expect(src.indexOf("no-button")).toBeLessThan(src.indexOf("readDataToEndOfFile"));
+  const ts = await Bun.file(join(import.meta.dir, "..", "src", "mac-password.ts")).text();
+  expect(ts).toContain('["--press", ch.press]');
+});
+
+test("the 🔐 message shows the sheet and one button per choice; outside a task it promises no task", async () => {
+  const c = cfg();
+  let polls = 0;
+  const e: Engine = {
+    call: async (method: string): Promise<Reply> => {
+      if (method === "windows")
+        return { result: polls++ < 1 ? [{ id: "9", app: "SecurityAgent", title: "", focused: true }] : [] };
+      if (method === "ax.snapshot") return { result: { text: access("dori-discord-token") } };
+      return { result: {} };
+    },
+    close: async () => undefined,
+  };
+  const said: { text: string; markup?: unknown }[] = [];
+  const ok = await waitPassword(c, e, "SecurityAgent", {
+    job: false,
+    say: async (text, markup) => void said.push({ text, markup }),
+  });
+  expect(ok).toBe(true);
+  expect(said[0]?.text).toContain("dori-discord-token");
+  expect(said[0]?.text).toContain("[🔐 암호 넣고 항상 허용]");
+  const kb =
+    (said[0]?.markup as { keyboard: { text: string; web_app: { url: string } }[][] } | undefined)?.keyboard ?? [];
+  expect(kb.map((row) => row[0]?.text)).toEqual(["🔐 암호 넣고 항상 허용"]);
+  expect(kb[0]?.[0]?.web_app.url).toContain("#id=");
+  expect(said.at(-1)?.text).toBe("맥 암호 창이 닫혔어요.");
 });

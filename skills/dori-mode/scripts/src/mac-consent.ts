@@ -3,18 +3,25 @@
  * 맥손 watches for them; a new one goes to 도리방 as a photo with its text and one button per choice. The owner's
  * press is pressed on the Mac by 맥손, and only if the same prompt is still there: a prompt that changed or closed is
  * left alone. Nothing here ever answers a prompt by itself (see isConsentApp in mac.ts).
+ * A prompt that asks for a password (SecurityAgent, 2026-12-08) gets no buttons: a press there cannot carry the
+ * password, so it takes the 🔐 path a task takes (mac-password.ts waitPassword) and the owner types it from 도리방.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
-import type { Win } from "./mac.ts";
+import { isPasswordApp, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
 import { macDir, newId } from "./mac-jobs.ts";
+import { waitPassword } from "./mac-password.ts";
 
 /** Windows that are prompts (not System Settings itself, a normal window the owner works in). */
 const PROMPT_APPS = /usernotificationcenter|securityagent|coreservicesuiagent|coreauth/i;
 const SKIP_BUTTON = /^(도움말|help)$/i;
+
+/** A prompt asking for a password: a text field next to words that ask for one (SecurityAgent's "암호:", 2026-12-08). */
+const asksPassword = (snapshot: string): boolean =>
+  /^\s*- (?:secure)?textfield\b/m.test(snapshot) && /statictext[^\n]*: "[^"\n]*(?:암호|password)/i.test(snapshot);
 
 export type PromptView = { readonly text: string; readonly buttons: readonly string[] };
 type Saved = {
@@ -23,7 +30,10 @@ type Saved = {
   readonly app: string;
   readonly key: string;
   readonly buttons: readonly string[];
+  readonly password?: boolean;
 };
+/** How a password prompt is waited on; a test stands in for the 🔐 round trip. */
+export type WaitPassword = (app: string) => Promise<boolean>;
 
 /** The prompt's words and its choice buttons from its accessibility snapshot. */
 export const readPrompt = (snapshot: string): PromptView => ({
@@ -58,7 +68,11 @@ const snapshotOf = async (e: Engine, id: string): Promise<string> =>
     ?.text ?? "";
 
 /** New prompts on screen go to 도리방 once each. */
-export const scanConsent = async (e: Engine, config: DoriConfig): Promise<number> => {
+export const scanConsent = async (
+  e: Engine,
+  config: DoriConfig,
+  wait: WaitPassword = (app) => waitPassword(config, e, app, { job: false }),
+): Promise<number> => {
   const bot = dorichatBot(config);
   const chatId = bot?.cfg.chatId;
   const wins = (((await e.call("windows")).result as Win[] | undefined) ?? []).filter((w) => PROMPT_APPS.test(w.app));
@@ -72,14 +86,29 @@ export const scanConsent = async (e: Engine, config: DoriConfig): Promise<number
   const seen = saved.map((p) => p.key);
   let sent = 0;
   for (const w of wins) {
-    const v = readPrompt(await snapshotOf(e, w.id));
+    const snap = await snapshotOf(e, w.id);
+    const v = readPrompt(snap);
     const key = promptKey(w.id, v);
-    if (!v.buttons.length || seen.includes(key)) continue;
+    const password = isPasswordApp(w.app) || asksPassword(snap);
+    if ((!v.buttons.length && !password) || seen.includes(key)) continue;
+    seen.push(key);
     const id = newId();
     writeFileSync(
       macDir(config, "consent", `${id}.json`),
-      JSON.stringify({ id, windowId: w.id, app: w.app, key, buttons: v.buttons }),
+      JSON.stringify({ id, windowId: w.id, app: w.app, key, buttons: password ? [] : v.buttons, password }),
     );
+    if (password) {
+      // Only SecurityAgent's sheet can be typed into from here; a password field elsewhere is the owner's at the Mac.
+      console.log(`MAC_CONSENT_PASSWORD ${id} ${w.app}`);
+      sent++;
+      if (isPasswordApp(w.app)) await wait(w.app);
+      else if (bot && chatId)
+        await bot.tg.send(
+          { chatId },
+          `맥에 암호 칸이 있는 창이 떴어요 (${w.app})\n${v.text.slice(0, 600)}\n\n암호가 필요해서 허용 버튼은 안 보냈어요. 맥에서 직접 넣어 주세요.`,
+        );
+      continue;
+    }
     console.log(`MAC_CONSENT_ASKED ${id} ${w.app} ${v.buttons.join("|")}`);
     sent++;
     if (!bot || !chatId) continue;
@@ -120,6 +149,13 @@ export const applyConsent = async (e: Engine, config: DoriConfig): Promise<numbe
     rmSync(path, { force: true });
     const name = p.buttons[n];
     const snap = await snapshotOf(e, p.windowId);
+    // A press on a password prompt (one sent before 2026-12-08) would go in without the password: it is dropped,
+    // and the next scan asks for the password instead.
+    if (p.password || isPasswordApp(p.app) || asksPassword(snap)) {
+      console.log(`MAC_CONSENT_REFUSED ${id} password prompt`);
+      await tell(`암호를 묻는 창이라 "${name ?? "?"}"은(는) 누르지 않았어요. 곧 🔐 버튼으로 다시 물어볼게요`);
+      continue;
+    }
     const ref = name
       ? new RegExp(`- button "${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" \\[ref=(e\\d+)\\]`).exec(snap)?.[1]
       : undefined;

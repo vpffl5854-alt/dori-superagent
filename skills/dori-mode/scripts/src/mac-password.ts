@@ -119,6 +119,33 @@ export const sheetAsks = (snapshot: string): string =>
     .slice(0, 2)
     .join(" ");
 type Tell = (text: string, markup?: unknown) => Promise<void>;
+
+/** One 🔐 button: its words, and the sheet button pressed after the password (none: Return, the sheet's OK). */
+export type Choice = { readonly label: string; readonly press?: string };
+/** Our own secrets in the keychain (vault.ts `dori-<name>`, doritalk's `doritalk-owner-key`). */
+const OURS = /^(?:dori|doritalk)-[A-Za-z0-9._-]+$/;
+/**
+ * What the 🔐 buttons press on a SecurityAgent sheet (지브 2026-12-08): a keychain access sheet (it has 항상 허용) for
+ * one of our secrets takes the password and 항상 허용, so the same reader is not asked again; one for anything else
+ * leaves the choice to the owner; every other sheet (install, admin, the keychain's own password) takes the password
+ * and OK only, and asks again next time.
+ */
+export const passwordChoices = (snapshot: string): { choices: Choice[]; note?: string } => {
+  const buttons = [...snapshot.matchAll(/- button "([^"\n]+)" \[ref=e\d+\]/g)].map((m) => m[1] ?? "");
+  const always = buttons.find((b) => /^(?:항상 허용|always allow)$/i.test(b));
+  if (!always) return { choices: [{ label: "🔐 암호 넣고 확인" }] };
+  const words = [...snapshot.matchAll(/statictext [^\n]*?: "([^"\n]*)"/g)].map((m) => m[1] ?? "").join("\n");
+  const names = [...words.matchAll(/[‘“']([^’”'\n]+)[’”']/g)].map((m) => m[1] ?? "");
+  if (names.some((n) => OURS.test(n))) return { choices: [{ label: "🔐 암호 넣고 항상 허용", press: always }] };
+  const once = buttons.find((b) => /^(?:허용|allow)$/i.test(b));
+  return {
+    choices: [
+      ...(once ? [{ label: "🔐 암호 넣고 이번만 허용", press: once }] : []),
+      { label: "🔐 암호 넣고 항상 허용", press: always },
+    ],
+    note: "우리 비밀값이 아닌 키체인 항목이라 '항상 허용'은 맥손이 정하지 않아요. 골라 주세요(안 누르면 거부돼요).",
+  };
+};
 const tellDorichat =
   (config: DoriConfig): Tell =>
   async (text, reply_markup) => {
@@ -132,9 +159,12 @@ export const waitPassword = async (
   config: DoriConfig,
   engine: Engine,
   app: string,
-  say: Tell = tellDorichat(config),
-  inWindow?: string,
+  opts: { readonly say?: Tell; readonly inWindow?: string | undefined; readonly job?: boolean } = {},
 ): Promise<boolean> => {
+  const { say = tellDorichat(config), inWindow, job = true } = opts;
+  // Outside a task (a sheet 맥손 found on its own) there is nothing to go on with or to stop.
+  const goOn = job ? " 맥손이 이어서 할게요" : "";
+  const stop = job ? " 맥손이 멈췄어요" : "";
   const target = inWindow ? ["--app", app] : [];
   const c = macConfig(config);
   const ms = c.passwordWaitMs ?? 60_000;
@@ -142,20 +172,25 @@ export const waitPassword = async (
   const id = newId()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
-  const n = b64u(crypto.getRandomValues(new Uint8Array(12)));
-  const url = pageUrl(c.passwordPage ?? PAGE, id, n, await publicKey(config));
-  // The button hides after one use, so every "try again" brings it back.
-  const button = {
-    keyboard: [[{ text: "🔐 맥 암호 넣기", web_app: { url } }]],
-    resize_keyboard: true,
-    one_time_keyboard: true,
-  };
-  console.log(`MAC_PASSWORD_WAIT ${app} ${id}`);
   const first = await sheetUp(engine, inWindow);
   const firstText = first ? await snapshotText(engine, first.id) : "";
   const asks = inWindow ? (sheetPassword(firstText) ?? "") : sheetAsks(firstText);
+  const { choices, note } = inWindow ? { choices: [{ label: "🔐 암호 넣고 확인" }] } : passwordChoices(firstText);
+  // Each button seals its own nonce, so which button the owner pressed comes back sealed with the password.
+  const pub = await publicKey(config);
+  const offered = choices.map((ch) => ({ ...ch, n: b64u(crypto.getRandomValues(new Uint8Array(12))) }));
+  // The buttons hide after one use, so every "try again" brings them back.
+  const button = {
+    keyboard: offered.map((ch) => [
+      { text: ch.label, web_app: { url: pageUrl(c.passwordPage ?? PAGE, id, ch.n, pub) } },
+    ]),
+    resize_keyboard: true,
+    one_time_keyboard: true,
+  };
+  const labels = offered.map((ch) => `[${ch.label}]`).join(" 또는 ");
+  console.log(`MAC_PASSWORD_WAIT ${app} ${id} ${offered.map((ch) => ch.press ?? "OK").join("|")}`);
   await say(
-    `🔐 맥 암호 창이 떴어요.${asks ? `\n창 내용: ${asks}` : ""}\n맞는 일이면 아래 [🔐 맥 암호 넣기]를 눌러 암호를 넣어 주세요. 채팅에는 안 남고 맥만 열 수 있게 잠가서 보내요(${mins}분 기다려요).`,
+    `🔐 맥 암호 창이 떴어요.${asks ? `\n창 내용: ${asks}` : ""}${note ? `\n${note}` : ""}\n맞는 일이면 아래 ${labels}를 눌러 암호를 넣어 주세요. 채팅에는 안 남고 맥만 열 수 있게 잠가서 보내요(${mins}분 기다려요).`,
     button,
   );
   const done = async (text: string) => await say(text, { remove_keyboard: true });
@@ -163,7 +198,7 @@ export const waitPassword = async (
     await Bun.sleep(2_000);
     const w = await sheetUp(engine, inWindow);
     if (!w) {
-      await done("맥 암호 창이 닫혔어요. 맥손이 이어서 할게요");
+      await done(`맥 암호 창이 닫혔어요.${goOn}`);
       return true;
     }
     const f = inbox(config, id);
@@ -171,16 +206,17 @@ export const waitPassword = async (
     const sealed = readFileSync(f, "utf8");
     rmSync(f, { force: true });
     const got = await openSealed(config, sealed).catch(() => ({}) as { id?: string; n?: string; pw?: string });
-    if (got.id !== id || got.n !== n || !got.pw) {
+    const ch = offered.find((x) => x.n === got.n);
+    if (got.id !== id || !ch || !got.pw) {
       console.log("MAC_PASSWORD_REFUSED not this request");
       continue;
     }
-    const code = await typeInto(config, got.pw, target);
+    const code = await typeInto(config, got.pw, [...target, ...(ch.press ? ["--press", ch.press] : [])]);
     if (code !== 0) {
       await say(
         code === 2
-          ? "암호 창에서 암호 칸이 선택돼 있지 않아서 넣지 않았어요. [🔐 맥 암호 넣기]를 다시 눌러 주세요"
-          : "암호를 넣지 못했어요. 맥손이 멈춰요",
+          ? `암호 창에서 암호 칸이 선택돼 있지 않거나 누를 버튼이 없어서 넣지 않았어요. ${labels}를 다시 눌러 주세요`
+          : `암호를 넣지 못했어요.${stop}`,
         code === 2 ? button : { remove_keyboard: true },
       );
       if (code === 2) continue;
@@ -188,12 +224,12 @@ export const waitPassword = async (
     }
     await Bun.sleep(2_500);
     if (!(await sheetUp(engine, inWindow))) {
-      console.log("MAC_PASSWORD_TYPED ok");
-      await done("암호를 넣었어요. 맥손이 이어서 할게요");
+      console.log(`MAC_PASSWORD_TYPED ok ${ch.press ?? "OK"}`);
+      await done(`암호를 넣고 ${ch.press ? `"${ch.press}"을(를) 눌렀어요` : "확인했어요"}.${goOn}`);
       return true;
     }
     console.log("MAC_PASSWORD_TYPED still-open");
-    await say("암호가 틀린 것 같아요. [🔐 맥 암호 넣기]를 다시 눌러 주세요", button);
+    await say(`암호가 틀린 것 같아요. ${labels}를 다시 눌러 주세요`, button);
   }
   // Time is up (지브 2026-12-03): Escape closes the sheet as 허용 안 함, so nothing waits on a password nobody gave.
   if (!isStopped(config)) await typeInto(config, "", ["--cancel", ...target]).catch(() => 3);
@@ -202,8 +238,8 @@ export const waitPassword = async (
   console.log(`MAC_PASSWORD_TIMEOUT ${left ? "still-open" : "closed"}`);
   await done(
     left
-      ? `${mins}분 안에 암호가 안 와서 맥손이 멈췄어요. 맥 암호 창은 닫지 못해 그대로 있어요`
-      : `${mins}분 안에 암호가 안 와서 맥 암호 창을 닫고(허용 안 함) 맥손이 멈췄어요`,
+      ? `${mins}분 안에 암호가 안 와서 그만 기다려요.${stop} 맥 암호 창은 닫지 못해 그대로 있어요`
+      : `${mins}분 안에 암호가 안 와서 맥 암호 창을 닫았어요(허용 안 함).${stop}`,
   );
   return false;
 };

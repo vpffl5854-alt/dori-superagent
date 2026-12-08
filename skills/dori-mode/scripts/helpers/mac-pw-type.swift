@@ -4,6 +4,8 @@
 // no sheet (nothing typed), 3 cannot type. `--check` only reports. `--cancel` sends Escape to the sheet (허용 안 함).
 // `--app NAME` targets a password sheet attached to that app's window (Safari '서명 안 된 확장 허용', 지브 2026-12-03):
 // then the focused secure field must sit inside an AXSheet, and the keys go to that app's process only.
+// `--press NAME` (SecurityAgent only, 지브 2026-12-08): after the password, press that sheet button (항상 허용) through
+// Accessibility instead of Return; nothing is typed when the sheet has no such button.
 import ApplicationServices
 import AppKit
 
@@ -48,6 +50,22 @@ if target != nil, !inSheet(f) { FileHandle.standardError.write("not-in-sheet\n".
 let sub = attr(f, kAXSubroleAttribute as String) as? String ?? ""
 guard sub == (kAXSecureTextFieldSubrole as String) else { FileHandle.standardError.write("not-password-field \(sub)\n".data(using: .utf8)!); exit(2) }
 if args.contains("--check") { print("ok \(pid)"); exit(0) }
+func button(_ e: AXUIElement, _ name: String, _ depth: Int) -> AXUIElement? {
+  if (attr(e, kAXRoleAttribute as String) as? String) == (kAXButtonRole as String),
+     (attr(e, kAXTitleAttribute as String) as? String) == name { return e }
+  guard depth < 8 else { return nil }
+  for c in (attr(e, kAXChildrenAttribute as String) as? [AXUIElement]) ?? [] { if let b = button(c, name, depth + 1) { return b } }
+  return nil
+}
+let pressName = args.firstIndex(of: "--press").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+var pressOn: AXUIElement?
+if let name = pressName {
+  let wins = (attr(app, kAXWindowsAttribute as String) as? [AXUIElement]) ?? []
+  guard target == nil, let b = wins.lazy.compactMap({ button($0, name, 0) }).first else {
+    FileHandle.standardError.write("no-button\n".data(using: .utf8)!); exit(2)
+  }
+  pressOn = b
+}
 let pw = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
 if target != nil {
   // An app's own sheet ignores keys posted from outside (Safari typed nothing and took Return as a wrong password,
@@ -70,5 +88,11 @@ if target != nil {
 }
 for ch in pw { send(0, String(ch)) }
 usleep(150000)
-send(36, nil)
+if let b = pressOn {
+  guard AXUIElementPerformAction(b, kAXPressAction as CFString) == .success else {
+    FileHandle.standardError.write("press-failed\n".data(using: .utf8)!); exit(3)
+  }
+} else {
+  send(36, nil)
+}
 print("typed")
