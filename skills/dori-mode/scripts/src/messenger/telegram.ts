@@ -1,5 +1,17 @@
 import type { Clock } from "../run.ts";
 import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
+import { recordSent, senderOf } from "./sent-log.ts";
+
+/** The Telegram methods that put a post in a chat; the others (edits, drafts, typing, topic upkeep) change a chat, not its record. */
+const POSTS = new Set([
+  "sendMessage",
+  "sendPhoto",
+  "sendVideo",
+  "sendDocument",
+  "sendAnimation",
+  "sendAudio",
+  "sendVoice",
+]);
 
 export type TgTarget = { readonly chatId: number | string; readonly threadId?: number };
 
@@ -14,6 +26,14 @@ const retryAfter = (body: string): number | undefined => {
 
 export type InlineKeyboard = {
   readonly inline_keyboard: { readonly text: string; readonly callback_data: string }[][];
+};
+
+/** One line per post: the chat it went to, then the method and the body or caption it carried. */
+const recordPost = (method: string, params: Record<string, unknown>): void => {
+  if (!POSTS.has(method)) return;
+  const text = params["caption"] ?? params["text"] ?? "";
+  const thread = params["message_thread_id"] === undefined ? "" : ` topic=${params["message_thread_id"]}`;
+  recordSent({ chat: String(params["chat_id"] ?? "-"), text: `${method}${thread} ${String(text)}`, where: senderOf() });
 };
 
 export class Telegram {
@@ -45,6 +65,7 @@ export class Telegram {
     };
     if (!body.ok)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, body.error_code ?? res.status);
+    recordPost(method, params);
     return body.result as T;
   }
 
@@ -129,7 +150,8 @@ export class Telegram {
     extra: Record<string, string> = {},
   ): Promise<number> {
     const form = new FormData();
-    for (const [k, v] of Object.entries({ ...this.where(t), ...extra })) form.append(k, String(v));
+    const fields = { ...this.where(t), ...extra };
+    for (const [k, v] of Object.entries(fields)) form.append(k, String(v));
     if (caption) form.append("caption", guardText(caption).slice(0, 1024));
     form.append(field, blob, filename);
     const res = await withBackoff(
@@ -146,6 +168,7 @@ export class Telegram {
     };
     if (!body.ok || !body.result)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, res.status);
+    recordPost(method, { ...fields, caption });
     return body.result.message_id;
   }
 
