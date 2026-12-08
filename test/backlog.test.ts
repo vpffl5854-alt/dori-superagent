@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backlogAdd, backlogApprove, backlogDecide, backlogDrop, backlogImport, importId } from "../src/backlog.ts";
+import { parse } from "../src/cli-args.ts";
+import { runBacklog } from "../src/cli-loops.ts";
 import { Refusal } from "../src/refusal.ts";
 import { HOUR, loopTick } from "../src/loop.ts";
 import { setup } from "./loop-setup.ts";
@@ -36,6 +38,11 @@ describe("backlog", () => {
     expect(reopened.log.map((e) => e.kind)).toEqual(["add", "drop", "add", "reopen"]);
     expect(reopened.log.some((e) => e.text.includes("not reproducible"))).toBe(true);
     expect(reopened.log.at(-1)?.text).toContain("(전: dropped)");
+    const record = join(d.store.root, "state", "dorichat-decided.json");
+    mkdirSync(join(d.store.root, "state"), { recursive: true });
+    writeFileSync(record, JSON.stringify({ "ok-id": "go" }));
+    await runBacklog(d, parse(["backlog", "drop", "ok-id", "--text", "not needed"]), "drop");
+    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({});
 
     add("needs-q", { decision: "ship to all users?" });
     backlogDecide(d, "needs-q", "yes, behind a flag");

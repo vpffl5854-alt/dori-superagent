@@ -26,13 +26,18 @@ const act = (h: readonly string[], p: Press): Promise<boolean> =>
 export const press = async (d: Deps, p: Press): Promise<boolean> => {
   const decided = d.read();
   const before = decided[p.id];
-  const again = !!before && (before.split("+")[0] === p.action || p.action !== "hold");
   const ok = await act(d.harness, p).catch((e) => {
     d.log(`DORICHAT_REPRESS ${p.id} ${e}`);
     return false;
   });
-  if (ok) writeFileSync(d.decidedPath, JSON.stringify({ ...decided, [p.id]: p.action }));
-  if (ok && p.action === "go" && !(again && before.endsWith("+lead"))) {
+  if (p.action !== "go") {
+    // The last answer wins; a failed status leaves the earlier answer as it was.
+    writeFileSync(d.decidedPath, JSON.stringify(ok ? { ...decided, [p.id]: p.action } : decided));
+    return ok;
+  }
+  // An approval is recorded once the status is set, and the lead's line is retried on the next tap until it lands.
+  if (ok) writeFileSync(d.decidedPath, JSON.stringify({ ...decided, [p.id]: "go" }));
+  if (ok && !before?.endsWith("+lead")) {
     const told = await hx(d.harness, ["send", "lead", "--text", leadText(p) ?? ""]);
     if (!told) d.log(`DORICHAT_TELL_FAILED ${p.id}`);
     const at = d.read();

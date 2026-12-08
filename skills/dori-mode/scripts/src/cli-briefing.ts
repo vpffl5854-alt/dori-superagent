@@ -161,7 +161,9 @@ const briefing: Command = async ({ values, config }) => {
     faults: faults(config.stateDir, join(home, "logs"), since),
     shorts: shorts(config.stateDir, since),
     alerts: readQueue(config).map((q) => `${q.source}: ${q.text}`),
-    approvals: pending.map((p) => (p.question ? `${p.label}: ${p.question}` : p.label)),
+    // Every undecided item gets a button, so the section and the keyboard name the same items; those with a question
+    // also say the question, those without are a plain yes to start.
+    approvals: pending.map((p) => (p.question ? `${p.label}: ${p.question}` : `${p.label} (질문 없음, 시작 승인)`)),
     fixes: pendingFixes(config).map((p) => fixLine(p.key, p.result)),
     deploys: deploys.lines,
     ...(() => {

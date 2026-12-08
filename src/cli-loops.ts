@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { backlogAdd, backlogApprove, backlogDecide, backlogDrop, backlogImport, IMPORT_LIMIT } from "./backlog.ts";
 import { requirePlacement } from "./placement.ts";
 import { need, one, textOf, USAGE, type Args } from "./cli-args.ts";
@@ -6,6 +8,19 @@ import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { HOUR, loopTick, msUntilNext, summary } from "./loop.ts";
 import { acquire, release } from "./loop-lock.ts";
+
+/** A re-registered or retired item is new work: the press recorded against its last run no longer answers it. */
+const forgetPress = (root: string, id: string): void => {
+  const path = join(root, "state", "dorichat-decided.json");
+  try {
+    const seen = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
+    if (!(id in seen)) return;
+    delete seen[id];
+    writeFileSync(path, JSON.stringify(seen));
+  } catch {
+    // No record yet, or nothing readable to prune.
+  }
+};
 
 export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<number> {
   if (x === "stop") {
@@ -125,6 +140,7 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
       ...(p !== undefined ? { priority: Number(p) } : {}),
       ...(a.flags.has("reopen") ? { reopen: true } : {}),
     });
+    if (a.flags.has("reopen")) forgetPress(d.store.root, item.id);
     console.log(`ADDED ${item.id} p${item.priority}${item.decision ? " (needs decision)" : ""}`);
   } else if (x === "list" || x === undefined) {
     for (const i of d.store.items()) {
@@ -143,6 +159,7 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
   } else if (x === "drop") {
     const id = need(a.pos[2], "item id");
     backlogDrop(d, id, one(a, "text"));
+    forgetPress(d.store.root, id);
     console.log(`DROPPED ${id}`);
   } else if (x === "import") {
     const { added, needsPlacement, capped } = await backlogImport(
