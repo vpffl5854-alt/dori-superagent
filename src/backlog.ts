@@ -82,9 +82,11 @@ export function backlogApprove(d: Deps, id: string, how: string): Item {
   const item = knownItem(d, id);
   if (item.status === "running" || item.status === "done") {
     delete item.decision;
-    log(d, item, "approve", `${how} (이미 ${item.status})`);
+    log(d, item, "decide", `${how} (이미 ${item.status})`);
     return item;
   }
+  // A closed verdict is not reopened by a stale button: only --reopen brings a dropped item back.
+  if (item.status === "dropped") return item;
   const answer = item.decision;
   appendFileSync(item.brief, `\n\nApproved${answer ? ` (answer: ${answer})` : ""} (${how})\n`);
   delete item.decision;
@@ -123,6 +125,8 @@ export function backlogDrop(d: Deps, id: string, why = "dropped"): void {
   if (item.status === "running") throw new Refusal(`item ${id} is running as a lane; close the lane first`);
   item.status = "dropped";
   delete item.decision;
+  delete item.askedAt;
+  delete item.remindedAt;
   log(d, item, "drop", why);
 }
 

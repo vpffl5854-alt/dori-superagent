@@ -170,7 +170,7 @@ test("a go press approves the item, tells the lead to start it, and a second tab
   const press = approvalPress("go");
   const calls = [
     `backlog approve ${KEY}`,
-    `send lead --text [도리방] 지브가 버튼으로 승인했어: backlog ${KEY} 진행해. 끝나면 도리방에 한 줄로 알려줘.`,
+    `send lead --text [도리방] 지브가 승인했어: backlog ${KEY} — 루프가 레인으로 시작해. 직접 start 하지 마. 끝나면 도리방에 한 줄로 알려줘.`,
   ];
   {
     const first = realTelegramRecording(() => ok(true));

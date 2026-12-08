@@ -38,7 +38,7 @@ export const approvalKeyboard = (
 /** What the lead is told for a press: only 진행 is work for the lead; 버리기 drops the item itself, 보류 tells nobody. */
 export const leadText = (p: Press): string | undefined =>
   p.action === "go"
-    ? `[도리방] 지브가 버튼으로 승인했어: backlog ${p.id} 진행해. 끝나면 도리방에 한 줄로 알려줘.`
+    ? `[도리방] 지브가 승인했어: backlog ${p.id} — 루프가 레인으로 시작해. 직접 start 하지 마. 끝나면 도리방에 한 줄로 알려줘.`
     : undefined;
 
 /** The short answer shown on the owner's phone right after the press. */

@@ -102,7 +102,16 @@ describe("backlog", () => {
     expect(d.store.item("late-yes")!.status).toBe("running");
     const kept = backlogApprove(d, "late-yes", "도리방 진행 버튼");
     expect(kept.status).toBe("running");
-    expect(kept.log.at(-1)?.text).toBe("도리방 진행 버튼 (이미 running)");
+    expect(kept.log.at(-1)).toMatchObject({ kind: "decide", text: "도리방 진행 버튼 (이미 running)" });
+  });
+
+  test("a stale button cannot reopen an item already dropped", async () => {
+    const { d, add } = setup();
+    add("closed");
+    backlogDrop(d, "closed", "source issue closed");
+    const kept = backlogApprove(d, "closed", "도리방 진행 버튼");
+    expect(kept.status).toBe("dropped");
+    expect(kept.log.at(-1)).toMatchObject({ kind: "drop" });
   });
 
   test("a closed source issue retires an approved item too", async () => {
