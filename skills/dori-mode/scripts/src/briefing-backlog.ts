@@ -34,23 +34,23 @@ const DECIDED_ID = /^[A-Za-z0-9._-]+$/;
 /** A button label: the issue number when the title has one ("#49082"), else the id. */
 const buttonLabel = (o: { id: string; title: string }): string => /#\d+/.exec(o.title)?.[0] ?? o.id;
 
-/** One item waiting for the owner's yes, as 도리방's buttons need it (dorichat.ts Approval). */
-export type Pending = { readonly id: string; readonly label: string };
+export type Pending = { readonly id: string; readonly label: string; readonly question?: string };
 
 /**
- * The items still waiting for the owner's yes. An open id the owner pressed on is not asked again whatever its backlog
- * status says: the press survives a drop, a merge or a reopen, and the pressing was the answer.
+ * The items still waiting for the owner's yes: open and unanswered. An id the owner already pressed on is the answer,
+ * even where the backlog still says open (the press survives a drop, a merge or a reopen); a decide/drop answer replaces
+ * it, so an item the owner changed their mind about is asked again. A hold is a pause, not a yes.
  */
 export const pendingBacklog = (home: string, stateDir: string): Pending[] => {
   const record = pressed(stateDir);
   return items(home)
     .filter(({ id, b }) => b.status === "open" && !record[id] && DECIDED_ID.test(id))
-    .map(({ id, b }) => ({ id, label: buttonLabel({ id, title: b.title ?? "" }) }));
+    .map(({ id, b }) => ({
+      id,
+      label: buttonLabel({ id, title: b.title ?? "" }),
+      ...(b.decision ? { question: b.decision } : {}),
+    }));
 };
-
-/** The question under a pending button, when the briefing should say which one ("hunt-bun-1: oven-sh/bun#1"). */
-export const pendingQuestion = (home: string, id: string): string | undefined =>
-  items(home).find((i) => i.id === id)?.b.decision;
 
 /**
  * Started on the owner's yes but not yet a lane: the loop marks a pressed item approved (src/backlog.ts

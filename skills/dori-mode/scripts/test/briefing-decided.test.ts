@@ -39,7 +39,7 @@ test("an item the owner already pressed on is not a button again, whatever its b
     ["pressed-open", "pressed-dropped", "pressed-approved", ["pressed-hold", "hold"]],
   );
   expect(pendingBacklog(home, stateDir)).toEqual([
-    { id: "raised-question", label: "raised-question" },
+    { id: "raised-question", label: "raised-question", question: "postgres or sqlite?" },
     { id: "never-pressed", label: "#2" },
   ]);
 });

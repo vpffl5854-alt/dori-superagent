@@ -10,7 +10,7 @@ import {
   renderBriefing,
   sourceName,
 } from "./briefing.ts";
-import { approvedItems, pendingBacklog, pendingQuestion } from "./briefing-backlog.ts";
+import { approvedItems, pendingBacklog } from "./briefing-backlog.ts";
 import type { Command } from "./cli-context.ts";
 import { sendApprovals } from "./cli-dorichat.ts";
 import { pendingFixes, sendFixes } from "./cli-fixer-decide.ts";
@@ -161,10 +161,7 @@ const briefing: Command = async ({ values, config }) => {
     faults: faults(config.stateDir, join(home, "logs"), since),
     shorts: shorts(config.stateDir, since),
     alerts: readQueue(config).map((q) => `${q.source}: ${q.text}`),
-    approvals: pending.map((p) => {
-      const question = pendingQuestion(home, p.id);
-      return question ? `${p.label}: ${question}` : p.label;
-    }),
+    approvals: pending.map((p) => (p.question ? `${p.label}: ${p.question}` : p.label)),
     fixes: pendingFixes(config).map((p) => fixLine(p.key, p.result)),
     deploys: deploys.lines,
     ...(() => {

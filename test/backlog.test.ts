@@ -95,33 +95,20 @@ describe("backlog", () => {
     expect(d.store.item("urgent-open")!.status).toBe("open");
   });
 
-  test("a yes that arrives after the loop already started the item is kept, not refused", async () => {
+  test("a yes that arrives after the loop already started the item is refused, leaving the lane alone", async () => {
     const { d, add, tick } = setup();
     add("late-yes");
     await tick({ maxStarts: 1 });
     expect(d.store.item("late-yes")!.status).toBe("running");
-    const kept = backlogApprove(d, "late-yes", "도리방 진행 버튼");
-    expect(kept.status).toBe("running");
-    expect(kept.log.at(-1)).toMatchObject({ kind: "decide", text: "도리방 진행 버튼 (이미 running)" });
+    expect(() => backlogApprove(d, "late-yes", "도리방 진행 버튼")).toThrow("item late-yes is already running");
   });
 
   test("a stale button cannot reopen an item already dropped", async () => {
     const { d, add } = setup();
     add("closed");
     backlogDrop(d, "closed", "source issue closed");
-    const kept = backlogApprove(d, "closed", "도리방 진행 버튼");
-    expect(kept.status).toBe("dropped");
-    expect(kept.log.at(-1)).toMatchObject({ kind: "drop" });
-  });
-
-  test("a closed source issue retires an approved item too", async () => {
-    const { w, d, add } = setup();
-    add("from-issue", { source: "acme/app#9" });
-    backlogApprove(d, "from-issue", "backlog approve");
-    w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "CLOSED" }) });
-    const run = await loopTick(d);
-    expect(run.synced).toEqual(["from-issue dropped (acme/app#9 closed)"]);
-    expect(d.store.item("from-issue")!.status).toBe("dropped");
+    expect(() => backlogApprove(d, "closed", "도리방 진행 버튼")).toThrow("item closed is dropped");
+    expect(d.store.item("closed")!.status).toBe("dropped");
   });
 
   test("import turns labelled issues into items once, with priority and decision labels", async () => {

@@ -75,18 +75,17 @@ function openItem(d: Deps, id: string): Item {
 /**
  * The owner's yes on a backlog item. The item leaves the question queue at once (status approved, no decision) so the
  * morning briefing stops asking and the loop may start it; the brief keeps the answer for the lane to read. A press
- * that arrives after the loop already started it (or finished it) is the same yes and is kept as done: the status is
- * the owner's answer either way.
+ * on an item the loop already started or finished, or that the owner dropped, refuses: the answer there is not a start.
  */
 export function backlogApprove(d: Deps, id: string, how: string): Item {
   const item = knownItem(d, id);
   if (item.status === "running" || item.status === "done") {
     delete item.decision;
     log(d, item, "decide", `${how} (이미 ${item.status})`);
-    return item;
+    throw new Refusal(`item ${id} is already ${item.status}`);
   }
   // A closed verdict is not reopened by a stale button: only --reopen brings a dropped item back.
-  if (item.status === "dropped") return item;
+  if (item.status === "dropped") throw new Refusal(`item ${id} is dropped`);
   const answer = item.decision;
   appendFileSync(item.brief, `\n\nApproved${answer ? ` (answer: ${answer})` : ""} (${how})\n`);
   delete item.decision;
