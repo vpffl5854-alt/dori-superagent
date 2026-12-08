@@ -28,7 +28,7 @@ const run = async (p: WebPage, act: Parameters<typeof doWeb>[0]) => {
   const held: unknown[] = [];
   const sent: unknown[] = [];
   const r = await doWeb(act, {
-    browser: async (c: unknown) => (sent.push(c), { ok: true }),
+    browser: async (c: unknown) => (sent.push(c), { ok: true, data: p }),
     tab: 7,
     page: p,
     hold: async (t: unknown) => void held.push(t),
@@ -65,7 +65,7 @@ test("op type: 차 있는 칸에는 글을 넣지 않는다(지브가 그 탭에
     text: "482911",
   });
   expect(empty.r).toEqual({ ok: true, result: "입력함" });
-  expect(empty.sent).toEqual([{ op: "type", args: { tabId: 7, ref: "e3", text: "482911", submit: false } }]);
+  expect(empty.sent.at(-1)).toEqual({ op: "type", args: { tabId: 7, ref: "e3", text: "482911", submit: false } });
 });
 
 test("fillCode: 문자를 기다리는 사이 칸이 차면 넣지 않는다(지브가 먼저 넣었을 수 있음)", async () => {

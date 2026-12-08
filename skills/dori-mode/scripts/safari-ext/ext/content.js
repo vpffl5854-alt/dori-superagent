@@ -10,7 +10,7 @@ const shown = (e) => {
   return r.width > 1 && r.height > 1 && s.visibility !== "hidden" && s.display !== "none";
 };
 
-const clean = (t) => (!t ? "" : t).replace(/\s+/g, " ").trim().slice(0, 70);
+const clean = (t) => (!t ? "" : String(t).replace(/\s+/g, " ").trim().slice(0, 70));
 // A value-bearing field's value never names it or leaves it: a filled box would label itself with the typed number,
 // and the value must not leave the page (2026-12-07). It says only whether the box has text, never the text itself.
 const valueField = (e) => {
@@ -23,14 +23,19 @@ const valueField = (e) => {
   }
   return false;
 };
-// What names a field, in order: its aria-label, its inner text, the <label> written for it, its placeholder, title, name
-// or alt. A field's own text never names it: a filled code box would label itself with the number.
+// A field's name: its aria-label or inner text, else for a text box its <label> (wrapping, or label[for]), its
+// placeholder, title or alt — never its own text or its name attribute (a filled code box would call itself "482911";
+// "otp"/"code" is what a name attribute usually says). Selects and buttons keep the value fallback as before.
+const writtenFor = (e) => {
+  const id = e.getAttribute("id");
+  const node = id ? document.querySelector('label[for="' + id + '"]') : e.closest("label");
+  return node && node.innerText;
+};
 const labelOf = (e) => {
   const named = e.getAttribute("aria-label") || e.innerText;
   if (named) return clean(named);
-  const own = e.closest("label");
-  if (own) return clean(own.innerText);
-  return clean(e.placeholder || e.title || e.name || e.alt || (valueField(e) ? "" : e.value));
+  if (valueField(e)) return clean(writtenFor(e) || e.placeholder || e.title || e.alt || "");
+  return clean(e.value || writtenFor(e) || e.placeholder || e.title || e.name || e.alt);
 };
 const kindOf = (e) => {
   const tag = e.tagName.toLowerCase();

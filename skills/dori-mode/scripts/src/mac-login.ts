@@ -156,7 +156,7 @@ export type CodeDeps = {
   /** 도리방 "멈춰": 기다리던 중이면 바로 그만둔다. */
   readonly stopped?: () => boolean;
   /** 다시 읽은 페이지에서 그 칸이 아직 비었는지: 조건을 기다리는 동안 지브가 직접 넣었으면 쓰지 않는다. */
-  readonly stillEmpty?: (tabId: number, ref: string) => Promise<boolean | undefined>;
+  readonly stillEmpty?: (tabId: number, ref: string) => Promise<boolean>;
 };
 export const noSmsText = (label: string, secs: number): string =>
   `맥손이 "${label}" 칸에 넣을 인증번호를 ${secs}초 기다렸는데 문자가 안 왔어요. 아이폰 단축어가 켜져 있는지 보고, 사파리 그 탭의 칸에 번호를 직접 넣어 주세요.`;

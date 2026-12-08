@@ -138,7 +138,7 @@ test("code op: 보낸 이(from)를 받아 도리방 승인을 걸고, 그 자리
         url: codePage.url,
         label: "인증번호",
         kind: "input:text",
-        code: { since: 1_000, from: "네이버" },
+        code: { since: 1_000, from: "네이버", ref: "e1" },
       },
     },
   ]);

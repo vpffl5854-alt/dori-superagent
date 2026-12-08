@@ -44,7 +44,7 @@ export type WebPress = {
   readonly url: string;
   readonly label: string;
   readonly kind: string;
-  readonly code?: { readonly since: number; readonly from: string } | undefined;
+  readonly code?: { readonly since: number; readonly from: string; readonly ref: string } | undefined;
 };
 export const WEB_APP = "Safari";
 /** The web actions as the head's question lists them (mac-brain.ts). */
@@ -180,7 +180,7 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
     if (!item || !c.page) return { ok: false, result: "이 페이지엔 인증번호 칸이 없어요" };
     if (c.codeSince === undefined) return { ok: false, result: "문자 도구가 연결돼 있지 않아요" };
     if (!act.from) return { ok: false, result: '"from" 에 로그인하는 서비스 이름(문자 보낸 이)을 넣어야 해요' };
-    const code = { since: c.codeSince, from: act.from };
+    const code = { since: c.codeSince, from: act.from, ref: item.ref };
     const steps = [`인증번호 넣기: ${item.label}`];
     await c.hold({ app: WEB_APP, steps, web: { tabId, url: c.page.url, label: item.label, kind: item.kind, code } });
     const text = `"${act.from}" 문자 속 인증번호를 "${item.label}" 칸에 넣는 건 도리방 승인을 기다려요`;
@@ -201,10 +201,10 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (!item) return { ok: false, result: `"${act.ref}"는 지금 페이지에 없어요` };
   if (act.op === "type") {
     if (item.kind === "input:password") return { ok: false, result: "암호 칸은 사파리 저장 암호가 채워요" };
-    // The page can fill the box while the head thinks: a fresh reading decides, not the one it was shown.
-    let again: WebItem | undefined;
-    if (item.filled) again = (await readPage(c.browser, tabId))?.items.filter((b) => b.ref === item.ref)[0];
-    if (item.filled && (again ? again.filled !== false : true)) return { ok: false, result: allFilledText() };
+    // The page can fill the box while the head thinks: the reading taken now decides, not the one it was shown.
+    const now = await readPage(c.browser, tabId);
+    const box = now ? now.items.filter((b) => b.ref === item.ref)[0] : undefined;
+    if (now && (box ? box.filled === true : true)) return { ok: false, result: allFilledText() };
     if (act.submit && !searchField(item))
       return { ok: false, result: "검색 칸이 아니면 바로 보내지 않아요: 글만 넣고 그 페이지의 버튼을 누르세요" };
     const r = await c.browser({

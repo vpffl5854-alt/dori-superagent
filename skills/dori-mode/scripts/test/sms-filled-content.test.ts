@@ -67,8 +67,9 @@ const BOXES = [
   { tagName: "INPUT", type: "text", value: "482911", attrs: { wrap: "인증번호 설명" } },
   { tagName: "INPUT", type: "text", value: "482911", attrs: { placeholder: "인증번호" } },
   { tagName: "INPUT", type: "text", value: "", attrs: { placeholder: "인증번호" } },
+  { tagName: "INPUT", type: "text", value: "482911", attrs: { name: "otp" } },
   { tagName: "INPUT", type: "submit", value: "402911 확인" },
-  { tagName: "TEXTAREA", value: "0" },
+  { tagName: "TEXTAREA", value: "감사합니다" },
   { tagName: "BUTTON", attrs: { "aria-label": "확인" } },
 ];
 
@@ -79,9 +80,11 @@ test("content.js(진짜): 값 있는 칸은 filled: true 만 싣고, 어느 칸�
     { ref: "e2", kind: "input:text", label: "인증번호 설명", filled: true },
     { ref: "e3", kind: "input:text", label: "인증번호", filled: true },
     { ref: "e4", kind: "input:text", label: "인증번호" },
-    { ref: "e5", kind: "input:submit", label: "402911 확인" },
-    { ref: "e6", kind: "textarea", label: "", filled: true },
-    { ref: "e7", kind: "button", label: "확인" },
+    { ref: "e5", kind: "input:text", label: "", filled: true },
+    { ref: "e6", kind: "input:submit", label: "402911 확인" },
+    { ref: "e7", kind: "textarea", label: "", filled: true },
+    { ref: "e8", kind: "button", label: "확인" },
   ]);
   expect(JSON.stringify(items)).not.toMatch(/482911/);
+  // 이 실행기에서는 칸의 textarea 값이 이름으로 안 읽혀 이름이 빈다(값 자체는 어디에도 안 실린다).
 });
