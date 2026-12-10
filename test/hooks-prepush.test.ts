@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { BOOLEAN_FLAGS } from "../src/cli-args.ts";
-import { LAUNCH_CASES } from "./hooks-prepush-launch-cases.ts";
 import {
   chmodSync,
   existsSync,
@@ -14,7 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-// The real ops/hooks/pre-push against a stub `ps` and `bun` on PATH, in a throwaway checkout (its ps cache stays there).
+// The real ops/hooks/pre-push against a stub `ps` and a stub `bun` on PATH, so each launch shape is exercised without a
+// real review, and in a throwaway checkout, so its ps-warning cache never lands in this repository's .git.
 const hook = resolve(import.meta.dir, "../ops/hooks/pre-push");
 const opsHooks = resolve(import.meta.dir, "../ops/hooks");
 const realGit = Bun.which("git") ?? "/usr/bin/git";
@@ -83,7 +83,7 @@ const checkout = (): string => {
   git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "hooks");
   return repo;
 };
-// A private copy per run: install-hooks tests overwrite ops/hooks; "../.." holds a "src" symlink here.
+// A private copy per run, since install-hooks tests overwrite ops/hooks; "../.." holds a "src" symlink to this repo.
 const hookCopy = (): string => {
   const root = mkdtempSync(join(tmpdir(), "dori-hook-bin-"));
   roots.push(root);
@@ -100,19 +100,6 @@ const run = (path: string, extra: Record<string, string> = {}) =>
     stdin: "inherit",
   });
 const push = (line: string, extra: Record<string, string> = {}) => run(stubPath(line), extra);
-// Truly asynchronous: Bun.spawnSync costs ~0.5 s per hook run here, so a table of cases runs in parallel.
-const pushAsync = async (line: string) => {
-  const p = Bun.spawn(["/bin/bash", hookCopy()], {
-    env: { ...gitEnv, PATH: stubPath(line) },
-    cwd: checkout(),
-    stdin: "inherit",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const err = new Response(p.stderr).text();
-  await p.exited;
-  return { exitCode: p.exitCode, err: await err };
-};
 const bareRun = (line: string) => run(`${psStub(line)}:${fakeBun("")}:${shell}`).exitCode;
 
 test("a review launched through any dori entry point is blocked, and each message names its PR", () => {
@@ -162,18 +149,26 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
   expect(plain.exitCode).toBe(0);
 });
 
-// Each line runs the real hook as a whole process (about 0.4 s here), so the five-second default is too short.
-test("every way a review is launched is blocked, and each message names its PR", async () => {
-  const lines = LAUNCH_CASES;
-  // One run per line: a second Push for the same fact doubled what already crowded the 5 s default. Each hook run is a
-  // whole bash process, so they overlap instead of queueing behind each other, and no case is dropped for time.
-  const rows = await Promise.all(
-    lines.map(async (line) => {
-      const r = await pushAsync(line);
-      return [line, r.exitCode, r.err.includes("o/dori-superagent#20")] as const;
-    }),
-  );
-  for (const row of rows) expect(row).toEqual([row[0], 1, true]);
+test("every way a review is launched is blocked, and each message names its PR", () => {
+  const lines = [
+    anchor("--model opus review"),
+    anchor("--brief X review"),
+    anchor("--text=hi --model=opus review"),
+    anchor("--force review"),
+    anchor("review --brief"),
+    anchor("review"),
+    " 4242  00:03  bun run /r/src/cli.ts review o/dori-superagent#20",
+    " 4242  00:03  bunx dori review o/dori-superagent#20",
+    " 4242  00:03  timeout 600 dori review o/dori-superagent#20",
+    " 4242  00:03  bun /Users/jib/.bun/bin/dori review o/dori-superagent#20",
+    " 4242  00:03  bun /r/pr-9/jobs/#12/bin/dori.js review o/dori-superagent#20",
+  ];
+  // One run per line: a second Push for the same fact doubled what already crowded the 5 s default.
+  const blocked = (line: string) => {
+    const r = push(line);
+    return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
+  };
+  for (const line of lines) expect(blocked(line)).toEqual([line, 1, true]);
 });
 
 test("the push message names the PR a review names, not the first #N on the command line", () => {
@@ -186,10 +181,12 @@ test("the override lets the push through and says so on stderr", () => {
   expect([r.exitCode, r.stderr.toString().includes("DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, true]);
 });
 
+// An environment-dependent smoke test (no stub ps): a platform whose ps cannot read the table skips, named, not pass.
 test("the real ps reads the process table without the failure message", () => {
   const r = run(`${fakeBun()}:${shell}`);
   if (r.stderr.toString().includes("could not read")) return console.warn(SKIPPED);
-  expect(r.stderr.toString()).toBe("");
+  // A review this Mac really is running is a clean answer; only a reading failure is this test s concern.
+  expect(r.stderr.toString()).not.toContain("pre-push: could not read");
 });
 
 test("the hook hands ps its four arguments, with no terminal path or other flag added", () => {
@@ -247,4 +244,5 @@ test("a ps that fails is said once a day, and the override retires the record", 
   run(shell);
   expect([existsSync(record), says(run(), quiet)]).toEqual([false, true]);
 });
+
 afterEach(afterEachDir);

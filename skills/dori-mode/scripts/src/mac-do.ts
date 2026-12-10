@@ -18,16 +18,7 @@ import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.t
 import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
-import {
-  addTip,
-  appendHistory,
-  keyForSave,
-  learnedFor,
-  parseTip,
-  type RecipeGroup,
-  tipPrompt,
-  tipsOf,
-} from "./mac-learn.ts";
+import { addTip, appendHistory, keyForSave, learnedFor, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
 import { parseQuick } from "./mac-quick.ts";
 import { runQuick } from "./mac-quick-run.ts";
 import { runTask } from "./mac-run.ts";
@@ -147,7 +138,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       learned,
     );
     if (front) await run(["open", "-b", front], { timeoutMs: 10_000 });
-    if (g.ok && g.recipe) saveRecipe(config, goal, g, answered);
+    if (g.ok && g.recipe) saveRecipe(config, goal, g, answered?.asked);
     return { ...g, replayed: Boolean(g.played) };
   } finally {
     await engine.close();
@@ -155,20 +146,18 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
 };
 
 /** Keeps this success as a recipe: under the ask's group key when the run answered one, else its own words. */
-export const saveRecipe = (
-  config: DoriConfig,
-  goal: string,
-  g: GoalResult,
-  answered: RecipeGroup | undefined,
-): void => {
+/**
+ * Keeps this success as a recipe under the words that answered it, with the fields its gate asked for (so a later ask of
+ * the same words is not a plain recipe): another answer to the same ask is other words, and other words are other keys.
+ */
+export const saveRecipe = (config: DoriConfig, goal: string, g: GoalResult, asked: string | undefined): void => {
   if (!g.ok || !g.recipe) return;
-  const ask =
-    answered ??
-    (g.missing?.length ? { recipe: g.recipe, asked: goal, missing: g.missing.map((x) => x.field) } : undefined);
-  const recipe = ask ? { ...g.recipe, asked: ask.asked, missing: ask.missing } : g.recipe;
+  const fields = (g.missing ?? []).map((x) => x.field);
+  if (asked) fields.push(...(g.intent?.missing ?? []).map((x) => x.field));
+  const recipe = fields.length ? { ...g.recipe, asked: asked ?? goal, missing: fields } : g.recipe;
   writeFileSync(
     learnedPath(config),
-    JSON.stringify({ ...readLearned(config), [keyForSave(goal, ask)]: recipe }, null, 2),
+    JSON.stringify({ ...readLearned(config), [keyForSave(goal, fields)]: recipe }, null, 2),
   );
 };
 

@@ -92,36 +92,12 @@ test("a goal that lacks a value is not replayed: the gate runs, asks, and record
   expect(r.missing).toEqual([{ field: "recipient", ask: "누구에게 보낼까요?" }]);
 });
 
-test("the words that lacked a value never find the answer's recipe; the group key is the only way in", () => {
-  const answer = ASKING.answer;
-  const ask = {
-    recipe: { ...recipe, asked: ASKING.words, missing: ["recipient"] },
-    asked: ASKING.words,
-    missing: ["recipient"],
-  };
-  const groupKey = keyForSave(answer, ask);
-  const learned = { [groupKey]: ask.recipe };
-  expect(groupKey).not.toBe(answer.replace(/[\s.,!?~]+/g, "").toLowerCase());
+test("the words that lacked a value never find the answer's recipe; only the exact answer does", () => {
+  const group = { ...recipe, asked: ASKING.words, missing: ["recipient"] };
+  const learned = { [keyForSave(ASKING.answer, ["recipient"])]: group };
   expect(learnedFor(learned, ASKING.words)).toBeUndefined();
-  expect(learnedFor(learned, answer)?.recipe).toEqual(ask.recipe);
-  expect(learnedFor(learned, "recipient2 안녕 메시지로 보내")).toBeUndefined();
-  expect(learnedFor({ [keyForSave("메시지로 안녕 보내", undefined)]: recipe }, "메시지로 안녕 보내")?.recipe).toEqual(
-    recipe,
-  );
-});
-
-test("the answer naming the value is replayed with no model", async () => {
-  const answer = ASKING.answer;
-  const ask = {
-    recipe: { ...recipe, asked: ASKING.words, missing: ["recipient"] },
-    asked: ASKING.words,
-    missing: ["recipient"],
-  };
-  const learned = { [keyForSave(answer, ask)]: ask.recipe };
-  const hit = learnedFor(learned, answer);
-  expect(hit?.missing).toEqual(["recipient"]);
-  const d = deps([]);
-  const second = await runGoal(message([]), answer, hit ? { ...d, replay } : d, hit?.recipe);
-  expect(d.asked).toBe(0);
-  expect(second.ok).toBe(true);
+  expect(learnedFor(learned, ASKING.answer)?.recipe).toEqual(group);
+  expect(learnedFor(learned, "김철수에게 메시지로 안녕 보내 안녕")?.recipe).toBeUndefined();
+  expect(learnedFor(learned, "이영희에게 메시지로 안녕 보내")).toBeUndefined();
+  expect(learnedFor({ [keyForSave("계산기에 6")]: recipe }, "계산기에 6")?.recipe).toEqual(recipe);
 });

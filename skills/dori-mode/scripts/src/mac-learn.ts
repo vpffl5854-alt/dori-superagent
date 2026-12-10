@@ -49,36 +49,19 @@ export const learnedFor = (
   const bare = goalKey(goal);
   const plain = all[bare];
   if (plain && !plain.missing?.length) return { recipe: plain, missing: [] };
+  // A grouped recipe plays for the EXACT words it answered, never a variant: only a word started with the group's own
+  // (the answer that named the value) can match, and another recipient or an extra word does not.
   for (const [k, recipe] of Object.entries(all)) {
     const fields = k.split(" # ")[1]?.split(",") ?? [];
-    const asked = recipe.asked;
-    if (!asked || !fields.length || recipe === plain) continue;
-    if (namedValue(goal, asked, fields)) return { recipe, asked, missing: fields };
+    const started = k.split(" # ")[0];
+    if (!recipe.asked || !fields.length || !started) continue;
+    if (bare === started) return { recipe, asked: recipe.asked, missing: fields };
   }
   return undefined;
 };
 
-/**
- * True when this goal is the ask's answer: the words that came after the asked value in the original request are the
- * same here, and the goal names one of the fields the gate asked for. The words that lacked the value have no value
- * named, so they never match; a different value without its name matches neither.
- */
-const namedValue = (goal: string, asked: string, fields: readonly string[]): boolean => {
-  const split = (s: string) =>
-    s
-      .toLowerCase()
-      .split(/[\s.,!?~]+/)
-      .filter(Boolean);
-  const words = split(goal);
-  const value = words.find((w) => fields.includes(w));
-  if (!value) return false;
-  const tail = (ws: readonly string[]) => ws.filter((w) => !fields.includes(w)).join("");
-  return tail(words) === tail(split(asked));
-};
-
 /** The key a success is saved under: its own words, or, when the run answered an ask, the ask's starting words + fields. */
-export const keyForSave = (goal: string, answered: RecipeGroup | undefined): string =>
-  answered?.asked ? learnedKey(answered.asked, answered.missing) : learnedKey(goal);
+export const keyForSave = (goal: string, fields: readonly string[] = []): string => learnedKey(goal, fields);
 
 export type HistoryEntry = {
   readonly at: string;
