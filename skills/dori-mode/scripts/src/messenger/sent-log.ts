@@ -25,15 +25,18 @@ import { dirname, join, resolve } from "node:path";
 export const SENT_LOG_MAX_BYTES = 5 * 1024 * 1024;
 export const SENT_LOG_TEXT_MAX = 2000;
 
+/** True under `bun test` (it sets `NODE_ENV=test`); an inherited environment is not a test run. */
+const isTestRun = (): boolean => process.env["NODE_ENV"] === "test" || Boolean(process.env["SENPI_TEST"]);
+
 /** `dirname(stateDir)/logs/dorichat-sent.log`, next to `slack-inbound.log` and the other dori logs. */
 export const sentLogPath = (stateDir: string): string => join(stateDir, "..", "logs", "dorichat-sent.log");
 
 /**
- * What every Telegram client built from this config records into; `DORI_SENT_LOG` only redirects a test run, and a
- * relative override is resolved against the run's own cwd, never left to land in a checkout a commit could pick up.
+ * Where every client built from this config records. `DORI_SENT_LOG` is a test-only knob (honored only under a test
+ * runner, resolved against the cwd), so an inherited environment cannot redirect a harness post into another file.
  */
 export const sentLogFor = (config: { readonly stateDir: string }): string => {
-  const override = process.env["DORI_SENT_LOG"];
+  const override = isTestRun() ? process.env["DORI_SENT_LOG"] : undefined;
   return override ? resolve(override) : sentLogPath(config.stateDir);
 };
 
@@ -69,10 +72,7 @@ const maskAfterName = (run: string, at: number, text: string): string => {
  * cannot pass its letters off as one, and digits stay out of the separator so `step-2` is not read as a `sha` label.
  */
 const LABEL_BEFORE = /(?:hash|digest|checksum|signature|hmac|sig|sha(?:1|256|512)?\b)[-_ ]?[0-9a-z]*?[\s:=]*$/i;
-/**
- * `sha of the build 0123…`: a bare `sha`, prose, then one of these nouns (and at most a digit or two of the run glued
- * to it). The split points cannot reach back over the prose in between, so the run is looked at once more here.
- */
+/** `sha of the build 0123…`: the split points cannot reach back over the prose, so the run is looked at once more here. */
 const OF_WHAT =
   /(?:^|[^A-Za-z0-9_-])sha\s+of\s+(?:(?:the|this|that|a|an|our|my|your|their|[0-9a-z]+)\s+){0,3}(?:build|commit|branch|release|binary|image|file|tag|patch|tree|snapshot|artifact|package)s?(?:[\s=:]|[A-Fa-f0-9](?![A-Za-z0-9]))*$/i;
 /** A secret's key (`token`, `api_key`, `verify_code`, `code`), whole and not mid-word. */
@@ -109,7 +109,7 @@ const maskKeyed = (text: string): string => {
  * word (`otp 482911`) are its value, not its letters, so only letters keep a glued word out.
  */
 const WORD_SECRET =
-  /(?<head>(?:[A-Za-z0-9_-]*(?:token|secret|api[_-]?key|apikey|access[_-]?key)(?![A-Za-z])|(?:password|passwd|pass|pw|pwd|auth|bearer|code|코드)(?![A-Za-z])|(?:비밀번호|비번|암호|인증번호|인증|mtoken|otp(?:[_-]?(?:code|번호|number))?))[\s=:]*)(?:\S[^\n]*)?/gim;
+  /(?<head>(?:[A-Za-z0-9_-]*(?:token|secret|api[_-]?key|apikey|access[_-]?key)(?![A-Za-z])|(?:password|passwd|pass|pw|pwd|auth|bearer|code|코드)(?![A-Za-z])|(?:비밀번호|비번|암호|인증번호|mtoken|otp(?:[_-]?(?:code|번호|number))?))[\s=:]*)(?:\S[^\n]*)?/gim;
 /**
  * Keyed values first; a line they already masked is left as they made it. Otherwise a prose secret word masks the rest
  * of its line, so a value that is not a bare word (`Bearer abc.def`, `otp 482911`) still goes.
@@ -210,8 +210,9 @@ const rotate = (path: string): void => {
  * call makes is 0700 and one that already exists keeps its mode; the mode is the `mkdir`'s, never a later chmod.
  */
 const appendPrivate = (path: string, line: string): void => {
-  // Recording must never block the caller on something that is not a file: open("a") waits forever on a FIFO.
-  if (!(lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? true)) return;
+  // Only a regular file, never a symlink (appending through one writes someone else's file) and never a FIFO (open waits).
+  const found = lstatSync(path, { throwIfNoEntry: false });
+  if (found && !found.isFile()) return;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const fd = openSync(path, existsSync(path) ? "a" : "wx", 0o600);
   try {

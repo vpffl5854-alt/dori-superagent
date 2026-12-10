@@ -1,6 +1,6 @@
 /** The sent log's one line: its shape, its masking, its mode and rotation, and where its path comes from. */
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { DoriConfig } from "../src/config.ts";
@@ -134,6 +134,25 @@ test("after a secret word the rest of the line goes: pass, pw, bearer and a two-
   }
 });
 
+test("a symlink at the log path is never followed, so a post cannot append through it", () => {
+  const state = withState();
+  try {
+    const target = join(state.dir, "authorized_keys");
+    writeFileSync(target, "");
+    const link = join(state.dir, "sent.log");
+    symlinkSync(target, link);
+    recordSent({ chat: 1, text: "post that must not land" }, link);
+    expect(readFileSync(target, "utf8")).toBe("");
+  } finally {
+    state.done();
+  }
+});
+
+test("an alert that merely mentions 인증 stays readable, while a code does not", () => {
+  expect(maskSecrets("인증 실패: 로그인이 필요합니다")).toBe("인증 실패: 로그인이 필요합니다");
+  expect(maskSecrets("인증서 만료 12/31")).toBe("인증서 만료 12/31");
+});
+
 test("every field is masked: a secret in chat or where never lands", () => {
   const state = withState();
   try {
@@ -186,8 +205,14 @@ test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever 
       "/x/.dori/logs/dorichat-sent.log",
       "/x/.dori/logs/dorichat-sent.log",
     ]);
+    // DORI_SENT_LOG is a test-only knob: ignored unless the run is a test (bun test sets NODE_ENV=test).
     process.env["DORI_SENT_LOG"] = "/tmp/override.log";
     expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/tmp/override.log");
+    const node = process.env["NODE_ENV"];
+    delete process.env["NODE_ENV"];
+    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/x/.dori/logs/dorichat-sent.log");
+    if (node === undefined) delete process.env["NODE_ENV"];
+    else process.env["NODE_ENV"] = node;
     // A relative override is resolved against the run's cwd: left verbatim it would land in whichever checkout the lane runs in.
     process.env["DORI_SENT_LOG"] = "logs/sent.log";
     expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe(join(process.cwd(), "logs/sent.log"));
@@ -199,5 +224,3 @@ test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever 
     state.done();
   }
 });
-
-/** The line of the awaited send that sent `marker`: the frame the log must name for it. */

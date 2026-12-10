@@ -14,11 +14,6 @@ const ok = (result: unknown): HttpResponse => ({
   body: JSON.stringify({ ok: true, result }),
 });
 const fields = (line: string): string[] => line.split("\t");
-/** The line of the send tagged `tag`: the frame the log must name for it, read from the tag the send itself carries. */
-const lineOfMark = (tag: string): number =>
-  readFileSync(import.meta.path, "utf8")
-    .split("\n")
-    .findIndex((l) => l.trimEnd().endsWith("// " + tag)) + 1;
 
 test("an upload caption of 1500 characters is logged as the 1024 that Telegram got, not an uncut original", async () => {
   const state = withState();
@@ -99,7 +94,6 @@ test("every post lands in the log; edits, drafts and typing do not", async () =>
       undefined,
       path,
     );
-    const [fromSend, fromPhoto] = [lineOfMark("SEND:ALERT"), lineOfMark("SEND:PHOTO")];
     await tg.send({ chatId: 42, threadId: 9 }, "alert: 맥손 serve", true); // SEND:ALERT
     await tg.edit({ chatId: 42 }, 7, "edited body");
     await tg.draft({ chatId: 42 }, 1, "draft body");
@@ -110,11 +104,10 @@ test("every post lands in the log; edits, drafts and typing do not", async () =>
       ["42", "sendMessage topic=9 alert: 맥손 serve"],
       ["43", "sendPhoto photo caption"],
     ]);
-    // PR #59 review (MEDIUM): 보낸 곳 is the frame that sent, not the file that constructed the client.
-    expect([rows[0]?.[2], rows[1]?.[2]]).toEqual([
-      "test/sent-log-send.test.ts:" + String(fromSend),
-      "test/sent-log-send.test.ts:" + String(fromPhoto),
-    ]);
+    // PR #59 review 3 (LOW): the contract is shape — this test file's frame, never the messenger or the log — not a
+    // line number that any reformat would move.
+    for (const where of [rows[0]?.[2], rows[1]?.[2]]) expect(where).toMatch(/^test\/sent-log-send\.test\.ts:\d+$/);
+    expect(rows[0]?.[2]).not.toBe(rows[1]?.[2]);
   } finally {
     state.done();
   }
