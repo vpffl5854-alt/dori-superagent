@@ -1,20 +1,20 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { shq } from "./delivery.ts";
-import { bakedVars, prompt, type Deps } from "./harness.ts";
+import { prompt, type Deps } from "./harness.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
 
 /**
- * Renders one prompt for disk: the home stated once as environment text, then the prompt with `{{dori}}` baked as the
- * bare command name (2026-12-10 lead). Every writer of a prompt file goes through here so none of them drifts.
+ * Writes one prompt to disk unchanged. Prompt variables stay unresolved on purpose: `dori` and the home it runs against
+ * are decided when the lead starts, so a file that baked today's home would keep pointing at it after a migrate.
  */
 export function renderPromptFile(d: Deps, name: string): string {
   const dir = join(d.store.root, "prompts");
   mkdirSync(dir, { recursive: true });
-  const src = `이 홈은 DORI_HOME=${d.store.root} 이다. \`dori\` 명령은 이 홈을 쓴다.\n\n${prompt(name, bakedVars(d))}`;
+  const src = prompt(name, {});
   const out = join(dir, name);
   writeFileSync(out, src);
   return out;

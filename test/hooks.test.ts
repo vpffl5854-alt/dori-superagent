@@ -175,14 +175,10 @@ describe("reviewCommand and DORI_PROMPTS_DIR", () => {
     } finally {
       log.mockRestore();
     }
-    // The on-disk prompt bakes the bare command name, so `dori start` resolves wherever the lead runs from, and the
-    // home is stated as one environment line instead (2026-12-10 lead).
-    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe(
-      `이 홈은 DORI_HOME=${d.store.root} 이다. \`dori\` 명령은 이 홈을 쓴다.\n\ncustom lead.md via dori`,
-    );
-    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe(
-      `이 홈은 DORI_HOME=${d.store.root} 이다. \`dori\` 명령은 이 홈을 쓴다.\n\ncustom duty.md via dori`,
-    );
+    // Prompts ship as written: `dori` and the home are decided when the lead starts, not baked into the file (2026-12-10
+    // lead). A file that pinned today's home would keep pointing at it after a migrate.
+    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe("custom lead.md via {{dori}}");
+    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe("custom duty.md via {{dori}}");
     expect(w.calls.length).toBeGreaterThan(0);
   });
 });
