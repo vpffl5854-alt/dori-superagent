@@ -68,14 +68,20 @@ trap 'rm -rf "$work"' EXIT
 rendered=0
 for name in $plists; do
   out="$work/$name"
-  if grep -q "__HOME__" "$HERE/$name"; then
-    sed "s|__HOME__|$store|g" "$HERE/$name" >"$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
+  # Two tokens, two meanings (2026-12-10 review): __HOME__ is the user's home, which the plists use for their repo, bin
+  # and log paths; __STORE__ is the home the tools read their config from (DORI_CONFIG's directory, else DORI_HOME,
+  # else ~/.dori). Rendering one token for both put the repo and logs under ~/.dori.
+  if grep -q "__HOME__\|__STORE__" "$HERE/$name"; then
+    sed -e "s|__STORE__|$store|g" -e "s|__HOME__|$home|g" "$HERE/$name" >"$out" || {
+      echo "install-host: $name failed to render" >&2
+      exit 1
+    }
   else
     cp "$HERE/$name" "$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
   fi
   [ -s "$out" ] || { echo "install-host: $name rendered empty" >&2; exit 1; }
-  if grep -q "__HOME__" "$out"; then
-    echo "install-host: $name still holds __HOME__ after rendering" >&2
+  if grep -q "__HOME__\|__STORE__" "$out"; then
+    echo "install-host: $name still holds __HOME__/__STORE__ after rendering" >&2
     exit 1
   fi
   if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$out" >/dev/null 2>&1; then
@@ -106,15 +112,34 @@ if [ "$MODE" = "check" ]; then
   exit 0
 fi
 
-# Written next to TARGET first and moved in only when every copy landed: a failure halfway through (a full disk, a
-# permission on one file) leaves the installed jobs as they were, not half of them replaced (2026-12-10 review).
+# Written beside TARGET first and swapped in with a backup that is restored if any swap fails: a failure halfway
+# through (a full disk, a permission on one file) leaves the installed jobs as they were, not half replaced (2026-12-10).
 mkdir -p "$TARGET" || exit 1
 stage="$(mktemp -d "$TARGET/.dori-plists.XXXXXX")" || { echo "install-host: no scratch folder in $TARGET" >&2; exit 1; }
-trap 'rm -rf "$work" "$stage"' EXIT
+backup="$stage/backup"
+mkdir -p "$backup" || exit 1
+restore() {
+  for name in $plists; do
+    if [ -f "$backup/$name" ]; then mv "$backup/$name" "$TARGET/$name" 2>/dev/null; fi
+  done
+}
+trap 'restore; rm -rf "$work" "$stage"' EXIT
 for name in $plists; do
   cp "$work/$name" "$stage/$name" || { echo "install-host: could not stage $name" >&2; exit 1; }
 done
+written=""
 for name in $plists; do
-  mv "$stage/$name" "$TARGET/$name" || { echo "install-host: could not write $TARGET/$name" >&2; exit 1; }
+  # The old copy is kept first: if a later swap fails, every file already replaced goes back to what it was.
+  if [ -f "$TARGET/$name" ]; then cp "$TARGET/$name" "$backup/$name" || { echo "install-host: could not back up $name" >&2; exit 1; }; fi
+  if ! mv "$stage/$name" "$TARGET/$name"; then
+    for done_name in $written; do
+      if [ -f "$backup/$done_name" ]; then mv "$backup/$done_name" "$TARGET/$done_name"; else rm -f "$TARGET/$done_name"; fi
+    done
+    echo "install-host: could not write $TARGET/$name; the installed jobs are as they were" >&2
+    exit 1
+  fi
+  written="$written $name"
   echo "PLIST_WROTE $TARGET/$name"
 done
+# Every copy landed: the backups are no longer needed and the EXIT trap has nothing to restore.
+rm -rf "$backup"
