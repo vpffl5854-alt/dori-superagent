@@ -175,10 +175,10 @@ describe("reviewCommand and DORI_PROMPTS_DIR", () => {
     } finally {
       log.mockRestore();
     }
-    // Prompts ship as written: `dori` and the home are decided when the lead starts, not baked into the file (2026-12-10
-    // lead). A file that pinned today's home would keep pointing at it after a migrate.
-    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe("custom lead.md via {{dori}}");
-    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe("custom duty.md via {{dori}}");
+    // `{{dori}}` resolves to the bare command name, so the lead is told to run `dori start` and never a command that does
+    // not exist; the home stays out of the file and reaches the pane as DORI_HOME (2026-12-10 lead).
+    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe("custom lead.md via dori");
+    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe("custom duty.md via dori");
     expect(w.calls.length).toBeGreaterThan(0);
   });
 });

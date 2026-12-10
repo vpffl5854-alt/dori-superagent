@@ -8,13 +8,15 @@ import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
 
 /**
- * Writes one prompt to disk unchanged. Prompt variables stay unresolved on purpose: `dori` and the home it runs against
- * are decided when the lead starts, so a file that baked today's home would keep pointing at it after a migrate.
+ * Writes one prompt to disk. `{{dori}}` resolves to the bare command name, never to this home's
+ * `DORI_HOME=... bun ...` string: a prompt that pinned today's home would keep pointing at it after a migrate, and the
+ * pane carries DORI_HOME itself. Nothing else is filled in - a token without a value stays visible in the file rather
+ * than silently changing what the agent is told (#29 review).
  */
 export function renderPromptFile(d: Deps, name: string): string {
   const dir = join(d.store.root, "prompts");
   mkdirSync(dir, { recursive: true });
-  const src = prompt(name, {});
+  const src = prompt(name, { dori: process.env["DORI_PROMPT_CMD"] ?? "dori" });
   const out = join(dir, name);
   writeFileSync(out, src);
   return out;
