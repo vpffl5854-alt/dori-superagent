@@ -26,9 +26,14 @@ afterEach(() => {
 
 // restartMac's waits are real seconds on the Mac (20 x 500 ms, then 9 x 10 s). The stubs answer instantly, so the waits
 // are not what these cases test: the rig injects a sleep that returns, the same seam launchctl and the app come through.
+// The clock the rig sleeps on: fake milliseconds, so a 90 s kickstart wait is instant and still measured.
+let clock = 0;
 const rigIo = (closeTries = 20): RestartIo => ({
   run: (argv, opts) => run(argv, { ...opts, env: process.env }),
-  sleep: async () => undefined,
+  sleep: async (ms) => {
+    clock += ms;
+  },
+  now: () => clock,
   macWorking: () => false,
   macTabs: () => macTabs(MAC_SPACE),
   macTab: () => macTab(async () => undefined, closeTries),
@@ -129,19 +134,17 @@ test("a 맥손 tab with no serve is closed and reopened on the new code, and the
   expect(m.log().some((a) => a[0] === "pkill")).toBe(false);
 });
 
-// LOW: a tab that survives its close means a second tab would be a second serve on the same queue.
-test("a 맥손 tab that does not close is a failure, and no second tab is opened", async () => {
-  const m = fakeMac({ tabs: 1, closeRemoves: 0 });
-  let stuck: string[];
+// LOW: a tab that survives a few close tries is still reopened (later tries can close it), and the new page answers.
+test("a 맥손 tab that survives its first close tries is still reopened instead of being given up", async () => {
+  const m = fakeMac({ tabs: 1, closeRemoves: 1 });
   try {
-    stuck = await restartAll(cfg, [], rigIo(2));
+    expect(await restartAll(cfg, [], rigIo(3))).toEqual([]);
   } finally {
     m.restorePath();
   }
-  expect(stuck.some((s) => s.startsWith("mac serve (맥손 탭): old 맥손 tab did not close"))).toBe(true);
-  expect(m.read().opened).toBeUndefined();
+  expect(m.read().opened).toBeDefined();
   expect(m.read().tabs).toBe(1);
-  expect(existsSync(join(cfg.stateDir, "mac", "stale"))).toBe(true);
+  expect(existsSync(join(cfg.stateDir, "mac", "stale"))).toBe(false);
 });
 
 test("with the app unreachable the 맥손 check is skipped and said, not counted as a failure", async () => {
