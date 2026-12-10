@@ -12,6 +12,13 @@ const WIN_HIT = "C:\\Us" + "ers\\stranger\\notes.md";
 const HANDLE_HIT = "stranger" + "_91827";
 const TOKEN_HIT = "sk-" + "a1b2c3d4e5f6g7h8i9j0k1l2";
 
+test("two credentials on back-to-back lines are both findings", () => {
+  // The token patterns are tested line by line without the g flag: a global regex would keep lastIndex mid-line and
+  // miss the second one (2026-12-10 review).
+  const two = `first ${TOKEN_HIT}\nsecond ${TOKEN_HIT}`;
+  expect(scanText("x.md", two).length).toBe(2);
+});
+
 test("a home directory that names an account is a finding, on either separator", () => {
   expect(scanText("x.md", `see ${HOME_HIT}`)).toEqual([{ file: "x.md", line: 1, rule: "home" }]);
   expect(scanText("x.md", `see ${WIN_HIT}`)).toEqual([{ file: "x.md", line: 1, rule: "home" }]);

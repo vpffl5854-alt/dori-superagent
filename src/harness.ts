@@ -112,14 +112,18 @@ export const prompt = (name: string, vars: Record<string, string>): string =>
   );
 
 /**
- * The folder Devin's sessions are kept under: `devin.workdir` in this home's config.json, else `~/Desktop/devin`. The
+ * The folder Devin's sessions are kept under: `devin.workdir` in this home's config.json, else the folder ops/host/devin-herdr uses (`~/Desktop/아빠/devin`). The
  * prompt names it as `{{devinWorkdir}}` so `prompts/lead.md` carries no path of its own — a home directory in the
  * repository is somebody's account name, and it is the host's own setting (a public prompt cannot know it).
+ */
+/**
+ * The folder Devin's sessions are kept under: `devin.workdir` in this home's config.json, else the folder this host's
+ * launcher actually uses (`ops/host/devin-herdr`), never a made-up path the owner has no files in (2026-12-10 review).
  */
 export const devinWorkdir = (storeRoot: string): string => {
   const section = configKey(storeRoot, "devin");
   const raw = typeof section === "object" && section !== null ? Reflect.get(section, "workdir") : undefined;
-  const dir = typeof raw === "string" && raw.trim() ? raw.trim() : "~/Desktop/devin";
+  const dir = typeof raw === "string" && raw.trim() ? raw.trim() : "~/Desktop/아빠/devin";
   return dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
 };
 

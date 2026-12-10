@@ -14,21 +14,21 @@ const home = (config?: unknown): string => {
 };
 
 describe("devinWorkdir", () => {
-  test("reads devin.workdir, else ~/Desktop/devin, and expands a leading ~/", () => {
-    expect(devinWorkdir(home())).toBe(join(homedir(), "Desktop/devin"));
+  test("reads devin.workdir, else this host's Devin folder, and expands a leading ~/", () => {
+    expect(devinWorkdir(home())).toBe(join(homedir(), "Desktop/아빠/devin"));
     expect(devinWorkdir(home({ devin: { workdir: "/srv/devin" } }))).toBe("/srv/devin");
     expect(devinWorkdir(home({ devin: { workdir: "~/work/devin" } }))).toBe(join(homedir(), "work/devin"));
   });
 
   test("a blank or non-string value falls back rather than rendering an empty path", () => {
-    expect(devinWorkdir(home({ devin: { workdir: "   " } }))).toBe(join(homedir(), "Desktop/devin"));
-    expect(devinWorkdir(home({ devin: { workdir: 7 } }))).toBe(join(homedir(), "Desktop/devin"));
-    expect(devinWorkdir(home({ devin: "not an object" }))).toBe(join(homedir(), "Desktop/devin"));
+    expect(devinWorkdir(home({ devin: { workdir: "   " } }))).toBe(join(homedir(), "Desktop/아빠/devin"));
+    expect(devinWorkdir(home({ devin: { workdir: 7 } }))).toBe(join(homedir(), "Desktop/아빠/devin"));
+    expect(devinWorkdir(home({ devin: "not an object" }))).toBe(join(homedir(), "Desktop/아빠/devin"));
   });
 
   test("an unreadable config is not a crash: the default stands", () => {
     const root = home();
     writeFileSync(join(root, "config.json"), "{not json");
-    expect(devinWorkdir(root)).toBe(join(homedir(), "Desktop/devin"));
+    expect(devinWorkdir(root)).toBe(join(homedir(), "Desktop/아빠/devin"));
   });
 });
