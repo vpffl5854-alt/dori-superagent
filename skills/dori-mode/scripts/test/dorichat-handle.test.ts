@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handle } from "../src/cli-dorichat.ts";
@@ -97,6 +97,39 @@ const quietly = async (f: () => Promise<unknown>): Promise<{ thrown: unknown; lo
 };
 
 const ORDER = ["answerCallbackQuery", "sendMessage", "editMessageReplyMarkup"];
+
+/**
+ * The HIGH of PR #59's last review: the owner's text must not reach the sent log through the bot's reply. The forward
+ * goes to the harness over its argv (a child process, never a `Telegram` post), the confirmation is a fixed line, and
+ * the password arrives on the web-app path that posts nothing.
+ */
+test("text the owner types reaches no Telegram post, so the log never sees it", async () => {
+  const { stateDir, config } = world();
+  // Its own file, not the shared default a deleted DORI_SENT_LOG would point at (PR #59 review 2).
+  const logPath = join(stateDir, "sent.log");
+  {
+    const calls: Call[] = [];
+    const http: Http = async (req: HttpRequest) => {
+      const method = req.url.split("/").pop() ?? "";
+      calls.push({ method, params: JSON.parse(String(req.body ?? "{}")) as Record<string, unknown> });
+      return ok({ message_id: 21 });
+    };
+    const tg = new Telegram(http, fakeClock(0), "token", undefined, logPath);
+    const r = await handle(config, tg, cfg, {
+      update_id: 3,
+      message: { chat: { id: 1 }, from: { id: 1 }, text: "서버 api_token: hunter2 이거 맞아?" },
+    });
+    expect(r).toBeUndefined();
+    // PR #59 review 3 (LOW): the leak vector itself — exactly one post, and none of them carries the owner's text.
+    expect(calls.map((c) => c.method)).toEqual(["sendMessage"]);
+    expect(calls.filter((c) => JSON.stringify(c.params).includes("hunter2"))).toEqual([]);
+    expect(calls[0]?.params["text"]).toBe("리드에게 넘겼어요");
+    const log = readFileSync(logPath, "utf8");
+    expect(log).toContain("리드에게 넘겼어요");
+    expect(log).not.toContain("hunter2");
+    expect(log).not.toContain("api_token");
+  }
+});
 
 test("a decided fix answers the owner before its buttons are cleared, through the real Telegram client", async () => {
   const { config } = world();

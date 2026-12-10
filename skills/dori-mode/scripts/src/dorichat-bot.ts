@@ -2,6 +2,7 @@
 import { readSecretPath } from "../../../../src/vault.ts";
 import type { DoriConfig } from "./config.ts";
 import { fetchHttp } from "./messenger/http.ts";
+import { sentLogFor } from "./messenger/sent-log.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { realClock } from "./run.ts";
 
@@ -24,5 +25,5 @@ export const dorichatBot = (config: DoriConfig): { tg: Telegram; cfg: DorichatCo
   const cfg = cfgOf(config);
   const token = tokenOf(cfg);
   if (!token || !cfg.tokenFile) return undefined;
-  return { tg: new Telegram(fetchHttp, realClock, token), cfg };
+  return { tg: new Telegram(fetchHttp, realClock, token, undefined, sentLogFor(config)), cfg };
 };
