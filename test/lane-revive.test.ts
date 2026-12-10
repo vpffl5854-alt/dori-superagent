@@ -80,9 +80,10 @@ test("a pane left as a bare shell is revived with its lane's own session file", 
   expect(b.sent()[0]).toContain("--session");
 });
 
-test("a pane running a wrapped command is not typed into, even when its foreground is a shell", () => {
+test("a pane running a live omo or a wrapped command is not typed into, even when its foreground is a shell", () => {
   // 2026-12-07: `sh -c "… devin …"` reports name=bash, and the caller runs every 5 minutes, so one mis-send became five
-  // "resume" prompts typed into a Devin pane.
+  // "resume" prompts typed into a Devin pane. A live omo reports name=omo or the interpreter it runs under; neither is
+  // a shell that would take the typed line, so those are skipped too (see the table below).
   const b = box([
     { key: "devin", fg: { name: "bash", argv: ["bash", "-c", "cd /x && exec devin run"] } },
     { key: "omo", fg: { name: "omo", argv: ["omo", "--session", "a.jsonl"] } },
