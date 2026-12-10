@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { formatInbound } from "../skills/dori-mode/scripts/src/messenger/discord-message.ts";
 
 const bridge = readFileSync(join(import.meta.dir, "..", "ops", "host", "슈퍼도리-디코브리지"), "utf8");
 
@@ -41,6 +42,19 @@ const matches = (l: string): boolean => {
 };
 
 describe("bridge inbound filter", () => {
+  test("the arm matches a line the receiver itself formats", () => {
+    // Built by formatInbound, not by hand: a hand-made line is exactly how this fixture came to disagree with the
+    // receiver in the first place (2026-12-10 review).
+    // formatInbound returns the line itself; the log puts a timestamp in front of it, which is what the arm steps over.
+    const real = `[2026-12-10T21:03:11Z] ${formatInbound({ source: "guild-1", channel: "channel-1", guild: "g", messageId: "123", author: OWNER, text: "리드 이거 봐" })}`;
+    expect(matches(real)).toBe(true);
+    expect(matches(real.replace("리드", "잡담"))).toBe(false);
+  });
+
+  test("an empty owner is refused, never matched against everyone", () => {
+    const text = bridge.slice(bridge.indexOf('if [ -z "$OWNER" ]'), bridge.indexOf("mkdir -p"));
+    expect(text).toContain("exit 1");
+  });
   test("a timestamped owner line asking the lead reaches the lead", () => {
     expect(matches(line(OWNER, "리드 이거 봐"))).toBe(true);
   });
