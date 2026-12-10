@@ -32,7 +32,7 @@ describe("dori up", () => {
     ];
     expect(w.calls.map((c) => [c.cmd, ...c.argv])).toEqual(
       [
-        ["workspace", "create", "--label", "dori", "--cwd", "/w", "--no-focus"],
+        ["workspace", "create", "--label", "dori", "--cwd", "/w", "--env", `DORI_HOME=${root}`, "--no-focus"],
         ["pane", "run", "w1:p2", prompt("lead.md")],
         [
           "tab",
