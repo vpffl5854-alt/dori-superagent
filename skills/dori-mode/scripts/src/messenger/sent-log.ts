@@ -51,7 +51,10 @@ const NAMED_SECRET =
 const WORD_SECRET =
   /((?:^|[\s"'`([])(?:token|secret|password|passwd|비밀번호|비번|암호|mtoken|otp|otp\s*코드)\s*(?:is|was|=|:|은|는|이|가)?\s*)(\S[^\n]*)/gim;
 
-/** The word after a secret word is the secret when it is not Korean prose: `창이`, `가나다는` are words, `가나다` may not be. */
+/** `api_token: 123456789:AAF…` — the name's own value rule stops at the token's colon, so the token is caught here. */
+const AFTER_SECRET_NAME =
+  /(\b[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*\s*[=:]\s*)\d{5,}:[A-Za-z0-9_-]{20,}\b/gim;
+
 const isSecretWord = (w: string): boolean => {
   if (!w || w.includes("«")) return false;
   const stem = w.replace(HANGUL_PARTICLE_END, "");
@@ -59,7 +62,7 @@ const isSecretWord = (w: string): boolean => {
   return stem.length >= 2 && !PROSE.has(w) && !PROSE.has(stem) && !STEM_PROSE.some((p) => stem.endsWith(p));
 };
 
-/** Shape masks first (tokens, hex), then the word-led one, so `token=hunter2` masks once and is not masked again. */
+/** Values are masked on the word before them too, and a mask that still carries a token shape is masked again. */
 export const maskSecrets = (text: string): string =>
   text
     .replace(BOT_TOKEN, MASK)
@@ -74,7 +77,8 @@ export const maskSecrets = (text: string): string =>
           ? (/^[가-힣]+/.exec(first)?.[0] ?? first)
           : first;
       return isSecretWord(head) ? `${prefix}${MASK}${rest.slice(head.length)}` : `${prefix}${rest}`;
-    });
+    })
+    .replace(AFTER_SECRET_NAME, (_m, prefix: string) => `${prefix}${MASK}`);
 
 /** One field of a log line: secrets masked (named and word-led, on the flattened line), tabs and newlines folded. */
 export const logField = (value: unknown, max: number): string => {
@@ -124,21 +128,31 @@ const rotate = (path: string): void => {
  */
 const appendPrivate = (path: string, line: string): void => {
   const dir = dirname(path);
+  const ours = !existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    const d = openSync(dir, "r");
+  const quiet = (fn: () => void): void => {
     try {
-      fchmodSync(d, 0o700);
-    } finally {
-      closeSync(d);
-    }
-  } catch {}
+      fn();
+    } catch {}
+  };
+  if (ours) quiet(() => withHandle(dir, "r", (d) => fchmodSync(d, 0o700)));
   const created = !existsSync(path);
-  const fd = openSync(path, created ? "wx" : "a", 0o600);
+  withHandle(
+    path,
+    created ? "wx" : "a",
+    (fd) => {
+      fchmodSync(fd, 0o600);
+      writeSync(fd, `${line}\n`);
+      fsyncSync(fd);
+    },
+    0o600,
+  );
+};
+
+const withHandle = <T>(p: string, flag: string, fn: (fd: number) => T, mode?: number): T => {
+  const fd = mode === undefined ? openSync(p, flag) : openSync(p, flag, mode);
   try {
-    fchmodSync(fd, 0o600);
-    writeSync(fd, `${line}\n`);
-    fsyncSync(fd);
+    return fn(fd);
   } finally {
     closeSync(fd);
   }

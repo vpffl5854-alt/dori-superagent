@@ -78,22 +78,43 @@ test("a Korean or multi-word value after a secret name is masked whole, up to th
   expect(logField("token=hunter2 user=bob", 2000)).toBe("token=«가림» user=bob");
 });
 
-test("the log belongs to no one else: a 0700 folder and a 0600 file, even when the file was world-readable", () => {
+test("the log belongs to no one else: a 0600 file even when it was world-readable, and a 0700 folder it makes", () => {
   const state = withState();
   try {
-    const dir = join(state.dir, "logs");
-    mkdirSync(dir, { mode: 0o755 });
-    const path = join(dir, "dorichat-sent.log");
+    const path = join(state.dir, "fresh", "logs", "dorichat-sent.log");
+    mkdirSync(join(state.dir, "fresh", "logs"), { recursive: true, mode: 0o755 });
+    chmodSync(join(state.dir, "fresh", "logs"), 0o755);
     writeFileSync(path, "earlier\n", { mode: 0o644 });
-    chmodSync(dir, 0o755);
     chmodSync(path, 0o644);
     recordSent({ chat: 1, text: "sent after the mode fix" }, path);
     expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(2);
+    const made = join(state.dir, "made", "logs", "dorichat-sent.log");
+    recordSent({ chat: 1, text: "first in a new folder" }, made);
+    expect(statSync(join(state.dir, "made", "logs")).mode & 0o777).toBe(0o700);
+    expect(statSync(made).mode & 0o777).toBe(0o600);
   } finally {
     state.done();
   }
+});
+
+test("a logs folder that already existed keeps its mode: only a folder this write creates is forced to 0700", () => {
+  const state = withState();
+  try {
+    const dir = join(state.dir, "shared-logs");
+    mkdirSync(dir, { mode: 0o755 });
+    chmodSync(dir, 0o755);
+    const path = join(dir, "dorichat-sent.log");
+    recordSent({ chat: 1, text: "hello" }, path);
+    expect(statSync(dir).mode & 0o777).toBe(0o755);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  } finally {
+    state.done();
+  }
+});
+
+test("a bot token after a secret name is masked whole, not just up to its colon", () => {
+  expect(logField("api_token: 123456789:AAF-abcdefghijklmnopqrstu", 2000)).toBe("api_token: «가림»");
 });
 
 test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0600 again", () => {

@@ -23,6 +23,7 @@ test("send telegram refuses a --thread or --edit that is not a message id before
           `DORI_STATE_DIR=${state.dir}`,
           "DORI_TELEGRAM_TOKEN=123:not-a-real-token",
           `DORI_TEST_FETCH_LOG=${log}`,
+          `DORI_SENT_LOG=${join(state.dir, "sent.log")}`,
           process.execPath,
           "--preload",
           recorder,
