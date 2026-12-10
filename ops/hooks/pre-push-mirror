@@ -37,8 +37,15 @@ if [ "${1:-}" = "--path-is-not-a-push" ]; then
   exit 0
 fi
 if [ -z "$body_src" ]; then
+  # A body at HEAD but not in the working tree is a checkout somebody moved under this push (another lane checking out an
+  # older branch, a stash): running that blob is the 2026-12-07 hole, so it is refused instead of passed unguarded.
+  if [ -n "$checkout" ] && git -C "$checkout" cat-file -e HEAD:ops/hooks/pre-push 2>/dev/null; then
+    echo "PREPUSH_BODY_MISSING: ${checkout} has ops/hooks/pre-push at HEAD but not in its working tree; refusing the push." >&2
+    echo " Restore the file (git restore ops/hooks/pre-push) and push again; a checkout on another branch is not a guard." >&2
+    exit 1
+  fi
   echo "pre-push: no ops/hooks/pre-push in the working tree of ${checkout:-this checkout}; nothing guards this push." >&2
-  echo " A checkout older than the guard keeps its pushes and says so: pull it, or re-run ops/hooks/install-hooks." >&2
+  echo " A repository that does not ship the guard keeps its pushes and says so." >&2
   exit 0
 fi
 # A foreign GIT_DIR would make mktemp create the work dir outside this checkout; it is unset for this command only.
@@ -56,9 +63,8 @@ cp "$body_src" "$body" || {
 # The body is read as a program, never sourced over this file's variables: a subshell starts empty and gets only these.
 # Its stdin is a copy of the push's, so a body may read git's ref-update list. A body that exits 1 refuses the push.
 # Bash runs it, and only bash: the guards in the tree are bash (pre-push here is), so there is no other interpreter to pick.
-# A hook run from a script gets git's arguments as its own from the first; in an interactive shell they sit where a
-# script keeps its name, so a body is given them the way git meant: the pushed remote, then the URL.
-[ $# -gt 0 ] && [ -t 0 ] && shift
+# git runs a hook with the pushed remote and URL as its first two arguments; they are passed on whatever stdin is (a
+# terminal or git's ref list). Shifting on a TTY took the remote away from a hand-typed push (2026-12-10 review).
 "${CBASH:-/bin/bash}" "$body" "$@"
 # Not exec: replacing this shell skips the EXIT trap above, and the work dir outlives the push. Its status is the body's.
 status=$?

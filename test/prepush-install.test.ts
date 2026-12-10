@@ -231,6 +231,34 @@ test("the push's stdin, git's ref-update list, reaches the body unchanged", () =
   expect([r.exitCode, readFileSync(seen, "utf8")]).toEqual([0, refs]);
 });
 
+test("a body at HEAD but not in the working tree is refused, not pushed unguarded", () => {
+  // 2026-12-10 (lead's rule): the shim never runs HEAD's blob (that is the 2026-12-07 hole), but a checkout whose file
+  // was moved out from under the push is refused loudly instead of passing as unguarded.
+  const repo = checkout({ write: { "ops/hooks/pre-push": "#!/bin/bash\nexit 0\n" } });
+  install(repo);
+  rmSync(join(repo, "ops/hooks/pre-push"));
+  const run = Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
+    cwd: repo,
+    env: gitEnv,
+  });
+  expect([run.exitCode, run.stderr.toString().includes("PREPUSH_BODY_MISSING")]).toEqual([1, true]);
+});
+
+test("the body is handed git's arguments (the pushed remote first) whatever stdin is", () => {
+  // git runs a hook as pre-push <remote> <url>; a shim that shifts the first argument on a TTY takes the remote away.
+  const seen = join(mkdtempSync(join(tmpdir(), "dori-shim-args-")), "args.txt");
+  roots.push(dirname(seen));
+  const body = '#!/bin/bash\nprintf \'%s|%s\\n\' "$1" "$2" >\'' + seen + "'\n";
+  const repo = checkout({ write: { "ops/hooks/pre-push": body } });
+  install(repo);
+  const r = Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
+    cwd: repo,
+    env: gitEnv,
+    stdin: "inherit",
+  });
+  expect([r.exitCode, readFileSync(seen, "utf8").trim()]).toEqual([0, "origin|https://example.invalid/r.git"]);
+});
+
 test("a checkout whose HEAD has no body still gets the shim, which keeps its pushes and says why", () => {
   // A checkout older than the guard (no ops/hooks/pre-push at HEAD) is not a failure: the shim it gets explains
   // itself, so its pushes go through unguarded instead of stopping with a stack of bash errors. It is not an install

@@ -105,37 +105,42 @@ test("a shell already running a command by name is skipped too", () => {
 // The idle rule read out of the script itself, so the table below and the pane loop cannot disagree.
 const py = /<<'PY'\n([\s\S]*?)\nPY/.exec(readFileSync(script, "utf8"))?.[1] ?? "";
 const ruleStart = py.indexOf("def idle_args");
-const ruleEnd = py.indexOf("\n    return True\n", ruleStart) + "\n    return True\n".length;
-const preamble = py.slice(0, ruleStart);
+const ruleEnd = py.indexOf("\n\n", ruleStart) + 2;
+const preamble = ["import sys", py.slice(0, ruleStart)].join("\n");
 const rule = py.slice(ruleStart, ruleEnd);
 const idle = (name: string, argv: readonly string[]): boolean =>
   Bun.spawnSync(["python3", "-c", `${preamble}${rule}\nprint(idle_args(sys.argv[2:], sys.argv[1]))`, name, ...argv])
-    .stdout
-    .toString()
+    .stdout.toString()
     .trim() === "True";
 
-test("a shell's own arguments decide idle; a command flag or a lone word is never idle", () => {
-  // A command flag ends at a command (`sh -c "ls"`, `bash -lc "pnpm dev"`) even with no omo/devin in its text; a lone
-  // word is a script (`bash launch.sh`), and a login name after -l is still a prompt.
+test("idle is a prompt with no arguments or a lone dash; every other argument is refused", () => {
+  // The lead's pinned rule (2026-12-10): \`bash -l\` already consumed its input, so only no argv and a lone "-" are a prompt.
   const cases: [string, string[], boolean][] = [
     ["bash", [], true],
-    ["bash", ["-l", "-zsh"], true],
-    ["bash", ["-i"], true],
     ["bash", ["-"], true],
-    ["bash", ["--login"], true],
-    ["bash", ["--noprofile"], true],
+    ["bash", ["-l"], false],
     ["bash", ["launch.sh"], false],
     ["bash", ["_launch_"], false],
     ["sh", ["-c", "ls"], false],
     ["zsh", ["-ic", "ls"], false],
     ["bash", ["-lc", "pnpm dev"], false],
+    ["bash", ["--noprofile"], false],
     ["pwsh", [], true],
-    ["pwsh", ["-NoLogo"], true],
     ["pwsh", ["-c", "Get-Date"], false],
     ["powershell", ["-Command", "x"], false],
-    ["pwsh", ["-ec", "x"], false],
   ];
-  for (const [name, argv, want] of cases) expect([name, argv.join(" "), idle(name, argv)]).toEqual([name, argv.join(" "), want]);
+  for (const [name, argv, want] of cases)
+    expect([name, argv.join(" "), idle(name, argv)]).toEqual([name, argv.join(" "), want]);
+});
+
+test("a live omo pane (a bun argv) is skipped, and a busybox shell is read by its applet", () => {
+  const s = box([
+    { key: "live", fg: { name: "bun", argv: ["bun", "/h/omo", "--model", "m", "--session", "a.jsonl"] } },
+    { key: "bb", fg: { name: "busybox", argv: ["busybox", "sh"] } },
+  ]);
+  const out = s.run().stdout.toString();
+  expect(out.includes("LANE_REVIVE_SKIP live")).toBe(true);
+  expect(out.includes("LANE_REVIVED bb")).toBe(true);
 });
 
 test("a working lane with no session file is skipped and named", () => {
