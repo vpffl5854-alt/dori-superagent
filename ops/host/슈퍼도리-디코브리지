@@ -94,7 +94,7 @@ while :; do
       case "$line" in
         # The receiver logs `[ts] INBOUND <id> ...`, so the timestamp comes first and the match has to step over it; an arm
         # anchored on INBOUND at position zero matched nothing and the lead received no message at all (2026-12-10 review).
-        *" INBOUND "*" [수신 | $OWNER]"*"리드"*) send_line "$line" ;;
+        *" INBOUND "*"[수신 | $OWNER]"*"리드"*) send_line "$line" ;;
       esac
     done <<< "$chunk"
   fi
