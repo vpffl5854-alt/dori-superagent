@@ -25,7 +25,7 @@ import { run } from "./run.ts";
 
 type Learned = Record<string, MacTask>;
 const loginHelpers = { activate: safariToFront, frontApp: frontBundle, click: handClick };
-const learnedPath = (config: DoriConfig): string => macDir(config, "learned.json");
+const learnedPath = (config: DoriConfig) => macDir(config, "learned.json");
 const readLearned = (config: DoriConfig): Learned =>
   existsSync(learnedPath(config)) ? (JSON.parse(readFileSync(learnedPath(config), "utf8")) as Learned) : {};
 /** The same request in other spacing or punctuation is the same request. */
@@ -35,7 +35,6 @@ export const goalKey = (goal: string): string =>
     .replace(/[\s.,!?~]+/g, "")
     .toLowerCase();
 
-/** Opens an app in the background; a Korean name ("계산기") is found through Spotlight's localized names. */
 /** The name the Mac shows for an app (its display name, "TextEdit" -> "텍스트 편집기"); the name itself otherwise. */
 export const shownAppName = async (app: string): Promise<string> => {
   const q = (field: string) =>
@@ -189,7 +188,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
 
 export const goalReport = (goal: string, g: GoalResult & { replayed: boolean }): string =>
   [
-    `${g.ok ? "맥 작업 끝" : g.held ? "맥 작업 승인 대기" : "맥 작업 실패"}: ${goal}`,
+    `${g.ok ? "맥 작업 끝" : g.held ? "맥 작업 승인 대기" : g.intent?.missing.length ? "맥 작업 되묻기" : "맥 작업 실패"}: ${goal}`,
     g.text,
     ...(g.history.length ? ["한 일:", ...g.history.map((h, i) => `${i + 1}. ${h.act} → ${h.result}`)] : []),
     g.replayed ? "모델: 안 씀 (배운 순서)" : `모델: ${g.tiers.join(" → ") || "-"}`,
@@ -238,6 +237,7 @@ export const doAndReport = async (
     held: g.held,
     text: g.text,
     turns: g.history,
+    ...(g.intent ? { intent: g.intent } : {}),
   });
   console.log(`MAC_DO ${id} ok=${g.ok} tiers=${g.tiers.join(">") || "recipe"}\n${text}`);
   if (bot && chatId) {

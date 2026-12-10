@@ -24,9 +24,6 @@ export type Act =
 
 /** One answer: the action, what the model made of the last step, and a rewritten plan when it changed its mind. */
 export type Decision = { readonly act: Act; readonly reflect?: string; readonly plan?: readonly string[] };
-export type Plan =
-  | { readonly feasible: true; readonly milestones: readonly string[] }
-  | { readonly feasible: false; readonly reason: string };
 
 export type Tier = "deepseek" | "sonnet";
 export type Turn = { readonly act: string; readonly result: string };
@@ -72,21 +69,6 @@ export const macGoal = (text: string): string | undefined => {
   const g = m?.[1]?.trim();
   return g && g.length >= 2 ? g : undefined;
 };
-
-export const planPrompt = (goal: string, apps: readonly string[]): string =>
-  [
-    "You will operate the owner's Mac in the background. Before anything is touched, decide two things.",
-    `Goal (Korean): ${goal}`,
-    `Open apps: ${apps.join(", ") || "(none)"}. Any installed Mac app can be opened by name.`,
-    "",
-    "1. Can this be done with Mac apps, the menu bar, keys, the mouse or websites in the owner's Safari (his saved Apple",
-    "   Passwords fill a site's login: web login)? If it needs",
-    "   something the Mac does not have, or makes no sense, it is not feasible. Saying no is better than faking it.",
-    "2. If feasible: 2-6 milestones, each a STATE the screen should be in (not a click). Korean.",
-    "Answer with ONE JSON object and nothing else:",
-    '{"feasible":true,"milestones":["계산기가 열려 있다","계산기 화면에 42가 보인다"]}',
-    '{"feasible":false,"reason":"<Korean: why not>"}',
-  ].join("\n");
 
 const appSection = (app: string | undefined, snapshot: string, learned: readonly string[]): string =>
   app
@@ -160,7 +142,7 @@ const strs = (v: unknown): string[] | undefined =>
   Array.isArray(v) && v.length > 0 && v.every(str) ? v.map((x) => (x as string).trim()) : undefined;
 
 /** The first JSON object in a model's answer. */
-const firstObject = (answer: string): Record<string, unknown> | undefined => {
+export const firstObject = (answer: string): Record<string, unknown> | undefined => {
   const start = answer.indexOf("{");
   const end = answer.lastIndexOf("}");
   if (start < 0 || end <= start) return undefined;
@@ -170,13 +152,6 @@ const firstObject = (answer: string): Record<string, unknown> | undefined => {
   } catch {
     return undefined;
   }
-};
-
-export const parsePlan = (answer: string): Plan | undefined => {
-  const o = firstObject(answer);
-  if (o?.["feasible"] === false && str(o["reason"])) return { feasible: false, reason: o["reason"].trim() };
-  const milestones = strs(o?.["milestones"]);
-  return o?.["feasible"] === true && milestones ? { feasible: true, milestones } : undefined;
 };
 
 /** The action in a model's answer; an unknown action or a missing field is no action. */
