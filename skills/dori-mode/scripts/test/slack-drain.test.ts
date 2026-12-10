@@ -10,8 +10,9 @@ import { runSlackInbound } from "../src/cli-slack.ts";
 import type { Http, HttpRequest } from "../src/messenger/http.ts";
 import { ownerFrom } from "../src/messenger/slack-identity.ts";
 import type { ThreadLedger } from "../src/messenger/thread-ledger.ts";
+import { ThreadLedger as Ledger } from "../src/messenger/thread-ledger.ts";
 import type { ChosenRuntimes } from "../src/run.ts";
-import { Ledger, config, noRunner, ok, paneSession, withState } from "./slack-drain-rig.ts";
+import { config, noRunner, ok, paneSession, withState } from "./slack-drain-rig.ts";
 
 /** A pane that takes the message but never writes an answer, so its pending entry stays. */
 const silentPane = {

@@ -14,8 +14,6 @@ import { thisBootAtMs } from "../src/messenger/session-log.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import type { ThreadLedger } from "../src/messenger/thread-ledger.ts";
 import { ThreadLedger as Ledger } from "../src/messenger/thread-ledger.ts";
-
-export { Ledger };
 import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
 
 export const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
