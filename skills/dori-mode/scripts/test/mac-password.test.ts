@@ -170,6 +170,9 @@ test("the helper is told which sheet window by its first line, and acts on that 
   const src = await Bun.file(join(import.meta.dir, "..", "helpers", "mac-pw-type.swift")).text();
   expect(src).toContain('"--window-text"');
   expect(src.indexOf("focus-other-window")).toBeLessThan(src.indexOf("readDataToEndOfFile"));
+  // The focus moves to that sheet only after a minute of the owner leaving the Mac alone.
+  expect(src.indexOf("owner-active")).toBeLessThan(src.indexOf("kAXRaiseAction"));
+  expect(src).toContain("if idle < 60");
   expect(src.indexOf("no-window")).toBeLessThan(src.indexOf('args.contains("--cancel")'));
   expect(src).toContain("sheetWin.map { [$0] } ?? windows");
   const ts = await Bun.file(join(import.meta.dir, "..", "src", "mac-password.ts")).text();

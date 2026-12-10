@@ -217,7 +217,7 @@ export const waitPassword = async (
     if (code === 2) {
       await offer(
         await snapshotText(engine, w.id),
-        "암호 창에서 암호 칸이 선택돼 있지 않거나 누를 버튼이 없어서 넣지 않았어요. 다시 눌러 주세요.",
+        "암호 칸이 선택돼 있지 않거나, 누를 버튼이 없거나, 맥을 지금 쓰고 계셔서(1분 안에 만짐) 넣지 않았어요. 다시 눌러 주세요.",
       );
       continue;
     }
