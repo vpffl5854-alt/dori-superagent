@@ -22,7 +22,13 @@
 # root it installs into (DORI_PREPUSH_REPO) and the hooks dir it wrote (DORI_PREPUSH_INSTALLED_AT), so that check also
 # works for a core.hooksPath whose dir no 'git rev-parse' names.
 here="${DORI_PREPUSH_INSTALLED_AT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# The checkout the pushed repo lives in, never the caller's: `git -C <lane> push` runs this hook from the lane's git dir
+# while --show-toplevel would answer whatever repo the caller stands in, so the guard would read a foreign checkout and
+# see no review at all (2026-12-10 review).
 checkout="${DORI_PREPUSH_REPO:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+if [ -z "${DORI_PREPUSH_REPO:-}" ] && [ -n "${GIT_DIR:-}" ]; then
+  checkout="$(cd "${GIT_DIR}/.." 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null || printf '%s' "$checkout")"
+fi
 body_src=""
 if [ -n "$checkout" ] && [ -e "$checkout/.git" ]; then
   # The working-tree file, not `git show HEAD:...`: see the header. `-f` also refuses a directory or a socket there.
