@@ -169,7 +169,8 @@ test("a home a plist cannot carry is refused instead of written", () => {
   try {
     const r = run(join(b.home, "a&b"), "--dir", b.out);
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain("a plist cannot carry");
+    // One message for both values: a path with a character that would break the sed substitution or the XML.
+    expect(r.stderr.toString()).toContain("plain characters");
     expect(readdirSync(b.out)).toEqual([]);
   } finally {
     after(roots);

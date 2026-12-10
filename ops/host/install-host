@@ -37,19 +37,19 @@ done
 
 home="${HOME:-}"
 [ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
-# The home the host jobs read: DORI_CONFIG's directory, else DORI_HOME, else ~/.dori-superagent — the home these plists
-# already set as their WorkingDirectory and that ops/host/discord-chat-lane pins, so a default run writes the config the
-# jobs actually load (#29 review, HIGH: ~/.dori is the Bun CLI's fallback, not the host jobs').
+# The home the host jobs read: DORI_CONFIG's directory, else DORI_HOME, else the legacy ~/.dori-superagent these
+# plists already set as their WorkingDirectory and that ops/host/discord-chat-lane pins (#29 review).
 config="${DORI_CONFIG:-${DORI_HOME:-$HOME/.dori-superagent}/config.json}"
 store="$(dirname -- "$config")"
-# Only characters XML text nodes cannot carry are refused: a quote or an apostrophe in a home renders fine.
+# One check for both values, because both are substituted into the plists by `sed`: only an absolute path of plain
+# characters may go there. `|`, `\`, `&`, quotes, whitespace and newlines all break the s||| substitution or the XML.
+case "$home$store" in
+  *[!A-Za-z0-9/._+-]*)
+    echo "install-host: HOME/DORI_HOME/DORI_CONFIG must be absolute paths of plain characters: $home $store" >&2
+    exit 1
+    ;;
+esac
 for carried in "$home" "$store"; do
-  case "$carried" in
-    *"&"* | *"<"* | *">"*)
-      echo "install-host: the home contains a character a plist cannot carry: $carried" >&2
-      exit 1
-      ;;
-  esac
   case "$carried" in
     /*) ;;
     *)
@@ -58,6 +58,9 @@ for carried in "$home" "$store"; do
       ;;
   esac
 done
+# `grep -e` twice, not `grep "a\|b"`: `\|` is a GNU extension, and BSD grep (the macOS default) reads it as a literal,
+# so every template would take the copy branch and install with its tokens raw (#29 review).
+has_tokens() { grep -q -e "__HOME__" -e "__STORE__" "$1"; }
 # The renderer is required; without it a template's tokens would be copied through and read as an empty file later.
 command -v sed >/dev/null 2>&1 || { echo "install-host: sed is required to render the templates" >&2; exit 1; }
 
@@ -75,7 +78,7 @@ for name in $plists; do
   # Two tokens, two meanings (2026-12-10 review): __HOME__ is the user's home, which the plists use for their repo, bin
   # and log paths; __STORE__ is the home the tools read their config from (DORI_CONFIG's directory, else DORI_HOME,
   # else ~/.dori). Rendering one token for both put the repo and logs under ~/.dori.
-  if grep -q "__HOME__\|__STORE__" "$HERE/$name"; then
+  if has_tokens "$HERE/$name"; then
     sed -e "s|__STORE__|$store|g" -e "s|__HOME__|$home|g" "$HERE/$name" >"$out" || {
       echo "install-host: $name failed to render" >&2
       exit 1
@@ -84,7 +87,7 @@ for name in $plists; do
     cp "$HERE/$name" "$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
   fi
   [ -s "$out" ] || { echo "install-host: $name rendered empty" >&2; exit 1; }
-  if grep -q "__HOME__\|__STORE__" "$out"; then
+  if has_tokens "$out"; then
     echo "install-host: $name still holds __HOME__/__STORE__ after rendering" >&2
     exit 1
   fi
