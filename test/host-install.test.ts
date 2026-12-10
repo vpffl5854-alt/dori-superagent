@@ -101,21 +101,35 @@ test("--check names an uninstalled plist as missing, not as a pass", () => {
   }
 });
 
-test("a failed write leaves every installed copy as it was, not half of them replaced", () => {
-  // The copies are staged beside TARGET and moved in only after all of them landed (2026-12-10 review).
+test("a swap that fails after two files restores the first two", () => {
+  // Restore is only observable when the installed copy differs from the new render, which is exactly the re-install case:
+  // an older copy is on disk and the new template replaces it. A stub that fails during staging never reaches the trap,
+  // and untouched files make it a no-op, so both of those versions of this test proved nothing (2026-12-10 review).
   const b = box();
+  expect(run(b.home).exitCode).toBe(0);
+  const names = templateNames();
+  expect(names.length).toBeGreaterThanOrEqual(3);
+  for (const n of names) writeFileSync(join(b.agents, n), `installed ${n}\n`);
+  const before = new Map(names.map((n) => [n, `installed ${n}\n`]));
+
   const fake = join(b.home, "bin");
   mkdirSync(fake, { recursive: true });
-  // A cp that always fails stands in for a full disk or a permission error.
-  writeFileSync(join(fake, "cp"), "#!/bin/sh\nexit 1\n");
-  chmodSync(join(fake, "cp"), 0o755);
+  const counter = join(b.home, "swap-count");
+  // Only forward swaps count: restore's own moves come from backup/ and must always succeed.
+  writeFileSync(
+    join(fake, "mv"),
+    `#!/bin/sh\ncase "$1" in */.dori-plists.*/backup/*) ;; */.dori-plists.*/*) n=$(( $(cat '${counter}' 2>/dev/null || echo 0) + 1 )); echo $n >'${counter}'; [ "$n" -lt 3 ] || exit 1;; esac\nexec /bin/mv "$@"\n`,
+  );
+  chmodSync(join(fake, "mv"), 0o755);
   try {
-    const before = readdirSync(b.agents).sort();
-    const r = Bun.spawnSync(["/bin/bash", script, ...[]], {
+    const r = Bun.spawnSync(["/bin/bash", script], {
       env: { ...boxEnv(b.home), PATH: `${fake}:${process.env["PATH"] ?? ""}` },
     });
-    expect(r.exitCode).not.toBe(0);
-    expect(readdirSync(b.agents).sort()).toEqual(before);
+    expect(r.exitCode).toBe(1);
+    // (a) the two files that were swapped are back to the copy that was installed before this run, byte for byte.
+    for (const n of names.slice(0, 2)) expect(readFileSync(join(b.agents, n), "utf8")).toBe(before.get(n)!);
+    // (b) from the third on nothing was touched.
+    for (const n of names.slice(2)) expect(readFileSync(join(b.agents, n), "utf8")).toBe(before.get(n)!);
   } finally {
     after(roots);
   }
