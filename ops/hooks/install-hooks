@@ -60,9 +60,10 @@ for root in "${roots[@]}"; do
 
   cp "$here/pre-push-mirror" "$dest"
   chmod +x "$dest"
-  # The shim reads the body from $root's HEAD, not from $here: the installer may be running from another clone or a
-  # worktree. A shim that cannot resolve a body there is still written, since it keeps that checkout's pushes and says
-  # why, but it is not installed: the root is reported as unresolved, out of "installed" and out of the failure count.
+  # The shim reads the body from $root's working tree, not from this checkout: the installer may be running from another
+  # clone or a worktree, and the working tree is what the pusher can see. A shim that cannot resolve a body there is still
+  # written, since it keeps that checkout's pushes and says why, but it is not installed: the root is reported as
+  # unresolved, out of "installed" and out of the failure count.
   if [ "$(DORI_PREPUSH_REPO="$root" DORI_PREPUSH_INSTALLED_AT="$dest_dir" "${BASH:-bash}" "$dest" --path-is-not-a-push </dev/null 2>/dev/null)" = "ran guard" ]; then
     echo "install-hooks: wrote $dest"
     continue

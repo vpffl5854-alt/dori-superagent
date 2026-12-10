@@ -103,7 +103,8 @@ running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
         # (review o/r#20 --help and review --help o/r#20 both print usage and start no review). A single-dash -help is
         # not the CLI help but a value or a positional, so it must not let a running review push through.
         for (k = i + 1; k <= NF; k++) {
-          if ($k == "--help") { usage = 1; break }
+          if (k > j && ($k == "--help" || $k ~ /^--help=/)) { usage = 1; break }
+          if (k < j && $k == "--help") { usage = 1; break }
         }
         if (usage) continue
         at = 0

@@ -46,6 +46,12 @@ describe("--help on a review line", () => {
     // `--help=yes` passes a value, so the review after it starts and the push is blocked.
     expect(guard(" 4242  00:03  bun ./bin/dori.js --help=yes review o/r#20")).not.toBe(0);
   });
+
+  test("the bool form after the review argument is still only a usage", () => {
+    // The CLI splits `--help=yes` to its boolean and prints usage from that position too, so it starts no review and
+    // must not block the push of every lane (2026-12-10 review).
+    expect(guard(" 4242  00:03  bun ./bin/dori.js review o/r#20 --help=yes")).toBe(0);
+  });
 });
 
 process.on("exit", () => {
