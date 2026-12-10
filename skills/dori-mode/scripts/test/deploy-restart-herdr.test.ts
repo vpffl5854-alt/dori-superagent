@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { macStalePath, type RestartIo } from "../src/deploy-restart.ts";
 import { restartAll } from "../src/deploy-restart.ts";
-import { MAC_SPACE, macTab, macTabs, tabNewArgs } from "../src/mac-tab.ts";
+import { MAC_SPACE, macTab, macTabs, serveArgs, tabNewArgs } from "../src/mac-tab.ts";
 import { run } from "../src/run.ts";
 
 const SPACE_ID = "sp1dori";
@@ -64,7 +64,7 @@ const at = (flag) => { const i = rest.indexOf(flag); return i === -1 ? undefined
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify([command, ...rest]) + "\\n");
 const s = JSON.parse(readFileSync(${JSON.stringify(state)}, "utf8"));
 if (command === "ls") {
-  const tabs = Array.from({ length: s.tabs }, (_, i) => ({ id: "tb1mac" + i, name: "맥손", terminals: [{ terminal: "t15w" }] }));
+  const tabs = Array.from({ length: s.tabs }, (_, i) => ({ id: "tb1mac" + i, name: "맥손", terminals: [{ terminal: "t15" }] }));
   console.log(JSON.stringify({ spaces: [{ id: ${JSON.stringify(SPACE_ID)}, name: "슈퍼도리", tabs }] }));
 } else if (command === "do" && rest[0] === "tab.close") {
   s.tabs = Math.max(0, s.tabs - s.closeRemoves);
@@ -129,7 +129,7 @@ test("a 맥손 tab with no serve is closed and reopened on the new code, and the
   // HIGH (2026-12-10): no agent argv, and the serve is started in the page; a shell page alone serves nothing.
   expect(opened?.["argv"]).toBeUndefined();
   // The app's terminal id is checked first; `send` types into a t<digits> terminal and nothing else (2026-12-10 review).
-  expect(readFileSync(join(m.home, "state", "hc.log"), "utf8").trim()).toBe("send t15w dori-skill mac serve");
+  expect(readFileSync(join(m.home, "state", "hc.log"), "utf8").trim()).toBe("send -- t15 dori-skill mac serve");
   expect(m.read().tabs).toBe(1);
   expect(existsSync(join(cfg.stateDir, "mac", "stale"))).toBe(false);
   expect(m.log().some((a) => a[0] === "pkill")).toBe(false);
@@ -160,6 +160,21 @@ test("with the app unreachable the 맥손 check is skipped and said, not counted
     m.restorePath();
   }
   expect(skipped.length).toBe(1);
+});
+
+// The serve start's argv and environment are built as data, so the review's two rules are asserted without a real
+// spawn: only a t<digits> terminal is typed into a shell, and the deploy's own Herdr terminal never goes along.
+test("the serve start types into a t<digits> terminal only, after '--', without the deploy's Herdr terminal", () => {
+  const env = { HOME: "/h", PATH: "/bin", HC_TERMINAL_ID: "t1", HC_SCOPE: "s" };
+  const ok = serveArgs("t15", env);
+  expect(ok).toEqual({
+    argv: ["/h/.local/bin/hc", "send", "--", "t15", "dori-skill mac serve"],
+    env: { HOME: "/h", PATH: "/bin" },
+  });
+  // A shell fragment, an empty name, a leading letter and a trailing newline all fail the same plain shape.
+  for (const bad of ["; rm -rf /", "$(id)", "", "x1", "t1\n"]) {
+    expect("refused" in serveArgs(bad, env)).toBe(true);
+  }
 });
 
 test("no 맥손 tab and no serve: nothing to restart, nothing stuck", async () => {

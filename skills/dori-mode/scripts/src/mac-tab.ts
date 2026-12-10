@@ -82,10 +82,33 @@ const macTerminal = async (spaceId: string): Promise<string | undefined> => {
   return (space?.tabs ?? []).find((t) => t.name === MAC_TAB)?.terminals?.[0]?.terminal;
 };
 
+/** A terminal address the app reports: `t<digits>`, nothing else. Anything else is not typed into a shell. */
+const TERMINAL_ID = new RegExp("^t[0-9]+$");
+
+/** The `hc send` argv and environment a serve start uses: the address is checked, the text follows `--` literally. */
+export const serveArgs = (
+  terminal: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { argv: string[]; env: Record<string, string | undefined> } | { refused: string } => {
+  if (!TERMINAL_ID.test(terminal)) return { refused: "herdr-app named a terminal that is not t<digits>" };
+  // The deploy may run inside a Herdr pane: the new page's shell must not inherit the deploy's terminal (inHerdr refuses).
+  const passed: Record<string, string | undefined> = { ...env };
+  delete passed["HC_TERMINAL_ID"];
+  delete passed["HC_SCOPE"];
+  return {
+    argv: [join(env["HOME"] ?? "", ".local/bin/hc"), "send", "--", terminal, MAC_CMD],
+    env: Object.fromEntries(Object.entries(passed).filter(([, v]) => v !== undefined)) as Record<string, string>,
+  };
+};
+
 /** `hc send` of the serve into the tab's terminal, as `ops/host/mac-hand` does: a shell page alone never serves. */
 const startServe = async (terminal: string, folder: string): Promise<void> => {
-  const r = await Bun.spawn([join(process.env["HOME"] ?? "", ".local/bin/hc"), "send", terminal, MAC_CMD], {
+  const plan = serveArgs(terminal);
+  if ("refused" in plan) throw new Error(plan.refused);
+  const [cmd = "", ...argv] = plan.argv;
+  const r = await Bun.spawn([cmd, ...argv], {
     cwd: folder,
+    env: plan.env,
     stdout: "pipe",
     stderr: "pipe",
   });
