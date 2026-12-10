@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { macDir } from "./mac-jobs.ts";
-import { MAC_SPACE, macTab, macTabs } from "./mac-tab.ts";
+import { MAC_SPACE, macTab, macTabs, UNREACHABLE } from "./mac-tab.ts";
 import { type Ran, run } from "./run.ts";
 
 /** One label after `kickstart -k`: restarted, left out (this Mac lacks it or the owner disabled it), or stuck. */
@@ -99,6 +99,8 @@ export const restartAll = async (
   io: RestartIo = realIo(config),
   /** Filled with the labels left out (missing on this Mac or turned off), so the owner sees them too. */
   leftOut: string[] = [],
+  /** `herdr-app` was unreachable: the 맥손 check was skipped (its own reason), not passed and not failed. */
+  skipMac: string[] = [],
 ): Promise<string[]> => {
   const uid = process.getuid?.() ?? 501;
   const stuck: string[] = [];
@@ -114,7 +116,7 @@ export const restartAll = async (
     if (kind === "left-out") leftOut.push(label);
   }
   // A tab that cannot be reopened is a failed check, not a crash that skips the 맥손 mark and every service after it.
-  await restartMac(io, uid, disabled, stuck).catch((e: unknown) =>
+  await restartMac(io, uid, disabled, stuck, skipMac).catch((e: unknown) =>
     stuck.push(`mac serve (맥손 탭): ${e instanceof Error ? e.message : String(e)}`),
   );
   await io.sleep(5_000);
@@ -161,53 +163,80 @@ const noMacTabs = async (io: RestartIo): Promise<boolean> => {
   }
 };
 
-const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: string[]): Promise<void> => {
-  const pattern = MAC_SERVE;
-  // `killGroup` bounds the read itself, not just the command (2026-12-10 review of #41): a fake `pgrep` whose shell
-  // keeps stdout open made `run` wait on a pipe that never ended, and restartAll never returned. The group kill ends it.
-  const pgrep = (): Promise<Ran> => io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000, killGroup: true });
-  const up = async () => (await pgrep()).code === 0;
-  // No serve is exactly the state this heals: a tab left as a bare shell after the serve died. Keep going and open the
-  // tab again; only a machine with no 맥손 tab at all is nothing to do (the tab itself is the check inside macTab).
-  if (!(await up()) && (await noMacTabs(io))) return io.macStale(false);
-  const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });
-  if (hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled)) return io.macStale(true);
-  for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);
-  if (io.macWorking()) return io.macStale(true);
-  // Fresh means the old pid is gone and another one serves: an old process that outlived the stop is not a restart.
-  const pids = async () => (await pgrep()).out.split("\n").filter(Boolean);
-  const old = new Set(await pids());
-  // The tab itself is stopped and reopened: killing the serve alone leaves the tab's shell, and every mac-hand run then
-  // sees a tab it already has and types into it, so nothing ever starts a new `mac serve`. mac-hand's kickstart stays as
-  // the fallback for a tab this cannot close (closed by hand, or an app that no longer takes the command).
-  let closed: string | undefined;
-  let reopened = false;
+const restartMac = async (
+  io: RestartIo,
+  uid: number,
+  disabled: string,
+  stuck: string[],
+  /** `herdr-app` was unreachable: the 맥손 check was skipped (its own reason), not passed and not failed. */
+  skipMac: string[],
+): Promise<void> => {
   try {
-    await io.macTab();
-    reopened = true;
-  } catch (e) {
-    closed = e instanceof Error ? e.message : String(e);
-    await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
-  }
-  for (let i = 0; i < 20 && (await pids()).some((p) => old.has(p)); i++) await io.sleep(500);
-  // mac-hand may first have to open Herdr or a new tab: wait up to MAC_WAIT_MS of wall-clock time (a kickstart runs the
-  // script, which can itself take a while), kickstarting again once MAC_KICK_MS has passed since the last one.
-  const start = io.now();
-  let kicked = Number.NEGATIVE_INFINITY;
-  while (io.now() - start < MAC_WAIT_MS) {
-    if (io.now() - kicked >= MAC_KICK_MS) {
-      kicked = io.now();
-      await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: MAC_KICK_MS });
+    const pattern = MAC_SERVE;
+    // `killGroup` bounds the read itself, not just the command (2026-12-10 review of #41): a fake `pgrep` whose shell
+    // keeps stdout open made `run` wait on a pipe that never ended, and restartAll never returned. The group kill ends it.
+    const pgrep = (): Promise<Ran> => io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000, killGroup: true });
+    const up = async () => (await pgrep()).code === 0;
+    // No serve is exactly the state this heals: a tab left as a bare shell after the serve died. Keep going and open the
+    // tab again; only a machine with no 맥손 tab at all is nothing to do (the tab itself is the check inside macTab).
+    if (!(await up()) && (await noMacTabs(io))) return io.macStale(false);
+    // mac-hand runs as a one-shot every 300 s, so its `print` answers non-zero most of the time: that state must not
+    // skip the reopen (2026-12-10 review, HIGH). It decides only whether the kickstart fallback can help.
+    const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });
+    const handOff = hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled);
+    for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);
+    if (io.macWorking()) return io.macStale(true);
+    // Fresh means the old pid is gone and another one serves: an old process that outlived the stop is not a restart.
+    const pids = async () => (await pgrep()).out.split("\n").filter(Boolean);
+    const old = new Set(await pids());
+    // The tab itself is stopped and reopened: killing the serve alone leaves the tab's shell, and every mac-hand run then
+    // sees a tab it already has and types into it, so nothing ever starts a new `mac serve`. mac-hand's kickstart stays as
+    // the fallback for a tab this cannot close (closed by hand, or an app that no longer takes the command).
+    let closed: string | undefined;
+    try {
+      await io.macTab();
+    } catch (e) {
+      closed = e instanceof Error ? e.message : String(e);
+      // The app being unreachable (no window, closed, bad JSON) is not a restart that failed: the check is skipped and
+      // said, not counted (2026-12-10 review, MEDIUM). A tab that could be reached but not reopened stays a failure.
+      if (closed.startsWith(UNREACHABLE)) {
+        skipMac.push(closed);
+        return io.macStale(false);
+      }
+      await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
     }
-    await io.sleep(MAC_POLL_MS);
-    // The new page this opened is the one answer that counts: whatever serves there runs the new code, and a serve that
+    for (let i = 0; i < 20 && (await pids()).some((p) => old.has(p)); i++) await io.sleep(500);
+    // The page macTab opened is the one answer that counts: whatever serves there runs the new code, and a serve that
     // starts during the kickstarts (mac-hand opening its own tab then) is new code too.
-    const now = await pids();
-    if (reopened || now.some((p) => !old.has(p))) return io.macStale(false);
+    const fresh = (now: string[]) => now.length > 0 && !now.some((p) => old.has(p));
+    if (fresh(await pids())) return io.macStale(false);
+    if (handOff) {
+      io.macStale(true);
+      stuck.push(`mac serve (맥손 탭)${closed ? `: ${closed}` : ""}: mac-hand is off`);
+      return;
+    }
+    // mac-hand may first have to open Herdr or a new tab: wait up to MAC_WAIT_MS of wall-clock time (a kickstart runs the
+    // script, which can itself take a while), kickstarting again once MAC_KICK_MS has passed since the last one.
+    const start = io.now();
+    let kicked = Number.NEGATIVE_INFINITY;
+    while (io.now() - start < MAC_WAIT_MS) {
+      if (io.now() - kicked >= MAC_KICK_MS) {
+        kicked = io.now();
+        await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: MAC_KICK_MS });
+      }
+      await io.sleep(MAC_POLL_MS);
+      if (fresh(await pids())) return io.macStale(false);
+    }
+    io.macStale(true);
+    stuck.push(`mac serve (맥손 탭: 옛 serve 가 안 꺼짐)${closed ? `: ${closed}` : ""}`);
+  } catch (e) {
+    // The app being unreachable is a skipped check, not a restart that failed (2026-12-10 review, MEDIUM).
+    if (e instanceof Error && e.message.startsWith(UNREACHABLE)) {
+      skipMac.push(e.message);
+      return io.macStale(false);
+    }
+    throw e;
   }
-  io.macStale(true);
-  const survived = (await pids()).some((p) => old.has(p));
-  stuck.push(`mac serve (맥손 탭: ${survived ? "옛 serve 가 안 꺼짐" : "새로 안 뜸"})${closed ? `: ${closed}` : ""}`);
 };
 
 /** `bun install` in the live checkout and the skill, as the upstream sync does after a merge. */

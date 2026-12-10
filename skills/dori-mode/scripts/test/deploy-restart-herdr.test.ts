@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { macStalePath, type RestartIo } from "../src/deploy-restart.ts";
 import { restartAll } from "../src/deploy-restart.ts";
-import { MAC_SPACE, macServeArgv, macTab, macTabs, tabNewArgs } from "../src/mac-tab.ts";
+import { MAC_SPACE, macTab, macTabs, tabNewArgs } from "../src/mac-tab.ts";
 import { run } from "../src/run.ts";
 
 const SPACE_ID = "sp1dori";
@@ -55,17 +55,17 @@ const fakeMac = (o: { tabs: number; closeRemoves: number }) => {
     `#!/usr/bin/env bun
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const [, , command, ...rest] = process.argv;
-const at = (flag) => rest[rest.indexOf(flag) + 1];
+const at = (flag) => { const i = rest.indexOf(flag); return i === -1 ? undefined : rest[i + 1]; };
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify([command, ...rest]) + "\\n");
 const s = JSON.parse(readFileSync(${JSON.stringify(state)}, "utf8"));
 if (command === "ls") {
-  const tabs = Array.from({ length: s.tabs }, (_, i) => ({ id: "tb1mac" + i, name: "맥손" }));
+  const tabs = Array.from({ length: s.tabs }, (_, i) => ({ id: "tb1mac" + i, name: "맥손", terminals: [{ terminal: "t15w" }] }));
   console.log(JSON.stringify({ spaces: [{ id: ${JSON.stringify(SPACE_ID)}, name: "슈퍼도리", tabs }] }));
 } else if (command === "do" && rest[0] === "tab.close") {
   s.tabs = Math.max(0, s.tabs - s.closeRemoves);
 } else if (command === "do" && rest[0] === "tab.new") {
   s.tabs += 1;
-  s.opened = { space: at("--space"), argv: at("--argv"), name: at("--name"), folder: at("--folder") };
+  s.opened = { space: at("--space"), name: at("--name"), folder: at("--folder"), argv: at("--argv") };
 }
 writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
 `,
@@ -80,7 +80,13 @@ writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
   // never seen: pgrep must not report the runner as the serve.
   tool("pgrep", `if grep -q '"opened"' ${JSON.stringify(state)}; then echo 4242; exit 0; fi; exit 1`);
   tool("pkill", "exit 0");
-  for (const name of ["launchctl", "pgrep", "pkill"]) expect(existsSync(join(bin, name))).toBe(true);
+  // The serve is started with `hc send` into the new page, as ops/host/mac-hand does; the stub records the text.
+  tool("hc", `printf '%s\\n' "$*" >> ${JSON.stringify(join(stateDir, "hc.log"))}`);
+  // startServe looks for hc at $HOME/.local/bin/hc, the same place ops/host/mac-hand does.
+  mkdirSync(join(home, ".local", "bin"), { recursive: true });
+  writeFileSync(join(home, ".local", "bin", "hc"), readFileSync(join(bin, "hc")));
+  chmodSync(join(home, ".local", "bin", "hc"), 0o755);
+  for (const name of ["launchctl", "pgrep", "pkill", "hc"]) expect(existsSync(join(bin, name))).toBe(true);
   process.env["HOME"] = home;
   process.env["PATH"] = `${bin}:/usr/bin:/bin`;
   // The guard that refuses a real home is exercised here for real: the rig runs as the test runner does.
@@ -115,15 +121,9 @@ test("a 맥손 tab with no serve is closed and reopened on the new code, and the
   expect(opened?.["space"]).toBe(SPACE_ID);
   expect(opened?.["name"]).toBe("맥손");
   expect(opened?.["folder"]).toBe(join(m.home, ".dori-superagent"));
-  expect(JSON.parse(opened?.["argv"] ?? "null")).toEqual(
-    macServeArgv(process.execPath, join(m.home, "dori-superagent")),
-  );
-  expect(JSON.parse(opened?.["argv"] ?? "null")).toEqual([
-    process.execPath,
-    join(m.home, "dori-superagent/skills/dori-mode/scripts/src/cli.ts"),
-    "mac",
-    "serve",
-  ]);
+  // HIGH (2026-12-10): no agent argv, and the serve is started in the page; a shell page alone serves nothing.
+  expect(opened?.["argv"]).toBeUndefined();
+  expect(readFileSync(join(m.home, "state", "hc.log"), "utf8").trim()).toBe("send t15w dori-skill mac serve");
   expect(m.read().tabs).toBe(1);
   expect(existsSync(join(cfg.stateDir, "mac", "stale"))).toBe(false);
   expect(m.log().some((a) => a[0] === "pkill")).toBe(false);
@@ -144,6 +144,20 @@ test("a 맥손 tab that does not close is a failure, and no second tab is opened
   expect(existsSync(join(cfg.stateDir, "mac", "stale"))).toBe(true);
 });
 
+test("with the app unreachable the 맥손 check is skipped and said, not counted as a failure", async () => {
+  const m = fakeMac({ tabs: 1, closeRemoves: 1 });
+  // No herdr-app under this HOME: the app is closed, so nothing can be reopened and nothing was proven either way.
+  rmSync(join(m.home, ".local", "bin", "herdr-app"), { force: true });
+  const skipped: string[] = [];
+  const io = { ...rigIo(), macTabs: () => macTabs(MAC_SPACE), macTab: () => macTab(async () => undefined, 2) };
+  try {
+    expect(await restartAll(cfg, [], io, [], skipped)).toEqual([]);
+  } finally {
+    m.restorePath();
+  }
+  expect(skipped.length).toBe(1);
+});
+
 test("no 맥손 tab and no serve: nothing to restart, nothing stuck", async () => {
   const m = fakeMac({ tabs: 0, closeRemoves: 0 });
   try {
@@ -156,10 +170,12 @@ test("no 맥손 tab and no serve: nothing to restart, nothing stuck", async () =
   expect(m.log()).toEqual([["ls"]]);
 });
 
-test("tab.new args carry the resolved space id and the serve as one argv array", () => {
-  const argv = macServeArgv("/opt/bun", "/h/dori-superagent");
-  const args = tabNewArgs(SPACE_ID, "/h/.dori-superagent", argv);
+test("tab.new args carry the resolved space id and the folder; the serve is started in the page, not as an agent argv", () => {
+  const args = tabNewArgs(SPACE_ID, "/h/.dori-superagent");
   expect(args[args.indexOf("--space") + 1]).toBe(SPACE_ID);
-  expect(JSON.parse(args[args.indexOf("--argv") + 1] ?? "null")).toEqual(argv);
+  expect(args[args.indexOf("--name") + 1]).toBe("맥손");
   expect(args[args.indexOf("--folder") + 1]).toBe("/h/.dori-superagent");
+  // `argv` names an agent and `task` its first message; a shell page would serve nothing (2026-12-10 review, HIGH).
+  expect(args).not.toContain("--argv");
+  expect(args).not.toContain("--task");
 });

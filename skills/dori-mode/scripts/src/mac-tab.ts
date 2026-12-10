@@ -9,8 +9,21 @@ import { join } from "node:path";
 const herdrApp = (): string => join(process.env["HOME"] ?? "", ".local/bin/herdr-app");
 export const MAC_SPACE = "슈퍼도리";
 export const MAC_TAB = "맥손";
+const MAC_CMD = "dori-skill mac serve";
 
-type HerdrSpace = { id: string; name: string; tabs?: { id: string; name: string }[] };
+/** The app cannot be asked at all (not installed, not running, bad JSON): the check is skipped, not failed. */
+export const UNREACHABLE = "herdr-app unreachable";
+
+const unreachable = (cause: unknown): Error => {
+  const why = cause instanceof Error ? cause.message : String(cause);
+  return new Error(`${UNREACHABLE}: ${why.slice(0, 160)}`);
+};
+
+type HerdrSpace = {
+  id: string;
+  name: string;
+  tabs?: { id: string; name: string; terminals?: { terminal: string }[] }[];
+};
 
 /** The app's tab commands, parsed here so a failed `tab.close` is a throw rather than a silent "no tab found". */
 const tab = async (verb: "close" | "new", args: readonly string[]): Promise<void> => {
@@ -21,10 +34,19 @@ const tab = async (verb: "close" | "new", args: readonly string[]): Promise<void
 
 /** The app's spaces as `ls` reports them, so a tab is opened in the space by its id (the app's own name for it). */
 const macSpaces = async (): Promise<HerdrSpace[]> => {
-  const r = await Bun.spawn([herdrApp(), "ls"], { stdout: "pipe", stderr: "pipe" });
-  const raw = await new Response(r.stdout).text();
-  if ((await r.exited) !== 0) throw new Error("herdr-app ls failed");
-  return (JSON.parse(raw) as { spaces?: HerdrSpace[] }).spaces ?? [];
+  let r: ReturnType<typeof Bun.spawn>;
+  try {
+    r = Bun.spawn([herdrApp(), "ls"], { stdout: "pipe", stderr: "pipe" });
+  } catch (e) {
+    throw unreachable(e);
+  }
+  const raw = await new Response(r.stdout as ReadableStream<Uint8Array>).text();
+  if ((await r.exited) !== 0) throw unreachable(new Error("herdr-app ls failed"));
+  try {
+    return (JSON.parse(raw) as { spaces?: HerdrSpace[] }).spaces ?? [];
+  } catch (e) {
+    throw unreachable(e);
+  }
 };
 
 /** The 맥손 tabs in `space`, settled ones included; throws when there is no such space. */
@@ -34,28 +56,42 @@ export const macTabs = async (space: string): Promise<{ id: string; name: string
   return (found.tabs ?? []).filter((t) => t.name === MAC_TAB);
 };
 
-/**
- * `mac serve` as one argv array, for the app's `--argv`: the running bun, this repo's CLI, the command. The app hands
- * it to the terminal as a program, so no shell parses it and a path with a space stays one argument.
+/** `herdr-app do tab.new` arguments for a fresh 맥손 tab in `spaceId`: the space by id, the folder.
+ *
+ * No `--argv`/`--task`: `tab.new`'s `argv` names an agent program with `task` as its first message, and a shell page would
+ * be a bare shell that serves nothing (2026-12-10 review, HIGH). The serve is typed into the new terminal instead, the same
+ * way `ops/host/mac-hand` starts it.
  */
-export const macServeArgv = (bunPath: string, repo: string): string[] => [
-  bunPath,
-  join(repo, "skills/dori-mode/scripts/src/cli.ts"),
-  "mac",
-  "serve",
-];
-
-/** `herdr-app do tab.new` arguments for a fresh 맥손 tab in `spaceId`: the space by id, the serve as argv. */
-export const tabNewArgs = (spaceId: string, folder: string, argv: readonly string[]): string[] => [
+export const tabNewArgs = (spaceId: string, folder: string): string[] => [
   "--space",
   spaceId,
   "--name",
   MAC_TAB,
   "--folder",
   folder,
-  "--argv",
-  JSON.stringify(argv),
 ];
+
+/** The terminal id of the 맥손 tab in `spaceId`, as the app lists it; `undefined` when the tab has no terminal yet. */
+const macTerminal = async (spaceId: string): Promise<string | undefined> => {
+  const r = await Bun.spawn([herdrApp(), "ls"], { stdout: "pipe", stderr: "pipe" });
+  const raw = await new Response(r.stdout).text();
+  if ((await r.exited) !== 0) throw new Error("herdr-app ls failed");
+  const space = (JSON.parse(raw) as { spaces?: HerdrSpace[] }).spaces?.find(
+    (s) => s.id === spaceId || s.name === MAC_SPACE,
+  );
+  return (space?.tabs ?? []).find((t) => t.name === MAC_TAB)?.terminals?.[0]?.terminal;
+};
+
+/** `hc send` of the serve into the tab's terminal, as `ops/host/mac-hand` does: a shell page alone never serves. */
+const startServe = async (terminal: string, folder: string): Promise<void> => {
+  const r = await Bun.spawn([join(process.env["HOME"] ?? "", ".local/bin/hc"), "send", terminal, MAC_CMD], {
+    cwd: folder,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const out = (await new Response(r.stderr).text()) || (await new Response(r.stdout).text());
+  if ((await r.exited) !== 0) throw new Error(`hc send mac serve: ${out.trim().slice(0, 160)}`);
+};
 
 /**
  * Stops the 맥손 tab and opens a fresh one: `tab.close` ends its terminal and what runs in it (bun `mac serve`
@@ -81,11 +117,20 @@ export const macTab = async (
   const folder = join(home, ".dori-superagent");
   if (!repo) throw new Error(`no dori checkout to serve from (${folder})`);
   mkdirSync(folder, { recursive: true });
-  const argv = macServeArgv(process.execPath, repo);
   for (const t of await macTabs(MAC_SPACE)) await tab("close", ["--id", t.id, "--confirmed", "true"]);
   // Closing may take a moment to leave the list; a tab left behind would make the new one the second 맥손.
   for (let i = 0; i < closeTries && (await macTabs(MAC_SPACE)).length > 0; i++) await sleep(250);
   const left = await macTabs(MAC_SPACE);
   if (left.length > 0) throw new Error(`old 맥손 tab did not close (${left.map((t) => t.id).join(", ")})`);
-  await tab("new", tabNewArgs(space.id, folder, argv));
+  await tab("new", tabNewArgs(space.id, folder));
+  // The page is a bare shell; the serve has to be started in it, or the reopen heals nothing.
+  for (let i = 0; i < closeTries; i++) {
+    const terminal = await macTerminal(space.id);
+    if (terminal) {
+      await startServe(terminal, folder);
+      return;
+    }
+    await sleep(150);
+  }
+  throw new Error("new 맥손 tab has no terminal to start mac serve in");
 };

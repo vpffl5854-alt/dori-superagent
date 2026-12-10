@@ -117,11 +117,14 @@ test("a 맥손 tab running a job is never killed: it stays on the old code and i
   expect(m.stale()).toBe(true);
 });
 
-test("a 맥손 tab that could not be brought back (mac-hand off) is not stopped at all", async () => {
+// mac-hand is a 300 s one-shot, so its "print" is non-zero most of the time; that must not skip the tab reopen.
+// With the tab reopened the restart stands on the tab alone; only a reopen that fails leaves it stuck.
+test("a 맥손 tab is reopened even with mac-hand off, and the stale mark cleared", async () => {
   const m = mac({ labels: {}, tab: "up", hand: "off" });
   expect(await restartAll(cfg, [], m.io)).toEqual([]);
+  expect(m.macTabs()).toBe(1);
   expect(m.ran.some((a) => a[0] === "pkill")).toBe(false);
-  expect(m.stale()).toBe(true);
+  expect(m.stale()).toBe(false);
 });
 
 test("a 맥손 tab that does not come back is stuck, with the app's reason", async () => {
