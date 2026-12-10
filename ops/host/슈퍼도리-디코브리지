@@ -16,10 +16,13 @@ POLL="${SUPERDORI_BRIDGE_POLL:-2}"
 # 그것을, 없으면 이 홈의 config.json 이 이미 가진 discordOwner 를 읽는다(cost-monthly 와 같은 방식). 둘 다 없으면
 # 아무 글도 넘기지 않고 이유를 남긴 뒤 멈춘다 — [수신 | ] 로 조용히 아무것도 안 맞는 것이 제일 나쁘다.
 config_owner() {
-  # The error is kept, not thrown away: a config that cannot be read and one without the key are different problems,
-  # and the operator has to see which file was tried (2026-12-10 review).
+  # A config that cannot be read, or has no discordOwner, prints nothing here: the caller names the file it tried once,
+  # in one line. A Python traceback under that line told the operator nothing and hid the reason (2026-12-10 review).
   python3 -c 'import json,sys
-print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())' "$(config_path)"
+try:
+    print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())
+except Exception:
+    sys.exit(0)' "$(config_path)" 2>/dev/null
 }
 # This home's config, by the product's own rule (src/store.ts:46): DORI_CONFIG, then DORI_HOME, then ~/.dori. The same
 # order install-host and cost-monthly use; a host that keeps its records in ~/.dori-superagent sets DORI_HOME there.
