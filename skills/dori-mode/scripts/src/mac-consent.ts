@@ -31,6 +31,8 @@ type Saved = {
   readonly key: string;
   readonly buttons: readonly string[];
   readonly password?: boolean;
+  /** A press for this prompt was refused or could not land, so the next scan offers it again (2026-12-10 review). */
+  readonly refused?: boolean;
 };
 /** How a password prompt is waited on; a test stands in for the 🔐 round trip. */
 export type WaitPassword = (app: string, sheet: string) => Promise<boolean>;
@@ -88,7 +90,9 @@ export const scanConsent = async (
   for (const p of saved)
     if (!wins.some((w) => w.id === p.windowId) && !existsSync(macDir(config, "consent", `${p.id}.decision`)))
       rmSync(macDir(config, "consent", `${p.id}.json`), { force: true });
-  const seen = saved.map((p) => p.key);
+  // A record still waiting for the owner's decision counts as seen; one whose press was refused does not, or the prompt it
+  // was refused for would never be offered again (2026-12-10 review).
+  const seen = saved.filter((p) => !p.refused).map((p) => p.key);
   let sent = 0;
   for (const w of wins) {
     const snap = await snapshotOf(e, w.id);
@@ -119,9 +123,18 @@ export const scanConsent = async (
         // The 🔐 wait runs to its own end (up to a minute) without holding the scan: 맥손's loop dequeues work every
         // ten seconds, and a prompt on screen must not stall it. Only the claim is released when the wait settles: the
         // record stays, because it is how the owner's decision comes back for that sheet.
-        const again = wait(w.app, w.id).finally(() => {
-          waiting.delete(windowKey);
-        });
+        // The release is attached with then, not finally: the claim has to be gone as soon as the wait answers, before a
+        // scan that runs in the same turn reads it (2026-12-10 review).
+        const again = wait(w.app, w.id).then(
+          (answered) => {
+            waiting.delete(windowKey);
+            return answered;
+          },
+          (e: unknown) => {
+            waiting.delete(windowKey);
+            throw e;
+          },
+        );
         pending.add(again);
         void again.finally(() => pending.delete(again));
         continue;
@@ -170,12 +183,14 @@ export const applyConsent = async (e: Engine, config: DoriConfig): Promise<numbe
     const path = macDir(config, "consent", `${id}.json`);
     if (!existsSync(path)) continue;
     const p = JSON.parse(readFileSync(path, "utf8")) as Saved;
-    rmSync(path, { force: true });
+    // The record outlives a press that did not land: a refused password prompt or a sheet whose text changed is dropped
+    // here and the next scan offers it again, which needs the record still there (2026-12-10 review).
     const name = p.buttons[n];
     const snap = await snapshotOf(e, p.windowId);
     // A press on a password prompt (one sent before 2026-12-08) would go in without the password: it is dropped,
     // and the next scan asks for the password instead.
     if (p.password || isPasswordApp(p.app) || asksPassword(snap)) {
+      writeFileSync(path, JSON.stringify({ ...p, refused: true }));
       console.log(`MAC_CONSENT_REFUSED ${id} password prompt`);
       await tell(`암호를 묻는 창이라 "${name ?? "?"}"은(는) 누르지 않았어요. 곧 🔐 버튼으로 다시 물어볼게요`);
       continue;
@@ -184,10 +199,12 @@ export const applyConsent = async (e: Engine, config: DoriConfig): Promise<numbe
       ? new RegExp(`- button "${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" \\[ref=(e\\d+)\\]`).exec(snap)?.[1]
       : undefined;
     if (!snap || promptKey(p.windowId, readPrompt(snap)) !== p.key || !ref) {
+      writeFileSync(path, JSON.stringify({ ...p, refused: true }));
       await tell(`권한 창이 이미 닫혔거나 바뀌어서 안 눌렀어요 (${name ?? "?"})`);
       continue;
     }
     const r = await e.call("ax.perform", { ref, action: "AXPress" });
+    if (!r.error) rmSync(path, { force: true });
     console.log(`MAC_CONSENT_PRESSED ${id} ${name} ok=${!r.error}`);
     await tell(r.error ? `"${name}"을(를) 못 눌렀어요: ${r.error.message}` : `맥 권한 창에서 "${name}"을(를) 눌렀어요`);
     done++;
