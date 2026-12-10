@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
-import { renderPromptFile } from "./cli-up.ts";
-import { prompt, type Deps } from "./harness.ts";
+import { prompt, promptVars, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { askCheckpoint, capture, type MigrateOpts, type Subject } from "./migrate-capture.ts";
 import { swapAgent, swapLoop } from "./migrate-swap.ts";
@@ -60,20 +59,16 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
     kind: "role",
     from,
     cwd: process.cwd(),
-    brief: () => readFileSync(renderPromptFile(d, name), "utf8"),
+    brief: () => prompt(name, promptVars(d)),
     logTail: [],
     spec: (group) => ({
       name: role === "lead" ? "dori" : "duty",
       role,
       container: "tab",
       cwd: process.cwd(),
-      // Every role, lead included, carries the home its prompt was rendered for: `dori` inside the pane otherwise falls
-      // back to ~/.dori and looks for receipts and roles in a home nothing writes (#29 review).
-      env: { DORI_HOME: d.store.root },
+      env: role === "lead" ? {} : { DORI_HOME: d.store.root },
       ...(group === undefined ? {} : { group }),
     }),
-    // The captured brief already holds the role prompt and its "## Handoff" section, so its path is what the agent is
-    // pointed at; reading the template again here dropped the handoff (#29 review).
     command: (brief) => `${d.agentCmd} --append-system-prompt ${shq(brief)}`,
     setHold: () => {},
     switchTo: (ref) => d.store.setRole(role, ref),

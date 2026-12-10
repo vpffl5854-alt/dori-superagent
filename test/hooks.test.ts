@@ -175,11 +175,7 @@ describe("reviewCommand and DORI_PROMPTS_DIR", () => {
     } finally {
       log.mockRestore();
     }
-    // `{{dori}}` resolves to the bare command name and nothing host-specific reaches the prompt: the pane's PATH is what
-    // makes `dori` resolve (2026-12-10 lead).
-    const lead = readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8");
-    expect(lead).toBe("custom lead.md via dori");
-    for (const bad of ["{{dori}}", "/Users/", "dori-superagent"]) expect(lead).not.toContain(bad);
+    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe("custom lead.md via dori");
     expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe("custom duty.md via dori");
     expect(w.calls.length).toBeGreaterThan(0);
   });
