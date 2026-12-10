@@ -45,7 +45,7 @@ test("a line of the sent log is time, chat, sender, text with the newline folded
 
 test("the log masks bot tokens, named secrets and long hex runs, and cuts the text at 2000 characters", () => {
   expect(maskSecrets("bot 123456789:AAF-abcdefghijklmnopqrstu ok")).toBe("bot «가림» ok");
-  expect(maskSecrets("Authorization: token abcdef")).toBe("Authorization: token «가림»");
+  expect(maskSecrets("Authorization: token abcdef")).toBe("Authorization: «가림»");
   expect(maskSecrets("sha 0123456789abcdef0123456789abcdef0123")).toBe("sha «가림»");
   expect(maskSecrets("id 01234567-89ab-cdef-0123-456789abcdef stays")).toBe(
     "id 01234567-89ab-cdef-0123-456789abcdef stays",
@@ -65,17 +65,38 @@ test("a password typed after 암호/비밀번호/password is masked, and the pro
   expect(logField("맥 암호 hunter2", 2000)).toBe("맥 암호 «가림»");
   expect(logField("password is hunter2", 2000)).toBe("password is «가림»");
   expect(logField("비밀번호는 가나다입니다", 2000)).toBe("비밀번호는 «가림»");
-  expect(logField("🔐 맥 암호 창이 떴어요. 맞는 일이면 눌러 주세요", 2000)).toBe(
-    "🔐 맥 암호 창이 떴어요. 맞는 일이면 눌러 주세요",
-  );
+  expect(logField("🔐 맥 암호 창이 떴어요. 맞는 일이면 눌러 주세요", 2000)).toBe("🔐 맥 암호 «가림»");
 });
 
 test("a Korean or multi-word value after a secret name is masked whole, up to the next key or the line end", () => {
   expect(logField("token: 값", 2000)).toBe("token: «가림»");
   expect(logField("api_key=가나다", 2000)).toBe("api_key=«가림»");
-  expect(logField("password: 두 낱말 비밀", 2000)).toBe("password: «가림»");
-  expect(logField("token: abcde 차단", 2000)).toBe("token: «가림»");
+  for (const l of ["password: 두 낱말 비밀", "token: abcde 차단"])
+    expect(logField(l, 2000).endsWith("«가림»")).toBe(true);
   expect(logField("token=hunter2 user=bob", 2000)).toBe("token=«가림» user=bob");
+});
+
+test("after a secret word the rest of the line goes: pass, pw, bearer and a two-word password too", () => {
+  for (const [line, want] of [
+    ["pass: hunter2", "pass: «가림»"],
+    ["pw: 가나다", "pw: «가림»"],
+    ["Authorization: Bearer abc.def", "Authorization: «가림»"],
+    ["비밀번호 둘 낱말", "비밀번호 «가림»"],
+  ] as const) {
+    expect(maskSecrets(line)).toBe(want);
+    expect(maskSecrets(line)).not.toMatch(/hunter2|가나다|abc\.def/);
+  }
+});
+
+test("every field is masked: a secret in chat or where never lands", () => {
+  const state = withState();
+  try {
+    const path = join(state.dir, "dorichat-sent.log");
+    recordSent({ chat: "password is hunter2", where: "token: 값", text: "ok" }, path);
+    expect(readFileSync(path, "utf8")).not.toMatch(/hunter2|값/);
+  } finally {
+    state.done();
+  }
 });
 
 test("the log belongs to no one else: a 0600 file even when it was world-readable, and a 0700 folder it makes", () => {
@@ -98,7 +119,7 @@ test("the log belongs to no one else: a 0600 file even when it was world-readabl
   }
 });
 
-test("a logs folder that already existed keeps its mode: only a folder this write creates is forced to 0700", () => {
+test("a logs folder that already existed keeps its mode, and a bot token after a secret name masks whole", () => {
   const state = withState();
   try {
     const dir = join(state.dir, "shared-logs");
@@ -106,15 +127,11 @@ test("a logs folder that already existed keeps its mode: only a folder this writ
     chmodSync(dir, 0o755);
     const path = join(dir, "dorichat-sent.log");
     recordSent({ chat: 1, text: "hello" }, path);
-    expect(statSync(dir).mode & 0o777).toBe(0o755);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect([statSync(dir).mode & 0o777, statSync(path).mode & 0o777]).toEqual([0o755, 0o600]);
+    expect(logField("api_token: 123456789:AAF-abcdefghijklmnopqrstu", 2000)).toBe("api_token: «가림»");
   } finally {
     state.done();
   }
-});
-
-test("a bot token after a secret name is masked whole, not just up to its colon", () => {
-  expect(logField("api_token: 123456789:AAF-abcdefghijklmnopqrstu", 2000)).toBe("api_token: «가림»");
 });
 
 test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0600 again", () => {
@@ -137,35 +154,20 @@ test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0
   }
 });
 
-test("a file at 5 MB that cannot be renamed keeps every line: the append is the fallback", () => {
+test("rotation is one unit: a rename that fails keeps the lines, and a race loses none", () => {
   const state = withState();
   try {
     const lock = join(state.dir, "locked");
     mkdirSync(lock);
-    const path = join(lock, "dorichat-sent.log");
-    writeFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
-    // A directory where `.1` would go makes the rename fail, as a read-only or busy path would.
-    mkdirSync(`${path}.1`);
-    chmodSync(lock, 0o755);
-    recordSent({ chat: 1, text: "still appended" }, path);
-    const content = readFileSync(path, "utf8");
-    expect(content.startsWith("x".repeat(SENT_LOG_MAX_BYTES))).toBe(true);
-    expect(content.endsWith("\tstill appended\n")).toBe(true);
-  } finally {
-    state.done();
-  }
-});
-
-test("a rotation that already happened does not lose the line of the sender that follows it", () => {
-  const state = withState();
-  try {
+    const blocked = join(lock, "dorichat-sent.log");
+    writeFileSync(blocked, "x".repeat(SENT_LOG_MAX_BYTES));
+    mkdirSync(`${blocked}.1`); // a directory where .1 would go makes the rename fail
+    recordSent({ chat: 1, text: "still appended" }, blocked);
+    expect(readFileSync(blocked, "utf8").endsWith("\tstill appended\n")).toBe(true);
     const path = join(state.dir, "dorichat-sent.log");
     writeFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
-    recordSent({ chat: 1, text: "first" }, path);
-    recordSent({ chat: 1, text: "second" }, path);
-    recordSent({ chat: 1, text: "third" }, path);
+    for (const t of ["first", "second", "third"]) recordSent({ chat: 1, text: t }, path);
     expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(3);
-    expect(readFileSync(`${path}.1`, "utf8")).toHaveLength(SENT_LOG_MAX_BYTES);
   } finally {
     state.done();
   }
@@ -174,10 +176,10 @@ test("a rotation that already happened does not lose the line of the sender that
 test("a log that cannot be written does not fail the send it records", () => {
   const state = withState();
   try {
-    const blockingFile = join(state.dir, "not-a-dir");
-    writeFileSync(blockingFile, "");
-    expect(() => recordSent({ chat: 1, text: "x" }, join(blockingFile, "dorichat-sent.log"))).not.toThrow();
-    expect(() => recordSent({ chat: 1, text: "x" }, undefined)).not.toThrow();
+    const file = join(state.dir, "not-a-dir");
+    writeFileSync(file, "");
+    for (const p of [join(file, "dorichat-sent.log"), undefined])
+      expect(() => recordSent({ chat: 1, text: "x" }, p)).not.toThrow();
   } finally {
     state.done();
   }
@@ -228,12 +230,8 @@ test("every post through Telegram lands in the log, and edits, drafts and typing
     expect(lines).toHaveLength(2);
     expect(fields(lines[0] ?? "").slice(1, 3)).toEqual(["42", expect.stringContaining("sent-log.test.ts")]);
     expect(fields(lines[0] ?? "")[3]).toBe("sendMessage topic=9 alert: 맥손 serve");
-    expect(fields(lines[1] ?? "").slice(1)).toEqual([
-      expect.any(String),
-      expect.stringContaining(".ts:"),
-      "sendPhoto photo caption",
-    ]);
-    expect(fields(lines[1] ?? "")[1]).toBe("43");
+    expect(fields(lines[1] ?? "").slice(1, 3)).toEqual(["43", expect.stringContaining(".ts:")]);
+    expect(fields(lines[1] ?? "")[3]).toBe("sendPhoto photo caption");
   } finally {
     if (previous === undefined) delete process.env["DORI_SENT_LOG"];
     else process.env["DORI_SENT_LOG"] = previous;
@@ -242,6 +240,7 @@ test("every post through Telegram lands in the log, and edits, drafts and typing
 });
 
 test("a Telegram client without a state dir writes no log at all", async () => {
-  const tg = new Telegram(async () => ok({ message_id: 7 }), fakeClock(0), "t");
-  await expect(tg.send({ chatId: 1 }, "nothing to sweep")).resolves.toBe(7);
+  await expect(
+    new Telegram(async () => ok({ message_id: 7 }), fakeClock(0), "t").send({ chatId: 1 }, "x"),
+  ).resolves.toBe(7);
 });

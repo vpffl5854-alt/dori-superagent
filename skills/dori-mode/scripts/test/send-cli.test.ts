@@ -89,3 +89,44 @@ test("send telegram refuses a --thread or --edit that is not a message id before
     state.done();
   }
 }, 120_000);
+
+test("a telegram send with no DORI_SENT_LOG writes the line where the config says: dirname(stateDir)/logs", async () => {
+  const state = withState();
+  try {
+    const config = join(state.dir, "config.json");
+    const log = join(state.dir, "fetch.jsonl");
+    writeFileSync(config, JSON.stringify({ stateDir: state.dir, defaultCwd: state.dir, hooks: {} }));
+    const r = await run(
+      [
+        "env",
+        "-u",
+        "DORI_SENT_LOG",
+        `DORI_CONFIG=${config}`,
+        `DORI_STATE_DIR=${state.dir}`,
+        "DORI_TELEGRAM_TOKEN=123:not-a-real-token",
+        `DORI_TEST_FETCH_LOG=${log}`,
+        process.execPath,
+        "--preload",
+        recorder,
+        cli,
+        "send",
+        "telegram",
+        "--to",
+        "-1001",
+        "--text",
+        "hello",
+      ],
+      { timeoutMs: 20_000 },
+    );
+    expect(r.code).toBe(0);
+    const sent = readFileSync(join(state.dir, "..", "logs", "dorichat-sent.log"), "utf8")
+      .trim()
+      .split("\n");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.split("\t").slice(1, 3)).toEqual(["-1001", expect.stringContaining(".ts:")]);
+    expect(sent[0]?.split("\t")[3]).toBe("sendMessage hello");
+  } finally {
+    rmSync(join(state.dir, "..", "logs"), { recursive: true, force: true });
+    state.done();
+  }
+});

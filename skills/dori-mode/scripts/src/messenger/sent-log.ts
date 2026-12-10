@@ -4,8 +4,9 @@
  * Every send that goes through `Telegram` appends one line here: `시각 \t chat \t 보낸 곳 \t 글`.
  *
  * The record outlives no message: the line is written after the send succeeded, and nothing here may throw into the
- * caller. Values are masked on their shape and on the word before them, so a password typed after `암호` or `password`
- * never lands here; the file is 0600, and at 5 MB it becomes `.1`.
+ * caller. Every field is masked: shape first, then the secret word before it — after such a word the rest of the line
+ * goes, so the log fails closed rather than open. The file is 0600 before the first byte; when the `logs/` folder
+ * already existed it keeps its own mode (it is shared with the other dori logs), and at 5 MB the file becomes `.1`.
  *
  * The path comes from the caller's config (`dirname(stateDir)/logs`, the folder every other dori log uses), never from
  * `DORI_HOME`: lanes can run under different homes but share one state dir, and only the state dir decides where
@@ -38,49 +39,30 @@ const MASK = "«가림»";
 const BOT_TOKEN = /\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g;
 const GIT_TOKEN = /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}\b/g;
 const LONG_HEX = /\b[A-Fa-f0-9]{32,}\b/g;
-const PROSE = new Set("어요 아요 이에요 에요 합니다 습니다 해요 할게요 할래요 수 있어요 있어요 없어요".split(" "));
-/** Korean words that commonly follow `암호`/`비밀번호` as prose rather than as the secret itself. */
-const STEM_PROSE = ["창", "칸", "를", "을", "는", "가", "이", "따로", "확인", "요청", "질문", "입력", "부분"];
-const HANGUL_START = /^[가-힣]/;
-const HANGUL_PARTICLE_END = /(?:\s|에서|으로|로|부터|까지|에게|에는|에도|을|를|이|가|은|는|의|에|도|만|과|와)$/;
+
+const SRC_NAMED =
+  "(?<head>(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|password|passwd|pass|pw|pwd|auth|bearer|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*)\\s*[=:]\\s*)[^=\\s:]\\S*(?:\\s+[^=\\s:]+)*?(?=\\s+[A-Za-z0-9_-]+\\s*[=:]|$)";
+const SRC_TOKEN_NAMED =
+  "(?<head>(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|password|passwd|pass|pw|pwd|auth|bearer|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*)\\s*[=:]\\s*)\\d{5,}:[A-Za-z0-9_-]{20,}\\b";
+const SRC_WORD =
+  "(?<=^|[^\\S\\n])(?<head>(?<!\\w)(?:[A-Za-z0-9_-]*?(?:token|secret|password|passwd|pass|pw|pwd|auth|bearer|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*|(?:비밀번호|비번|암호|mtoken|otp))(?:는|은|이|가)?(?:\\s*(?:is|was)|[=:])?\\s+)\\S[^\\n]*";
 
 /** `token: 값`, `api_key=가나다` — the value runs to the next `key=`/`key:` or the end of the line, Korean included. */
-const NAMED_SECRET =
-  /(\b[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*\s*[=:]\s*)[^=\s:]\S*(?:\s+[^=\s:]+)*?(?=\s+[A-Za-z0-9_-]+\s*[=:]|$)/gim;
-/** `token 값`, `password is hunter2`, `맥 암호 hunter2`, `비밀번호 가나다` — the word before makes the next value a secret. */
-const WORD_SECRET =
-  /((?:^|[\s"'`([])(?:token|secret|password|passwd|비밀번호|비번|암호|mtoken|otp|otp\s*코드)\s*(?:is|was|=|:|은|는|이|가)?\s*)(\S[^\n]*)/gim;
+const NAMED_SECRET = new RegExp(SRC_NAMED, "gim");
+/** `api_token: 123456789:AAF…` — the named rule stops at the token's colon, so the token itself is caught here. */
+const AFTER_SECRET_NAME = new RegExp(SRC_TOKEN_NAMED, "gim");
+/** `맥 암호 hunter2`, `password is hunter2` — after the secret word the rest of the line goes: fail closed, not open. */
+const WORD_SECRET = new RegExp(SRC_WORD, "gim");
 
-/** `api_token: 123456789:AAF…` — the name's own value rule stops at the token's colon, so the token is caught here. */
-const AFTER_SECRET_NAME =
-  /(\b[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*\s*[=:]\s*)\d{5,}:[A-Za-z0-9_-]{20,}\b/gim;
-
-const isSecretWord = (w: string): boolean => {
-  if (!w || w.includes("«")) return false;
-  const stem = w.replace(HANGUL_PARTICLE_END, "");
-  if (!HANGUL_START.test(w)) return stem.length > 0;
-  return stem.length >= 2 && !PROSE.has(w) && !PROSE.has(stem) && !STEM_PROSE.some((p) => stem.endsWith(p));
-};
-
-/** Values are masked on the word before them too, and a mask that still carries a token shape is masked again. */
-export const maskSecrets = (text: string): string =>
+const maskAfter = (text: string): string =>
   text
-    .replace(BOT_TOKEN, MASK)
-    .replace(GIT_TOKEN, MASK)
-    .replace(NAMED_SECRET, (_m, prefix: string) => `${prefix}${MASK}`)
-    .replace(LONG_HEX, MASK)
-    .replace(WORD_SECRET, (_whole, prefix: string, rest: string) => {
-      const first = /^\S+/.exec(rest)?.[0] ?? "";
-      const head = first.startsWith(MASK)
-        ? first
-        : HANGUL_START.test(first)
-          ? (/^[가-힣]+/.exec(first)?.[0] ?? first)
-          : first;
-      return isSecretWord(head) ? `${prefix}${MASK}${rest.slice(head.length)}` : `${prefix}${rest}`;
-    })
-    .replace(AFTER_SECRET_NAME, (_m, prefix: string) => `${prefix}${MASK}`);
+    .replace(NAMED_SECRET, (_m, head: string) => `${head}${MASK}`)
+    .replace(AFTER_SECRET_NAME, (_m, head: string) => `${head}${MASK}`)
+    .replace(WORD_SECRET, (_m, head: string) => `${head}${MASK}`);
 
-/** One field of a log line: secrets masked (named and word-led, on the flattened line), tabs and newlines folded. */
+export const maskSecrets = (text: string): string =>
+  maskAfter(text.replace(BOT_TOKEN, MASK).replace(GIT_TOKEN, MASK).replace(LONG_HEX, MASK));
+/** One field of a log line: secrets masked, tabs and newlines folded, cut to `max` characters. */
 export const logField = (value: unknown, max: number): string => {
   const flat = String(value ?? "")
     .replace(/\r\n?/g, "\n")
@@ -112,8 +94,7 @@ const rotate = (path: string): void => {
     return;
   }
   try {
-    const fd = openSync(path, "wx", 0o600);
-    closeSync(fd);
+    closeSync(openSync(path, "wx", 0o600));
   } catch {
     if (existsSync(path)) return;
     try {
@@ -123,39 +104,37 @@ const rotate = (path: string): void => {
 };
 
 /**
- * Appends one line with a 0600 file and a 0700 folder: the mode is set on the open descriptor before the first byte,
- * so a file someone made world-readable is tightened before anything is written into it, never after.
+ * Appends one line with a 0600 file: the mode is set on the open descriptor before the first byte, so a file someone
+ * made world-readable is tightened before anything is written into it, never after. A `logs/` folder this call did not
+ * create keeps its own mode — other dori logs share it — and only one this call makes is 0700.
  */
 const appendPrivate = (path: string, line: string): void => {
   const dir = dirname(path);
   const ours = !existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const quiet = (fn: () => void): void => {
-    try {
-      fn();
-    } catch {}
-  };
-  if (ours) quiet(() => withHandle(dir, "r", (d) => fchmodSync(d, 0o700)));
-  const created = !existsSync(path);
-  withHandle(
-    path,
-    created ? "wx" : "a",
-    (fd) => {
-      fchmodSync(fd, 0o600);
-      writeSync(fd, `${line}\n`);
-      fsyncSync(fd);
-    },
-    0o600,
-  );
-};
-
-const withHandle = <T>(p: string, flag: string, fn: (fd: number) => T, mode?: number): T => {
-  const fd = mode === undefined ? openSync(p, flag) : openSync(p, flag, mode);
+  if (ours)
+    quietly(() => {
+      const d = openSync(dir, "r");
+      try {
+        fchmodSync(d, 0o700);
+      } finally {
+        closeSync(d);
+      }
+    });
+  const fd = openSync(path, existsSync(path) ? "a" : "wx", 0o600);
   try {
-    return fn(fd);
+    fchmodSync(fd, 0o600);
+    writeSync(fd, `${line}\n`);
+    fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
+};
+
+const quietly = (fn: () => void): void => {
+  try {
+    fn();
+  } catch {}
 };
 
 /**
