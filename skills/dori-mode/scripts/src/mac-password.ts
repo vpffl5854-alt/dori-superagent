@@ -13,7 +13,7 @@ import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { isPasswordApp, sheetPassword, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
-import { isStopped, macConfig, newId } from "./mac-jobs.ts";
+import { isStopped, macConfig, macDir, newId } from "./mac-jobs.ts";
 
 const PAGE = "https://doritalk.lsh5854.workers.dev/pw";
 const RSA = { name: "RSA-OAEP", hash: "SHA-256" } as const;
@@ -67,8 +67,9 @@ export const parseSealed = (data: string | undefined): { id: string; c: string }
   }
 };
 
-/** Where one ask's sealed password lands: the ask's id is the 🔐 page's request id (mac-password-ask.ts). */
-const inbox = (config: DoriConfig, ask: string): string => join(dirname(config.stateDir), "mac", "asks", ask, "sealed");
+/** Where one ask's sealed password lands: the ask's id is the 🔐 page's request id (mac-password-ask.ts), under the
+ * same stateDir/mac/asks the ask created — anything else is written where nobody reads. */
+const inbox = (config: DoriConfig, ask: string): string => macDir(config, "asks", ask, "sealed");
 
 /** 도리방's listener drops the sealed text here for the task that asked (only the owner's message counts). */
 export const keepSealed = (config: DoriConfig, s: { id: string; c: string }): void => {

@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
-import { helperPath, openSealed, pageUrl, parseSealed, publicKey, sheetAsks } from "../src/mac-password.ts";
+import { pwFile } from "../src/mac-password-ask.ts";
+import { helperPath, keepSealed, openSealed, pageUrl, parseSealed, publicKey, sheetAsks } from "../src/mac-password.ts";
 
 const cfg = (): DoriConfig => {
   const d = mkdtempSync(join(tmpdir(), "mac-pw-"));
@@ -32,6 +33,21 @@ test("the page seals with the Mac's public key and only this Mac opens it; the k
   const body = { id: "abc123", n: "nonce", pw: "fake1234" };
   expect(await openSealed(c, await seal(pub, body))).toEqual(body);
   await expect(openSealed(cfg(), await seal(pub, body))).rejects.toThrow();
+});
+
+test("a sealed password lands where the ask reads it (stateDir/mac/asks/<id>/sealed)", async () => {
+  const c = cfg();
+  const pub = await publicKey(c);
+  const sealed = await seal(pub, { id: "ask1ab", n: "nonce123", pw: "s3cret" });
+  const s = parseSealed(JSON.stringify({ id: "ask1ab", c: sealed }));
+  if (!s) throw new Error("parseSealed refused the page payload");
+  keepSealed(c, s);
+  expect(existsSync(pwFile(c, "ask1ab"))).toBe(true);
+  expect(await openSealed(c, (await Bun.file(pwFile(c, "ask1ab")).text()))).toEqual({
+    id: "ask1ab",
+    n: "nonce123",
+    pw: "s3cret",
+  });
 });
 
 test("what comes back through Telegram is a request id and sealed text, nothing else", () => {
