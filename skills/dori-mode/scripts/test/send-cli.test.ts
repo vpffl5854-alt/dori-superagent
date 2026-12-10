@@ -127,7 +127,7 @@ test("a telegram send with no DORI_SENT_LOG writes the line where the config say
       { timeoutMs: 20_000 },
     );
     expect(r.code).toBe(0);
-    const sent = readFileSync(join(state.dir, "logs", "dorichat-sent.log"), "utf8")
+    const sent = readFileSync(join(state.dir, "logs", "dorichat-sent.jsonl"), "utf8")
       .trim()
       .split("\n");
     expect(sent).toHaveLength(1);

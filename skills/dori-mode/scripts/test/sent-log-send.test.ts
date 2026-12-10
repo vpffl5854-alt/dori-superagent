@@ -18,7 +18,7 @@ const fields = (line: string): string[] => line.split("\t");
 test("an upload caption of 1500 characters is logged as the 1024 that Telegram got, not an uncut original", async () => {
   const state = withState();
   try {
-    const path = join(state.dir, "dorichat-sent.log");
+    const path = join(state.dir, "dorichat-sent.jsonl");
     const tg = new Telegram(async () => ok({ message_id: 5 }), fakeClock(0), "t", undefined, path);
     await tg.sendPhoto({ chatId: 7 }, new Uint8Array([1]), "p.png", "가".repeat(1500));
     const [, , , body] = fields(readFileSync(path, "utf8").trim());
@@ -31,7 +31,7 @@ test("an upload caption of 1500 characters is logged as the 1024 that Telegram g
 test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0600 again", () => {
   const state = withState();
   try {
-    const path = join(state.dir, "dorichat-sent.log");
+    const path = join(state.dir, "dorichat-sent.jsonl");
     writeFileSync(path, "", { mode: 0o644 });
     appendFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
     recordSent({ chat: 1, text: "after rotation" }, path, new Date("2026-12-08T01:02:03Z"));
@@ -51,13 +51,13 @@ test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0
 test("a failed rotation keeps the file and appends to it, and later lines still land in order", () => {
   const state = withState();
   try {
-    const blocked = join(state.dir, "locked", "dorichat-sent.log");
+    const blocked = join(state.dir, "locked", "dorichat-sent.jsonl");
     mkdirSync(join(blocked, ".."), { recursive: true });
     writeFileSync(blocked, "x".repeat(SENT_LOG_MAX_BYTES));
     mkdirSync(`${blocked}.1`); // a directory where .1 would go makes the rename fail
     recordSent({ chat: 1, text: "still appended" }, blocked);
     expect(readFileSync(blocked, "utf8").endsWith("\tstill appended\n")).toBe(true);
-    const path = join(state.dir, "dorichat-sent.log");
+    const path = join(state.dir, "dorichat-sent.jsonl");
     writeFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
     for (const t of ["first", "second", "third"]) recordSent({ chat: 1, text: t }, path);
     expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(3);
@@ -71,7 +71,7 @@ test("a log that cannot be written does not fail the send it records, and a devi
   try {
     const file = join(state.dir, "not-a-dir");
     writeFileSync(file, "");
-    for (const p of [join(file, "dorichat-sent.log"), undefined])
+    for (const p of [join(file, "dorichat-sent.jsonl"), undefined])
       expect(() => recordSent({ chat: 1, text: "x" }, p)).not.toThrow();
     // Recording must not block on something that is not a file: an open("a") on /dev/null or a FIFO would write into
     // it or wait for a reader. lstat sees a non-regular path and the line is dropped before any open.

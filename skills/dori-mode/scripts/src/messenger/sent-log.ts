@@ -28,8 +28,11 @@ export const SENT_LOG_TEXT_MAX = 2000;
 /** True under `bun test` (it sets `NODE_ENV=test`); an inherited environment is not a test run. */
 const isTestRun = (): boolean => process.env["NODE_ENV"] === "test";
 
-/** `dirname(stateDir)/logs/dorichat-sent.log`, next to `slack-inbound.log` and the other dori logs. */
-export const sentLogPath = (stateDir: string): string => join(stateDir, "..", "logs", "dorichat-sent.log");
+/**
+ * `dirname(stateDir)/logs/dorichat-sent.jsonl`, beside the other dori logs. Not `.log`: `dori incidents` reads every
+ * `.log` there and classifies prose by `error|failed|…`, and a reply quoting "the build failed" would become an incident.
+ */
+export const sentLogPath = (stateDir: string): string => join(stateDir, "..", "logs", "dorichat-sent.jsonl");
 
 /**
  * Where every client built from this config records. `DORI_SENT_LOG` is a test-only knob (honored only under a test
@@ -60,17 +63,19 @@ export const maskSecrets = (text: string): string => {
   return `«가림 (비밀값 의심, ${n}자)»`;
 };
 /**
- * One field of a log line: secrets masked, tabs and newlines folded, cut to `max` characters. The cut comes before the
- * mask (masking only ever shortens a match), so a line cut at the limit ends on whole text, never half a `«가림»`.
+ * One field of a log line: tabs folded, cut to `max` characters, newlines folded to `⏎`, then masked. A secret line
+ * becomes one whole `«가림 (비밀값 의심, N자)»` with N what survived the cut, so a cut can never leave half a secret or
+ * a clipped marker; a clean line is kept as it was, cut.
  */
-export const logField = (value: unknown, max: number): string =>
-  maskSecrets(
-    String(value ?? "")
+export const logField = (value: unknown, max: number): string => {
+  const kept = [
+    ...String(value ?? "")
       .replace(/\r\n?/g, "\n")
       .replace(/\t/g, " ")
       .slice(0, max),
-  ).replace(/\n+/g, "⏎");
-
+  ].join("");
+  return maskSecrets(kept).replace(/\n+/g, "⏎");
+};
 /** The first frame outside this file and `telegram.ts`: the code that sent, not the file that built the client. */
 export const senderOf = (stack: string | undefined = new Error().stack): string => {
   if (!stack) return "-";
@@ -150,7 +155,8 @@ const appendPrivate = (path: string, line: string): void => {
   const fd = openSync(path, "a", 0o600);
   try {
     fchmodSync(fd, 0o600);
-    writeSync(fd, `${line}\n`);
+    // Bytes, not a string: a surrogate pair cut by the field's limit must never make writeSync throw.
+    writeSync(fd, Buffer.from(`${line}\n`, "utf8"));
   } finally {
     closeSync(fd);
   }

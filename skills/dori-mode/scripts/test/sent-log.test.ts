@@ -29,15 +29,18 @@ test("a line with no secret word is recorded as it is; only a pasted 64+ hex key
   expect(maskSecrets("앞 " + "b".repeat(64) + " 뒤")).toBe("앞 «가림» 뒤");
 });
 
-test("a field is masked before the 2000-character cut is folded onto one line", () => {
+test("a field is cut to its limit, folded onto one line, and a cut secret line stays whole", () => {
   expect(logField("x".repeat(2500) + " password", 2000).length).toBeLessThanOrEqual(2000);
   expect(logField("line one\nline two", 2000)).toBe("line one⏎line two");
+  // Even at a limit below the marker, a secret line is one whole marker — never a clipped one — and N is what survived.
+  const line = "맥 암호 hunter2 hunter2";
+  for (const max of [5, 12, 23, 40]) expect(logField(line, max)).toBe(HIDDEN(Math.min(max, [...line].length)));
 });
 
 test("every field of the line is masked, and where and chat are not bodies", () => {
   const state = withState();
   try {
-    const path = join(state.dir, "dorichat-sent.log");
+    const path = join(state.dir, "dorichat-sent.jsonl");
     recordSent(
       { chat: -1001, where: "reports.ts:12", text: "password hunter2" },
       path,
@@ -80,17 +83,17 @@ test("a line cut at the limit ends on whole text, never on half a «가림» mar
 test("a 0600 file even when it was world-readable, a 0700 folder it makes, and a logs folder that exists keeps its mode", () => {
   const state = withState();
   try {
-    const path = join(state.dir, "fresh", "logs", "dorichat-sent.log");
+    const path = join(state.dir, "fresh", "logs", "dorichat-sent.jsonl");
     mkdirSync(join(state.dir, "fresh", "logs"), { recursive: true, mode: 0o755 });
     writeFileSync(path, "earlier\n", { mode: 0o644 });
     recordSent({ chat: 1, text: "sent after the mode fix" }, path);
     expect(statSync(path).mode & 0o777).toBe(0o600);
-    recordSent({ chat: 1, text: "first in a new folder" }, join(state.dir, "made", "logs", "dorichat-sent.log"));
+    recordSent({ chat: 1, text: "first in a new folder" }, join(state.dir, "made", "logs", "dorichat-sent.jsonl"));
     expect(statSync(join(state.dir, "made", "logs")).mode & 0o777).toBe(0o700);
     const shared = join(state.dir, "shared");
     mkdirSync(shared, { mode: 0o755 });
     chmodSync(shared, 0o755);
-    recordSent({ chat: 1, text: "hello" }, join(shared, "dorichat-sent.log"));
+    recordSent({ chat: 1, text: "hello" }, join(shared, "dorichat-sent.jsonl"));
     expect(statSync(shared).mode & 0o777).toBe(0o755);
   } finally {
     state.done();
@@ -115,7 +118,7 @@ test("a symlink at the log path is never followed, and a device never gets the l
 test("a file at 5 MB is moved to .1 before the new line, a failed rotation keeps it, and a bad path never throws", () => {
   const state = withState();
   try {
-    const path = join(state.dir, "dorichat-sent.log");
+    const path = join(state.dir, "dorichat-sent.jsonl");
     writeFileSync(path, "", { mode: 0o644 });
     writeFileSync(path, "x".repeat(5 * 1024 * 1024));
     recordSent({ chat: 1, text: "after rotation" }, path, new Date("2026-12-08T01:02:03Z"));
@@ -143,15 +146,15 @@ test("the log sits beside the other dori logs, and DORI_SENT_LOG is a test-only 
     process.env["DORI_HOME"] = join(state.dir, "home");
     delete process.env["DORI_SENT_LOG"];
     expect([sentLogPath("/x/.dori/state"), sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)]).toEqual([
-      "/x/.dori/logs/dorichat-sent.log",
-      "/x/.dori/logs/dorichat-sent.log",
+      "/x/.dori/logs/dorichat-sent.jsonl",
+      "/x/.dori/logs/dorichat-sent.jsonl",
     ]);
     process.env["DORI_SENT_LOG"] = "/tmp/override.log";
     expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/tmp/override.log");
     process.env["DORI_SENT_LOG"] = "logs/sent.log";
     expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe(join(process.cwd(), "logs/sent.log"));
     delete process.env["NODE_ENV"];
-    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/x/.dori/logs/dorichat-sent.log");
+    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/x/.dori/logs/dorichat-sent.jsonl");
   } finally {
     if (home === undefined) delete process.env["DORI_HOME"];
     else process.env["DORI_HOME"] = home;
