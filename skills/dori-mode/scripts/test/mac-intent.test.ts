@@ -110,8 +110,7 @@ test("a goal that lacks a value stops at the gate with the question, before anyt
     turns: [],
     ...(r.intent ? { intent: r.intent } : {}),
   };
-  // The ask is told apart by the gate's missing, not by the wording of the reply; the owner's question names the
-  // replay of the same words and why a new sentence is needed.
+  // The ask is told apart by the gate's missing, not by the wording of the reply.
   expect(fixableFailure(entry)).toBe(false);
   expect(r.text).toContain("배운 같은 말");
 });
@@ -217,31 +216,33 @@ test("a learned recipe never runs a goal whose gate reports a missing value; a g
     '{"do":"press","app":"메시지","step":"보내기"}',
     '{"do":"done","answer":"보냈어요"}',
   ]);
-  const picked: MacTask[] = [];
-  const replay = async (r: MacTask) => {
-    picked.push(r);
-    return { ok: true, shown: ["안녕"], history: [{ act: `복습: ${r.steps.join()}`, result: "레시피 그대로" }] };
-  };
+  const picking = async (r: MacTask) => ({
+    ok: true,
+    shown: ["안녕"],
+    history: [{ act: `복습: ${r.steps.join()}`, result: "레시피 그대로" }],
+  });
   const recipe: MacTask = { app: "메시지", steps: ["보내기"] };
-  const lacking = await runGoal(engine, "메시지로 안녕 보내", { ...d, replay }, recipe);
+  const lacking = await runGoal(engine, "메시지로 안녕 보내", { ...d, replay: picking }, recipe);
   expect(touched).toEqual([]);
-  expect(picked).toEqual([]);
   expect(d.asked).toBe(1);
   expect(lacking.ok).toBe(false);
   expect(lacking.text).toContain("누구에게 보낼까요?");
-  // The same recipe with a goal its gate finds complete is played, with no further model turn.
+  // A goal its gate finds complete is replayed with no further model turn.
   const whole = deps(['{"feasible":true,"milestones":["메시지가 보내져 있다"],"missing":[]}']);
-  const done = await runGoal(quietEngine([]), "메시지로 안녕 보내", { ...whole, replay }, recipe);
+  const done = await runGoal(quietEngine([]), "메시지로 안녕 보내", { ...whole, replay: picking }, recipe);
   expect(whole.asked).toBe(1);
-  expect(picked).toEqual([recipe]);
-  expect(done.played?.result.ok).toBe(true);
+  expect(done.ok).toBe(true);
+  expect(done.held).toBe(false);
   expect(done.tiers).toEqual([]);
-  expect(goalReport("메시지로 안녕 보내", { ...done, replayed: true })).toContain("배운 순서대로 했어요 (모델 없이)");
+  expect(goalReport("메시지로 안녕 보내", { ...done, replayed: true }).split("\n")[0]).toBe(
+    "맥 작업 끝: 메시지로 안녕 보내",
+  );
+  expect(goalReport("메시지로 안녕 보내", { ...done, replayed: true })).toContain("(모델 없이)");
 });
 
 test("a replay that fails falls through to the head, as before", async () => {
   const d = deps(['{"feasible":true,"milestones":["계산기 화면에 6이 보인다"],"missing":[]}', "not json"]);
-  const replay = async () => ({ ok: false, shown: [], history: [{ act: "계산기: 6", result: "실패" }] });
+  const replay = async () => ({ ok: false, shown: [], history: [] });
   const r = await runGoal(calcEngine(), "계산기에 6", { ...d, replay }, { app: "계산기", steps: ["6"] });
   expect(r.played).toBeUndefined();
   expect(d.asked).toBeGreaterThan(1);

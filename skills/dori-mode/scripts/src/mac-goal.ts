@@ -152,7 +152,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
   // recipe never runs a goal whose gate would stop for a value. A failed replay falls through to the head, as before.
   const played = recipe && d.replay ? await d.replay(recipe) : undefined;
   if (played?.ok && recipe)
-    return { ...finish(true, ""), history: played.history, tiers: [], played: { recipe, result: played } };
+    return { ...(await finish(true, "")), history: played.history, tiers: [], played: { recipe, result: played } };
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     if (d.stopped()) return finish(false, '도리방 "멈춰"로 멈췄어요');
     let wins = await windows();

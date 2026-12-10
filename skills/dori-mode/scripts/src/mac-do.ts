@@ -10,7 +10,7 @@ import { dorichatBot } from "./dorichat-bot.ts";
 import type { DoriConfig } from "./config.ts";
 import { findWindow, type MacTask, type Win } from "./mac.ts";
 import { enginePath, foregroundGranted, openEngine } from "./mac-engine.ts";
-import { type GoalResult, runGoal, type ReplayResult } from "./mac-goal.ts";
+import { type GoalResult, type ReplayResult, runGoal } from "./mac-goal.ts";
 import { sendCmd } from "./browser-bridge.ts";
 import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.ts";
 import type { Browser } from "./mac-web.ts";
