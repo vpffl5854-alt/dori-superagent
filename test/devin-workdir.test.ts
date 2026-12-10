@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { devinWorkdir } from "../src/harness.ts";
 
-// \`{{devinWorkdir}}\` is the one prompt variable the repository cannot spell itself: a home directory names its owner
+// `{{devinWorkdir}}` is the one prompt variable the repository cannot spell itself: a home directory names its owner
 // (2026-12-10 review: the variable had no test).
 const home = (config?: unknown): string => {
   const root = mkdtempSync(join(tmpdir(), "dori-devin-workdir-"));
