@@ -102,10 +102,25 @@ running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
         # --help exactly, two dashes, whole token: that is what the CLI reads as its usage, wherever it sits on the line
         # (review o/r#20 --help and review --help o/r#20 both print usage and start no review). A single-dash -help is
         # not the CLI help but a value or a positional, so it must not let a running review push through.
-        for (k = i + 1; k <= NF; k++) {
-          if (k > j && ($k == "--help" || $k ~ /^--help=/)) { usage = 1; break }
-          if (k < j && $k == "--help") { usage = 1; break }
+        # Walked the way cli-args.ts reads them: a flag the CLI calls boolean stands alone, anything else swallows the
+        # next token as its value. So --model --help passes --help as a value and the review starts, while
+        # review o/r#1 --help is the CLI usage and no review runs (2026-12-10 review).
+        help = 0
+        k = i + 1
+        while (k <= NF) {
+          t = $k
+          # Position matters: before the verb --help=yes is a boolean the CLI splits, so the review after it still runs;
+          # after the verb either spelling is the usage (2026-12-10 review).
+          if (t == "--help") { help = 1; break }
+          if (t ~ /^--help=/ && k > j) { help = 1; break }
+          nm2 = t
+          sub(/^-+/, "", nm2)
+          sub(/=.*/, "", nm2)
+          if (t !~ /^-/) k += 1
+          else if ((t ~ /=/) || (nm2 in bool)) k += 1
+          else k += 2
         }
+        usage = help
         if (usage) continue
         at = 0
         for (k = j + 1; k <= NF; k++) if ($k ~ /#[0-9]+$/) { at = k; break }
