@@ -26,8 +26,11 @@ const pattern = (): string => {
 
 const OWNER = "zb";
 /** The exact shape the receiver logs, with the timestamp the matcher has to step over. */
+// The shape the receiver writes (discord-message.ts formatInbound): INBOUND discord <source> <channel> <guild> <id>
+// [수신 | author] "<json>" ... - there is no space between the id and the tag, so a fixture with one proves nothing
+// (2026-12-10 review).
 const line = (who: string, text: string): string =>
-  `[2026-12-10T21:03:11Z] INBOUND 123456789012345678 [수신 | ${who}] "{"content":"${text}","author":"x"}"`;
+  `[2026-12-10T21:03:11Z] INBOUND discord guild-1 channel-1 guild [수신 | ${who}] ${JSON.stringify(text)} 반응=없음 ${text}`;
 
 const matches = (l: string): boolean => {
   const p = pattern();
