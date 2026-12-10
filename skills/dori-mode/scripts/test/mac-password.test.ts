@@ -43,7 +43,7 @@ test("a sealed password lands where the ask reads it (stateDir/mac/asks/<id>/sea
   if (!s) throw new Error("parseSealed refused the page payload");
   keepSealed(c, s);
   expect(existsSync(pwFile(c, "ask1ab"))).toBe(true);
-  expect(await openSealed(c, (await Bun.file(pwFile(c, "ask1ab")).text()))).toEqual({
+  expect(await openSealed(c, await Bun.file(pwFile(c, "ask1ab")).text())).toEqual({
     id: "ask1ab",
     n: "nonce123",
     pw: "s3cret",
