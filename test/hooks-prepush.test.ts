@@ -186,10 +186,11 @@ test("the override lets the push through and says so on stderr", () => {
 test("the real ps reads the process table without the failure message", () => {
   const r = run(`${fakeBun()}:${shell}`);
   const err = r.stderr.toString();
+  // A real review blocking this push is the one case where stderr is expected to say something; every other run has to be
+  // silent, so a guard that starts printing noise on a healthy push still fails here (2026-12-10 review).
   if (err.includes("push blocked")) return console.warn(SKIPPED_REVIEW);
   if (err.includes("could not read")) return console.warn(SKIPPED);
-  const blamed = ["could not read", "cannot see a review here", "no list from bun"];
-  expect(blamed.filter((s) => err.includes(s))).toEqual([]);
+  expect(err).toBe("");
 });
 test("the hook hands ps its four arguments, with no terminal path or other flag added", () => {
   // A ps that reads the terminal's width from stdin (BSD), or takes the last `-ww` as a control argument (`-t` naming
