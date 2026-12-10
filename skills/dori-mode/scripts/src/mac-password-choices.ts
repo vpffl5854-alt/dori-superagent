@@ -16,7 +16,12 @@ export const passwordChoices = (snapshot: string): { choices: Choice[]; note?: s
   if (!always) return { choices: [{ label: "🔐 암호 넣고 확인" }] };
   const words = [...snapshot.matchAll(/statictext [^\n]*?: "([^"\n]*)"/g)].map((m) => m[1] ?? "").join("\n");
   const names = [...words.matchAll(/[‘“']([^’”'\n]+)[’”']/g)].map((m) => m[1] ?? "");
-  if (names.some((n) => OURS.test(n))) return { choices: [{ label: "🔐 암호 넣고 항상 허용", press: always }] };
+  // The grant is about the item the sheet names as the secret it wants ("... ‘<item>’ 키의 기밀 정보를 ..."), so only that
+  // name may decide it. A lookalike quoted somewhere else (a proposed name, a path in the sentence) must not turn a sheet
+  // into one silent "always allow" button: with one button out, nothing on screen names the item (2026-12-10 review).
+  const item = [...words.matchAll(/[‘“']([^’”'\n]+)[’”']\s*키의/g)].map((m) => m[1] ?? "");
+  if (item.length > 0 && item.every((n) => OURS.test(n!)) && names.length > 0)
+    return { choices: [{ label: "🔐 암호 넣고 항상 허용", press: always }] };
   const once = buttons.find((b) => /^(?:허용|allow)$/i.test(b));
   return {
     choices: [

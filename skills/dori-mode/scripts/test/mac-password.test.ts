@@ -103,6 +103,22 @@ const access = (item: string) =>
     '  - button "허용" [ref=e8]',
   ].join("\n");
 
+test("a lookalike name elsewhere on the sheet never becomes one silent 항상 허용 button", () => {
+  // A page that proposes an item named like ours puts that name in its own words while asking for something else; with one
+  // button out nothing on screen would name the item, so the owner's choice stays (2026-12-10 review).
+  const sheet = [
+    "- window [ref=e1] app=SecurityAgent (focused)",
+    '  - statictext [ref=e3]: "dori-backup 이(가) 키체인에 있는 ‘로그인’ 키의 기밀 정보를 사용하려고 합니다."',
+    '  - statictext [ref=e4]: "제안된 이름: ‘dori-helper’"',
+    "  - textfield [ref=e5] (focused)",
+    '  - button "항상 허용" [ref=e6]',
+    '  - button "허용" [ref=e8]',
+  ].join("\n");
+  const got = passwordChoices(sheet);
+  expect(got.choices.map((c) => c.label)).toEqual(["🔐 암호 넣고 이번만 허용", "🔐 암호 넣고 항상 허용"]);
+  expect(got.note).toBeDefined();
+});
+
 test("our secret's keychain sheet takes the password and 항상 허용; others leave 항상 to the owner; the rest OK only", () => {
   expect(passwordChoices(access("dori-discord-token"))).toEqual({
     choices: [{ label: "🔐 암호 넣고 항상 허용", press: "항상 허용" }],
