@@ -16,9 +16,10 @@ POLL="${SUPERDORI_BRIDGE_POLL:-2}"
 # 그것을, 없으면 이 홈의 config.json 이 이미 가진 discordOwner 를 읽는다(cost-monthly 와 같은 방식). 둘 다 없으면
 # 아무 글도 넘기지 않고 이유를 남긴 뒤 멈춘다 — [수신 | ] 로 조용히 아무것도 안 맞는 것이 제일 나쁘다.
 config_owner() {
+  # The error is kept, not thrown away: a config that cannot be read and one without the key are different problems,
+  # and the operator has to see which file was tried (2026-12-10 review).
   python3 -c 'import json,sys
-print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())' "$(config_path)" 2>/dev/null \
-    || printf ''
+print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())' "$(config_path)"
 }
 # This home's config, by the same rule install-host renders with: DORI_CONFIG, then DORI_HOME, then the host jobs'
 # home ~/.dori-superagent — which is also where this job's log and state live. The two files state one order on purpose.
@@ -38,7 +39,12 @@ case "$OWNER" in
     ;;
 esac
 if [ -z "$OWNER" ]; then
-  printf '%s\n' "디코브리지: 주인 디스코드 이름이 없어 아무 글도 넘기지 않는다 (SUPERDORI_OWNER 또는 config.json 의 discordOwner)." >&2
+  config="$(config_path)"
+  if [ ! -r "$config" ]; then
+    printf '%s\n' "디코브리지: 설정 파일을 읽을 수 없어 아무 글도 넘기지 않는다: $config" >&2
+  else
+    printf '%s\n' "디코브리지: $config 에 discordOwner 가 없어 아무 글도 넘기지 않는다 (SUPERDORI_OWNER 또는 그 키)." >&2
+  fi
   exit 1
 fi
 
@@ -74,10 +80,10 @@ while :; do
       # 리드에는 지브가 '리드'를 넣어 시킨 글만 넣는다(decisions.md 2026-11-24). 나머지(봇 글, 잡담, '리드' 없는
       # 지브 글)는 디코도리 판(discord-chat)이 맡는다. 예전엔 route=chat 만 뺐더니 리드에 넘어간 30건 중 28건이
       # 봇 글이었다(2026-11-26 실측).
-      # `[수신 | $OWNER]` 는 정확한 한 조각으로만 맞춘다(구분자와 이름을 정확히): 부분문자열이면 'OWNER' 가 'OWNER2' 에도,
-      # 빈 이름이면 누구에게나 맞는다. 이름은 위에서 공백 금지로 검증했다.
+      # `[수신 | $OWNER]` 와 리드 지시는 각각 한 조각으로만 맞춘다: 부분문자열이면 'OWNER' 가 'OWNER2' 에도, 빈 이름이면
+      # 누구에게나 맞고, 끝의 리드도 본문 어디에나 있기만 하면 다른 사람 글까지 넘어간다(2026-12-10 review).
       case "$line" in
-        INBOUND\ *"[수신 | $OWNER]"*리드*) send_line "$line" ;;
+        INBOUND\ *" [수신 | $OWNER] "*"리드"*) send_line "$line" ;;
       esac
     done <<< "$chunk"
   fi

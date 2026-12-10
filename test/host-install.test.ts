@@ -38,6 +38,22 @@ const templateNames = (): string[] =>
     .filter((f) => f.endsWith(".plist"))
     .sort();
 
+test("no template token survives a render, whatever grep the templates are read with", () => {
+  // The renderer's token test uses two `grep -e` patterns rather than the GNU-only `a\|b` (2026-12-10 review).
+  // This Mac's grep is GNU-compatible, so it cannot reproduce the BSD failure; what it can pin is the outcome the fix
+  // exists for - every written plist is token-free - which fails the moment a render takes the copy branch.
+  const b = box();
+  try {
+    expect(run(b.home, "--dir", b.out).exitCode).toBe(0);
+    const written = readdirSync(b.out).map((n) => join(b.out, n));
+    expect(written.length).toBeGreaterThan(0);
+    const leftovers = written.filter((f) => /__HOME__|__STORE__/.test(readFileSync(f, "utf8")));
+    expect(leftovers).toEqual([]);
+  } finally {
+    after(roots);
+  }
+});
+
 test("every template renders the machine's home in place of __HOME__ and stays a valid plist", () => {
   const b = box();
   try {
