@@ -43,8 +43,10 @@ export type Pending = { readonly id: string; readonly label: string; readonly qu
  */
 export const pendingBacklog = (home: string, stateDir: string): Pending[] => {
   const record = pressed(stateDir);
+  // Sorted by id like approvedItems: the button keyboard and the waiting section read the same twice in a row.
   return items(home)
     .filter(({ id, b }) => b.status === "open" && !record[id] && DECIDED_ID.test(id))
+    .sort((a, b) => a.id.localeCompare(b.id))
     .map(({ id, b }) => ({
       id,
       label: buttonLabel({ id, title: b.title ?? "" }),
