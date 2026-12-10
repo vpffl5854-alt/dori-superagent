@@ -108,10 +108,10 @@ test("a password prompt gets the 🔐 path once, never an allow button", async (
   const screen = { text: SHEET, open: true, app: "SecurityAgent" };
   const { e, pressed } = engine(screen);
   const waited: string[] = [];
-  const wait = async (app: string) => (waited.push(app), false);
+  const wait = async (app: string, sheet: string) => (waited.push(`${app}:${sheet}`), false);
   expect(await scanConsent(e, c, wait)).toBe(1);
   expect(await scanConsent(e, c, wait)).toBe(0);
-  expect(waited).toEqual(["SecurityAgent"]);
+  expect(waited).toEqual(["SecurityAgent:569"]);
   const id = (readdirSync(macDir(c, "consent")).find((f) => f.endsWith(".json")) ?? "").replace(/\.json$/, "");
   expect(recordDecision(c, id, 0)).toBe(true);
   expect(await applyConsent(e, c)).toBe(0);
@@ -131,8 +131,8 @@ test("a press sent for a password prompt before this fix is dropped, and the pro
   expect(await applyConsent(e, c)).toBe(0);
   expect(pressed).toEqual([]);
   const waited: string[] = [];
-  expect(await scanConsent(e, c, async (app) => (waited.push(app), true))).toBe(1);
-  expect(waited).toEqual(["SecurityAgent"]);
+  expect(await scanConsent(e, c, async (app, sheet) => (waited.push(`${app}:${sheet}`), true))).toBe(1);
+  expect(waited).toEqual(["SecurityAgent:569"]);
 });
 
 test("a password field in another prompt app is the owner's at the Mac: no buttons, no typing", async () => {
@@ -143,7 +143,7 @@ test("a password field in another prompt app is the owner's at the Mac: no butto
     app: "CoreServicesUIAgent",
   });
   const waited: string[] = [];
-  expect(await scanConsent(e, c, async (app) => (waited.push(app), true))).toBe(1);
+  expect(await scanConsent(e, c, async (app, sheet) => (waited.push(`${app}:${sheet}`), true))).toBe(1);
   expect(waited).toEqual([]);
   expect(pressed).toEqual([]);
   expect(await scanConsent(e, c, async (app) => (waited.push(app), true))).toBe(0);

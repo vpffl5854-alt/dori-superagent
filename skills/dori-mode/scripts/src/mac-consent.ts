@@ -33,7 +33,7 @@ type Saved = {
   readonly password?: boolean;
 };
 /** How a password prompt is waited on; a test stands in for the 🔐 round trip. */
-export type WaitPassword = (app: string) => Promise<boolean>;
+export type WaitPassword = (app: string, sheet: string) => Promise<boolean>;
 
 /** The prompt's words and its choice buttons from its accessibility snapshot. */
 export const readPrompt = (snapshot: string): PromptView => ({
@@ -71,7 +71,7 @@ const snapshotOf = async (e: Engine, id: string): Promise<string> =>
 export const scanConsent = async (
   e: Engine,
   config: DoriConfig,
-  wait: WaitPassword = (app) => waitPassword(config, e, app, { job: false }),
+  wait: WaitPassword = (app, sheet) => waitPassword(config, e, app, { job: false, sheet }),
 ): Promise<number> => {
   const bot = dorichatBot(config);
   const chatId = bot?.cfg.chatId;
@@ -101,7 +101,7 @@ export const scanConsent = async (
       // Only SecurityAgent's sheet can be typed into from here; a password field elsewhere is the owner's at the Mac.
       console.log(`MAC_CONSENT_PASSWORD ${id} ${w.app}`);
       sent++;
-      if (isPasswordApp(w.app)) await wait(w.app);
+      if (isPasswordApp(w.app)) await wait(w.app, w.id);
       else if (bot && chatId)
         await bot.tg.send(
           { chatId },

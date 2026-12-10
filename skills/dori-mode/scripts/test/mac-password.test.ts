@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
+import { sheetMark } from "../src/mac-password-choices.ts";
 import {
   helperPath,
+  keepSealed,
   openSealed,
   pageUrl,
   parseSealed,
@@ -64,7 +66,7 @@ test("the helper types only into the sheet's password field, with the keys poste
   expect(src).toContain("send(53, nil)");
   const ts = await Bun.file(join(import.meta.dir, "..", "src", "mac-password.ts")).text();
   expect(ts).toContain("passwordWaitMs ?? 60_000");
-  expect(ts).toContain('["--cancel", ...target]');
+  expect(ts).toContain('["--cancel", ...target, ...mark]');
   expect(helperPath(cfg())).toEndWith("/bin/mac-pw-type");
 });
 
@@ -152,4 +154,80 @@ test("the 🔐 message shows the sheet and one button per choice; outside a task
   expect(kb.map((row) => row[0]?.text)).toEqual(["🔐 암호 넣고 항상 허용"]);
   expect(kb[0]?.[0]?.web_app.url).toContain("#id=");
   expect(said.at(-1)?.text).toBe("맥 암호 창이 닫혔어요.");
+});
+
+const plain = [
+  "- window [ref=e1] app=SecurityAgent (focused)",
+  '  - statictext [ref=e3]: "‘시스템 설정’이(가) 변경하려고 합니다."',
+  "  - textfield [ref=e5] (focused)",
+  '  - button "취소" [ref=e6]',
+  '  - button "확인" [ref=e7]',
+].join("\n");
+
+test("the helper is told which sheet window by its first line, and acts on that window only", async () => {
+  expect(sheetMark(access("dori-x"))).toBe("security이(가) 키체인에 있는 ‘dori-x’ 키의 기밀 정보를 사용하려고 합니다.");
+  expect(sheetMark('- button "확인" [ref=e1]')).toBe("");
+  const src = await Bun.file(join(import.meta.dir, "..", "helpers", "mac-pw-type.swift")).text();
+  expect(src).toContain('"--window-text"');
+  expect(src.indexOf("focus-other-window")).toBeLessThan(src.indexOf("readDataToEndOfFile"));
+  expect(src.indexOf("no-window")).toBeLessThan(src.indexOf('args.contains("--cancel")'));
+  expect(src).toContain("sheetWin.map { [$0] } ?? windows");
+  const ts = await Bun.file(join(import.meta.dir, "..", "src", "mac-password.ts")).text();
+  expect(ts).toContain('["--window-text", sheetMark(snap)]');
+});
+
+/** A fake 맥손 engine: SecurityAgent windows and what each shows, changeable while the 🔐 request waits. */
+const sheets = (start: Record<string, string>) => {
+  const shows = { ...start };
+  const e: Engine = {
+    call: async (method: string, params?: unknown): Promise<Reply> => {
+      if (method === "windows")
+        return { result: Object.keys(shows).map((id) => ({ id, app: "SecurityAgent", title: "", focused: true })) };
+      if (method === "ax.snapshot") return { result: { text: shows[(params as { target: string }).target] ?? "" } };
+      return { result: {} };
+    },
+    close: async () => undefined,
+  };
+  return { e, shows };
+};
+const kbOf = (markup: unknown) =>
+  ((markup as { keyboard?: { text: string; web_app: { url: string } }[][] } | undefined)?.keyboard ?? []).map(
+    (row) => row[0],
+  );
+
+test("when the sheet changes while 도리방 answers, nothing is typed and new buttons go out", async () => {
+  const c = { ...cfg(), mac: { passwordPollMs: 100 } } as DoriConfig;
+  const pub = await publicKey(c);
+  const { e, shows } = sheets({ "9": access("dori-discord-token") });
+  const said: { text: string; markup?: unknown }[] = [];
+  const ok = await waitPassword(c, e, "SecurityAgent", {
+    job: false,
+    sheet: "9",
+    say: async (text, markup) => {
+      said.push({ text, markup });
+      const b = kbOf(markup)[0];
+      if (said.length !== 1 || !b) return;
+      // The owner presses 항상 허용, but before it lands the sheet turns into one with no 항상 허용.
+      const q = new URLSearchParams(b.web_app.url.split("#")[1]);
+      shows["9"] = plain;
+      keepSealed(c, { id: q.get("id") ?? "", c: await seal(pub, { id: q.get("id"), n: q.get("n"), pw: "fake1234" }) });
+      setTimeout(() => delete shows["9"], 400);
+    },
+  });
+  expect(ok).toBe(true);
+  expect(said[1]?.text).toContain("내용이 바뀌어서 넣지 않았어요");
+  expect(kbOf(said[1]?.markup).map((b) => b?.text)).toEqual(["🔐 암호 넣고 확인"]);
+  expect(said.at(-1)?.text).toBe("맥 암호 창이 닫혔어요.");
+});
+
+test("with two sheets up, the one being answered is the one watched", async () => {
+  const c = { ...cfg(), mac: { passwordPollMs: 100 } } as DoriConfig;
+  const { e, shows } = sheets({ "8": plain, "9": access("dori-x") });
+  setTimeout(() => delete shows["9"], 300);
+  const said: string[] = [];
+  const ok = await waitPassword(c, e, "SecurityAgent", { job: false, sheet: "9", say: async (t) => void said.push(t) });
+  expect(ok).toBe(true);
+  expect(said[0]).toContain("dori-x");
+  expect(said.at(-1)).toBe("맥 암호 창이 닫혔어요.");
+  expect(shows["8"]).toBe(plain);
 });
