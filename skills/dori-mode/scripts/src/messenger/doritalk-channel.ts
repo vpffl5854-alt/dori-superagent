@@ -39,7 +39,7 @@ const NOTICE_TIMEOUT_MS = 10_000;
 const MODE_WORDS: ReadonlySet<string> = new Set(["--ask", "--status", "--photo"]);
 
 export type DoritalkSay = {
-  /** The say command's argv prefix, e.g. `/Users/jib/.local/bin/doritalk-say`. */
+  /** The say command's argv prefix, e.g. `/Users/example/.local/bin/doritalk-say`. */
   readonly say: string;
   readonly run: Runner;
   /** Overridable so a test can watch a real timeout instead of waiting out the production budget. */

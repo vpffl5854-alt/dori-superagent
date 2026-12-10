@@ -38,6 +38,7 @@ const PLACEHOLDER_HOMES = new Map<string, string>([
   ["you", "docs addressed to the reader (/Users/you)"],
   ["u", "the socket fixture in test/fake-omo-host.ts"],
   ["runner", "GitHub Actions' own account (/home/runner), never a person's"],
+  ["x", "the shortest stand-in for a home or a CLI path: mac-tab and vault-guard fixtures"],
 ]);
 
 const TOKENS: readonly RegExp[] = [
