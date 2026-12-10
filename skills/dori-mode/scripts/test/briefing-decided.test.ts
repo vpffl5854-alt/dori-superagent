@@ -102,5 +102,5 @@ test("the briefing names only undecided questions and says the approved ones in 
   rmSync(home, { recursive: true, force: true });
   const text = printed.join("\n");
   expect(text).toContain("[승인 기다리는 것] 1건\n- #2: postgres or sqlite?");
-  expect(text).toContain("[승인됨, 시작 대기] 3개 — hunt-bun-1: oven-sh/bun#1, fix-a, old");
+  expect(text).toContain("[승인됨, 시작 대기] 3개 — fix-a, hunt-bun-1: oven-sh/bun#1, old");
 });

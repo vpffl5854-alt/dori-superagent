@@ -45,7 +45,9 @@ const NAMES_MAX = 5;
 /** One line for work the owner already approved: a count, then a few names; it is never a section of its own. */
 const approvedLine = (names: readonly string[]): string[] => {
   if (names.length === 0) return [];
-  const first = names.slice(0, NAMES_MAX).map((n) => clip(n));
+  // The list arrives in the backlog directory's order, which differs by filesystem: sort so the same set reads the same.
+  const sorted = [...names].sort((a, b) => a.localeCompare(b));
+  const first = sorted.slice(0, NAMES_MAX).map((n) => clip(n));
   const rest = names.length > NAMES_MAX ? ` 외 ${names.length - NAMES_MAX}` : "";
   return [`[승인됨, 시작 대기] ${names.length}개 — ${first.join(", ")}${rest}`, ""];
 };
