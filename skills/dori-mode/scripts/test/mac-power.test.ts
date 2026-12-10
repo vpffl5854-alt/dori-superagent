@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type PowerDeps, power } from "../src/mac-power.ts";
+import { type PowerDeps, power, powerOk } from "../src/mac-power.ts";
 
 const deps = (codes: Record<string, number>, pw?: string, stopAfter = Infinity) => {
   const calls: string[] = [];
@@ -87,5 +87,18 @@ describe("mac power", () => {
     expect(await power("sleep", t.d)).toContain("MAC_SLEEP_FAILED rc=1");
     expect(t.records).toHaveLength(1);
     expect(t.records[0]).toContain("MAC_SLEEP_FAILED");
+  });
+
+  test("only a power-off that went out counts as success for the exit code", () => {
+    for (const ok of ["MAC_SHUTDOWN_NOW system-events", "MAC_RESTART_NOW sudo", "MAC_SLEEP_NOW"])
+      expect(powerOk(ok)).toBe(true);
+    for (const bad of [
+      "MAC_RESTART_STOPPED",
+      "MAC_SHUTDOWN_NO_PASSWORD",
+      "MAC_RESTART_SUDO_FAILED rc=1 x",
+      "MAC_SLEEP_FAILED rc=1",
+      "usage: dori-skill mac power sleep|restart|shutdown",
+    ])
+      expect(powerOk(bad)).toBe(false);
   });
 });

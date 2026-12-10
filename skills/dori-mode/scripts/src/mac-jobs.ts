@@ -33,6 +33,7 @@ export type MacConfig = {
   readonly settingsFree?: boolean;
   /** How long a task waits for the owner to type the Mac password (ms, 1 min by default; then the sheet is closed with Escape). */
   readonly passwordWaitMs?: number;
+  readonly powerPasswordWaitMs?: number; // `mac power`'s 🔐 wait (default 3 min), not the sheet wait above
   /** The page inside Telegram where the owner types the Mac password (mac-password.ts). */
   readonly passwordPage?: string;
 };

@@ -224,7 +224,7 @@ export const askPassword = async (
   config: DoriConfig,
   why: string,
   say: Tell = tellDorichat(config),
-  ms = macConfig(config).passwordWaitMs ?? 180_000,
+  ms = macConfig(config).powerPasswordWaitMs ?? 180_000,
 ): Promise<string | undefined> => {
   const { id, n, button } = await request(config);
   console.log(`MAC_PASSWORD_ASK ${id}`);
@@ -245,6 +245,6 @@ export const askPassword = async (
     }
     console.log("MAC_PASSWORD_REFUSED not this request");
   }
-  await say("암호가 안 와서 그만뒀어요", { remove_keyboard: true });
+  await say(isStopped(config) ? "멈춰서 그만뒀어요" : "암호가 안 와서 그만뒀어요", { remove_keyboard: true });
   return undefined;
 };

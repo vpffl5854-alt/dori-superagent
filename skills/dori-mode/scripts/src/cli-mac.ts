@@ -8,7 +8,7 @@ import { enginePath, openEngine } from "./mac-engine.ts";
 import { applyConsent, scanConsent } from "./mac-consent.ts";
 import { doAndReport } from "./mac-do.ts";
 import { askPassword } from "./mac-password.ts";
-import { power, sudoWith } from "./mac-power.ts";
+import { power, powerOk, sudoWith } from "./mac-power.ts";
 import {
   decidePending,
   dequeue,
@@ -147,16 +147,18 @@ const mac: Command = async ({ positionals, opt, values, config }) => {
       );
     });
   if (sub === "press") return printSubmitted(await submit(config, taskFrom(opt), send));
-  if (sub === "power")
-    return void console.log(
-      await power(a, {
-        run,
-        sudo: sudoWith,
-        askPassword: (why) => askPassword(config, why),
-        stopped: () => isStopped(config),
-        record: (line) => appendFileSync(macDir(config, "power.log"), `${line}\n`),
-      }),
-    );
+  if (sub === "power") {
+    const out = await power(a, {
+      run,
+      sudo: sudoWith,
+      askPassword: (why) => askPassword(config, why),
+      stopped: () => isStopped(config),
+      record: (line) => appendFileSync(macDir(config, "power.log"), `${line}\n`),
+    });
+    console.log(out);
+    if (!powerOk(out)) process.exitCode = 1;
+    return;
+  }
   if (sub === "do") {
     const goal = opt("text") ?? die('do needs --text "맥에서 할 일"');
     const id = newId();

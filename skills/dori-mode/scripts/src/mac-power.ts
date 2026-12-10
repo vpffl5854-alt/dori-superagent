@@ -50,6 +50,9 @@ const step = async (action: string | undefined, d: PowerDeps): Promise<string> =
   return r.code === 0 ? `${tag}_NOW sudo` : `${tag}_SUDO_FAILED rc=${r.code} ${r.err.trim().slice(0, 120)}`;
 };
 
+/** Only a power-off that went out exits 0; no password, sudo refused, 멈춰, a failure or usage exit 1 (#62 review). */
+export const powerOk = (out: string): boolean => /^MAC_[A-Z]+_NOW\b/.test(out);
+
 /** sudo reading the password on stdin (-S), with no cached ticket (-k) and no prompt text; the password never hits argv. */
 export const sudoWith = async (pw: string, argv: readonly string[]): Promise<{ code: number; err: string }> => {
   const p = Bun.spawn(["sudo", "-S", "-k", "-p", "", ...argv], {

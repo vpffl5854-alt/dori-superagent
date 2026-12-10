@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, statSync } from "node:fs";
+import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
+import { stopPath } from "../src/mac-jobs.ts";
 import {
   askPassword,
   helperPath,
@@ -113,4 +114,22 @@ test("a bare 🔐 ask refuses a password sealed for another request and gives up
   const c = cfg();
   const say = pageAnswers(c, await publicKey(c), [], (id) => ({ id, n: "other", pw: "nope" }));
   expect(await askPassword(c, "x", say, 1_900)).toBeUndefined();
+});
+
+test("the power 🔐 wait has its own setting: the sheet's passwordWaitMs does not shorten it", async () => {
+  const said: string[] = [];
+  const c = { ...cfg(), mac: { passwordWaitMs: 1, powerPasswordWaitMs: 2_100 } } as DoriConfig;
+  const t0 = Date.now();
+  expect(await askPassword(c, "맥 종료", async (t) => void said.push(t))).toBeUndefined();
+  expect(Date.now() - t0).toBeGreaterThanOrEqual(2_000); // waited its own 2.1 s, not the sheet's 1 ms
+  expect(said.at(-1)).toBe("암호가 안 와서 그만뒀어요");
+});
+
+test("with only the sheet's passwordWaitMs set, the power 🔐 still says and waits its 3 minutes", async () => {
+  const said: string[] = [];
+  const c = { ...cfg(), mac: { passwordWaitMs: 1 } } as DoriConfig;
+  writeFileSync(stopPath(c), "멈춰"); // ends the wait at once, after the first message
+  expect(await askPassword(c, "맥 종료", async (t) => void said.push(t))).toBeUndefined();
+  expect(said[0]).toContain("(3분 기다려요)");
+  expect(said.at(-1)).toBe("멈춰서 그만뒀어요");
 });
