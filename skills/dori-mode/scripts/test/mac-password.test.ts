@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
+import { hidIdleMs } from "../src/mac-jobs.ts";
 import { sheetMark } from "../src/mac-password-choices.ts";
 import {
   helperPath,
@@ -180,8 +181,13 @@ test("the helper is told which sheet window by its first line, and acts on that 
   expect(src).toContain("sheetWin.map { [$0] } ?? windows");
   const ts = await Bun.file(join(import.meta.dir, "..", "src", "mac-password.ts")).text();
   expect(ts).toContain('["--window-text", sheetMark(snap)]');
-  // Every helper run carries the owner's idle time, so a helper built without it can never move focus on its own.
+  // Every helper run carries the owner's idle time, so a helper built without it can never move focus on its own. The
+  // value is a real number of milliseconds, not a placeholder: a broken idle reading would be refused by the helper's
+  // own 60-second rule instead of silently moving focus (2026-12-10 review).
   expect(ts).toContain('["--idle-ms", String(hidIdleMs())]');
+  const idle = hidIdleMs();
+  expect(Number.isFinite(idle)).toBe(true);
+  expect(idle).toBeGreaterThanOrEqual(0);
 });
 
 /** A fake 맥손 engine: SecurityAgent windows and what each shows, changeable while the 🔐 request waits. */

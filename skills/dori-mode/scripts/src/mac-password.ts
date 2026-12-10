@@ -155,7 +155,9 @@ export const waitPassword = async (
     rmSync(f, { force: true });
     const got = await openSealed(config, sealed).catch(() => ({}) as { id?: string; n?: string; pw?: string });
     const ch = offered.find((x) => x.n === got.n);
-    if (got.id !== id || !ch || !got.pw) {
+    // The page's payload is untrusted: a non-string password is refused here rather than typed at the real sheet, where a
+    // wrong type would throw or send garbage (2026-12-10 review).
+    if (got.id !== id || !ch || typeof got.pw !== "string" || got.pw.length === 0) {
       console.log("MAC_PASSWORD_REFUSED not this request");
       continue;
     }
