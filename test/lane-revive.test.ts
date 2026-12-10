@@ -101,6 +101,42 @@ test("a shell already running a command by name is skipped too", () => {
   expect([s.run().stdout.toString().includes("not an idle shell"), s.sent()]).toEqual([true, []]);
 });
 
+// The idle rule read out of the script itself, so the table below and the pane loop cannot disagree.
+const py = /<<'PY'\n([\s\S]*?)\nPY/.exec(readFileSync(script, "utf8"))?.[1] ?? "";
+const ruleStart = py.indexOf("def idle_args");
+const ruleEnd = py.indexOf("\n    return True\n", ruleStart) + "\n    return True\n".length;
+const preamble = py.slice(0, ruleStart);
+const rule = py.slice(ruleStart, ruleEnd);
+const idle = (name: string, argv: readonly string[]): boolean =>
+  Bun.spawnSync(["python3", "-c", `${preamble}${rule}\nprint(idle_args(sys.argv[2:], sys.argv[1]))`, name, ...argv])
+    .stdout
+    .toString()
+    .trim() === "True";
+
+test("a shell's own arguments decide idle; a command flag or a lone word is never idle", () => {
+  // A command flag ends at a command (`sh -c "ls"`, `bash -lc "pnpm dev"`) even with no omo/devin in its text; a lone
+  // word is a script (`bash launch.sh`), and a login name after -l is still a prompt.
+  const cases: [string, string[], boolean][] = [
+    ["bash", [], true],
+    ["bash", ["-l", "-zsh"], true],
+    ["bash", ["-i"], true],
+    ["bash", ["-"], true],
+    ["bash", ["--login"], true],
+    ["bash", ["--noprofile"], true],
+    ["bash", ["launch.sh"], false],
+    ["bash", ["_launch_"], false],
+    ["sh", ["-c", "ls"], false],
+    ["zsh", ["-ic", "ls"], false],
+    ["bash", ["-lc", "pnpm dev"], false],
+    ["pwsh", [], true],
+    ["pwsh", ["-NoLogo"], true],
+    ["pwsh", ["-c", "Get-Date"], false],
+    ["powershell", ["-Command", "x"], false],
+    ["pwsh", ["-ec", "x"], false],
+  ];
+  for (const [name, argv, want] of cases) expect([name, argv.join(" "), idle(name, argv)]).toEqual([name, argv.join(" "), want]);
+});
+
 test("a working lane with no session file is skipped and named", () => {
   const b = box([{ key: "lost", fg: { name: "zsh", argv: ["-zsh"] }, session: false }]);
   expect([b.run().stdout.toString().includes("LANE_REVIVE_SKIP lost"), b.sent()]).toEqual([true, []]);

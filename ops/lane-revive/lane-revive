@@ -16,20 +16,45 @@ SHELLS = {
     "sh", "ash", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh",
     "pwsh", "powershell", "busybox",
 }
-# A shell's own options only, read from the left: `-l`/`-i`/`-` take the next word as their value (bash: "the
-# argument after -l is the login shell's name"), and an option without a value is `--noprofile`, `--norc`, `--no-profile`
-# or any other plain `--option`. `bash launch.sh` is `launch.sh` where a bare bash has only its own flags, so it is
-# running that script; an unknown `--option` is refused rather than guessed at, since the caller runs every 5 minutes.
-FLAGS_WITH_VALUE = {"-l", "-i", "-"}
-NO_VALUE = {"--noprofile", "--norc", "--no-profile", "--no-rc"}
+# A shell's own options only, read from the left: `-l`/`-i` take the next word as their value (bash: "the argument
+# after -l is the login shell's name"), a value-less option is `--noprofile`, `-O` (shopt), `+O`, `-s`, or any
+# other plain `--option`, and `-` is a prompt. Every short flag carrying `c` runs a COMMAND string (`sh -c "… devin …"`,
+# `bash -lc "pnpm dev"`) — the rule runsCommand applies in src/runtime/foreground.ts:28 — and PowerShell's
+# -c/-command/-f/-file/-e/-ec/-encodedcommand likewise; a lone word is a script or a value (`bash launch.sh`). None of
+# those is a bare prompt, so the pane is skipped rather than typed into; the caller runs every 5 minutes.
+COMMAND_FLAG = re.compile(r"^-[A-Za-z]*[cC][A-Za-z]*$")
+# Every other short flag relies on an option letter only bash's getopt knows, so only these are taken at face value.
+SHORT_NO_VALUE = {"-O", "+O", "-s"}
+POWERSHELL_COMMAND = {"-c", "-command", "-f", "-file", "-e", "-ec", "-encodedcommand"}
+FLAGS_WITH_VALUE = {"-l", "-i"}
+NO_VALUE = {"--noprofile", "--norc", "--no-profile", "--no-rc"} | SHORT_NO_VALUE
 
-def idle_args(rest):
-    words = list(rest)
+def idle_args(argv, name):
+    if not argv or argv == ["-"]:
+        return True
+    words = list(argv)
+    for a in words:
+        if a.startswith("-") and (a.lower() in POWERSHELL_COMMAND if name in ("pwsh", "powershell") else COMMAND_FLAG.match(a)):
+            return False
+    while words:
+        head = words.pop(0)
+        if head in FLAGS_WITH_VALUE:
+            words = words[1:]  # its value; bash never reads another option name from it ("-l -zsh" is a shell named -zsh)
+        elif head.startswith("-") or head.startswith("+"):
+            continue  # an option of the shell; it never ends at a command word, so "bash launch.sh" is not idle
+        else:
+            return False
+    return True
+    words = list(argv)
+    for a in words:
+        command = a.lower() in POWERSHELL_COMMAND if name in ("pwsh", "powershell") else a.startswith("-") and COMMAND_FLAG.match(a)
+        if command:
+            return False
     while words:
         head = words.pop(0)
         if head in FLAGS_WITH_VALUE:
             words = words[1:]  # its value; bash never reads another option name from it
-        elif head in NO_VALUE or (head.startswith("--") and len(head) > 2):
+        elif head in NO_VALUE or (head.startswith("--") and len(head) > 2) or (head.startswith("-") and head not in FLAGS_WITH_VALUE):
             continue
         else:
             return False
@@ -63,16 +88,12 @@ for path in sorted(glob.glob(os.path.join(home, "lanes", "*.json"))):
     # one mis-send became five "resume" prompts typed into a Devin pane (2026-12-07). So the shell must also be idle:
     # argv is exactly the shell, and that shell is not already running the session's omo.
     argv = fg.get("argv") or []
-    # A bare interactive shell: argv[0] and, at most, login or interactive flags (`-l`, `-i`, `-`, `--login`,
-    # `--noprofile`). Anything else in argv is a command it is running — `bash launch.sh` puts a script where the
-    # only argument of a bare `bash` would be — and `hc send` would type into that program. Only the three options
-    # that end at the prompt are followed by a word of their own; every other `--option` is refused rather than
-    # guessed at (an unknown option is not proof of an idle shell, and the caller runs every 5 minutes).
+    # A bare interactive shell: argv[0] and only the shell's own options; see idle_args.
     # The name is normalized the way src/runtime/foreground.ts does (`-zsh` is a login zsh) and the shell list is that
     # file's SHELLS: a pane revived as `-bash` or `dash` must not be skipped forever.
     rest = [str(a) for a in argv[1:]]
     name = os.path.basename(str(fg.get("name") or "")).lstrip("-").lower()
-    idle_shell = name in SHELLS and not any("omo" in a or "devin" in a for a in rest) and idle_args(rest)
+    idle_shell = name in SHELLS and not any("omo" in a or "devin" in a for a in rest) and idle_args(rest, name)
     if not idle_shell:
         print(f"LANE_REVIVE_SKIP {key} {ref['id']}: foreground is {fg.get('name') or 'unknown'}, not an idle shell"); continue
     f = session_file(key, lane.get("cwd", ""))
