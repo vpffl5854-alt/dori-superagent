@@ -50,6 +50,14 @@ test("credential shapes are findings and their fixture lookalikes are not", () =
   expect(scanText("x.sh", TOKEN_HIT)).toEqual([{ file: "x.sh", line: 1, rule: "token" }]);
   expect(scanText("x.sh", "export DORI_SLACK_TOKEN=xoxb-FIXTURE_SECRET")).toEqual([]);
   expect(scanText("x.sh", "xoxb-not-a-real-token")).toEqual([]);
+  // Real keys from both families the doc comment advertises: anthropic's `sk-ant-` never matched the old \b form, so a
+  // committed key of that shape went unseen (2026-12-10 review).
+  expect(scanText("x.sh", "ANTHROPIC=" + "sk-ant-" + "a1b2c3d4e5f6g7h8i9j0k1l2")).toEqual([
+    { file: "x.sh", line: 1, rule: "token" },
+  ]);
+  expect(scanText("x.sh", "xoxb-" + "1234567890123-" + "abcdefghijklmnopqrstuvwx")).toEqual([
+    { file: "x.sh", line: 1, rule: "token" },
+  ]);
 });
 
 test("the line number is the line the hit is on, and a clean file has none", () => {

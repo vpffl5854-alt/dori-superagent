@@ -49,7 +49,7 @@ const PLACEHOLDER_HOMES = new Map<string, string>([
 const TOKENS: readonly RegExp[] = [
   /\b[0-9]{8,10}:[A-Za-z0-9_-]{30,}\b/, // telegram bot
   /\b[MN][A-Za-z0-9_-]{23,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}\b/, // discord bot
-  /\bsk-[A-Za-z0-9_-]{20,}/, // openai / anthropic
+  /(?<![A-Za-z0-9])sk-(?:ant-)?[A-Za-z0-9_-]{20,}/, // openai sk-... and anthropic sk-ant-...
   /\bgh[pousr]_[A-Za-z0-9]{30,}/, // github
   /\bxox[abprs]-[0-9]{6,}/, // slack (a real one starts with its numeric id; fixtures such as xoxb-FIXTURE do not)
   /\bAIza[0-9A-Za-z_-]{30,}/, // google
