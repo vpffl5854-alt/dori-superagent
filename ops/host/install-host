@@ -37,10 +37,22 @@ done
 
 home="${HOME:-}"
 [ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
+# The home the tools read is ${DORI_HOME:-$HOME/.dori}, and the config lives at DORI_CONFIG, else that home's config.json.
+# A template's __HOME__ is that home: rendering it as $HOME made every plist point where no tool looks (#29 review, HIGH).
+config="${DORI_CONFIG:-${DORI_HOME:-$HOME/.dori}/config.json}"
+store="$(dirname -- "$config")"
 # A home directory with a space or an XML metacharacter must not produce a plist launchd reads as something else.
-case "$home" in
-  *"&"* | *"<"* | *">"* | *'"'*)
-    echo "install-host: HOME contains a character a plist cannot carry: $home" >&2
+case "$store" in
+  *"&"* | *"<"* | *">"* | *'"'* | *"'"*)
+    echo "install-host: the home contains a character a plist cannot carry: $store" >&2
+    exit 1
+    ;;
+esac
+# A name that cannot be carried is refused above; a relative or empty one is not a home launchd can start a job in.
+case "$store" in
+  /*) ;;
+  *)
+    echo "install-host: the home is not an absolute path: $store (set HOME, DORI_HOME or DORI_CONFIG)" >&2
     exit 1
     ;;
 esac
@@ -57,7 +69,7 @@ rendered=0
 for name in $plists; do
   out="$work/$name"
   if grep -q "__HOME__" "$HERE/$name"; then
-    sed "s|__HOME__|$home|g" "$HERE/$name" >"$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
+    sed "s|__HOME__|$store|g" "$HERE/$name" >"$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
   else
     cp "$HERE/$name" "$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
   fi
@@ -76,18 +88,33 @@ done
 if [ "$MODE" = "check" ]; then
   stale=0
   for name in $plists; do
-    if [ -f "$TARGET/$name" ] && ! diff -q "$work/$name" "$TARGET/$name" >/dev/null 2>&1; then
+    if [ ! -f "$TARGET/$name" ]; then
+      # Not installed at all is not "stale": it is the job launchd will never start, and --check exists to say so.
+      echo "PLIST_MISSING $name ($TARGET/$name is not installed)"
+      stale=$((stale + 1))
+    elif ! diff -q "$work/$name" "$TARGET/$name" >/dev/null 2>&1; then
       echo "PLIST_STALE $name ($TARGET/$name differs from the template)"
+      stale=$((stale + 1))
+    elif command -v plutil >/dev/null 2>&1 && ! plutil -lint "$TARGET/$name" >/dev/null 2>&1; then
+      # launchd refuses a plist it cannot parse exactly as it refuses a missing one, so it is reported by name.
+      echo "PLIST_INVALID $name ($TARGET/$name does not lint)"
       stale=$((stale + 1))
     fi
   done
   [ "$stale" -eq 0 ] || exit 1
-  echo "PLIST_TEMPLATES_OK $rendered templates render cleanly for HOME=$home"
+  echo "PLIST_TEMPLATES_OK $rendered templates render cleanly for HOME=$store"
   exit 0
 fi
 
+# Written next to TARGET first and moved in only when every copy landed: a failure halfway through (a full disk, a
+# permission on one file) leaves the installed jobs as they were, not half of them replaced (2026-12-10 review).
 mkdir -p "$TARGET" || exit 1
+stage="$(mktemp -d "$TARGET/.dori-plists.XXXXXX")" || { echo "install-host: no scratch folder in $TARGET" >&2; exit 1; }
+trap 'rm -rf "$work" "$stage"' EXIT
 for name in $plists; do
-  cp "$work/$name" "$TARGET/$name" || { echo "install-host: could not write $TARGET/$name" >&2; exit 1; }
+  cp "$work/$name" "$stage/$name" || { echo "install-host: could not stage $name" >&2; exit 1; }
+done
+for name in $plists; do
+  mv "$stage/$name" "$TARGET/$name" || { echo "install-host: could not write $TARGET/$name" >&2; exit 1; }
   echo "PLIST_WROTE $TARGET/$name"
 done

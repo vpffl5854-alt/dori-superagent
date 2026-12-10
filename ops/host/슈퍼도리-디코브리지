@@ -17,11 +17,24 @@ POLL="${SUPERDORI_BRIDGE_POLL:-2}"
 # 아무 글도 넘기지 않고 이유를 남긴 뒤 멈춘다 — [수신 | ] 로 조용히 아무것도 안 맞는 것이 제일 나쁘다.
 config_owner() {
   python3 -c 'import json,sys
-print(json.load(open(sys.argv[1])).get("discordOwner", ""))' "${DORI_HOME:-$HOME/.dori-superagent}/config.json" 2>/dev/null \
+print(json.load(open(sys.argv[1])).get("discordOwner", ""))' "$(config_path)" 2>/dev/null \
     || printf ''
+}
+# This home's config, in the order the rest of dori reads it: DORI_CONFIG, else ${DORI_HOME:-$HOME/.dori}/config.json.
+# (install-host renders __HOME__/.dori-superagent plists, but the config the tools read lives under .dori by default.)
+config_path() {
+  if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; else printf '%s' "${DORI_HOME:-$HOME/.dori}/config.json"; fi
 }
 OWNER="${SUPERDORI_OWNER:-}"
 [ -n "$OWNER" ] || OWNER="$(config_owner)"
+# A name that is empty, has surrounding spaces or an inner space cannot be the owner: [수신 | ] would match anyone,
+# and [수신 | 이름 ] would match a prefix. Refuse loudly instead of passing the wrong person's posts to the lead.
+case "$OWNER" in
+  *" "*)
+    printf '%s\n' "디코브리지: 주인 디스코드 이름에 공백이 있어 맞출 수 없다: '$OWNER' (SUPERDORI_OWNER 또는 config.json 의 discordOwner)." >&2
+    exit 1
+    ;;
+esac
 if [ -z "$OWNER" ]; then
   printf '%s\n' "디코브리지: 주인 디스코드 이름이 없어 아무 글도 넘기지 않는다 (SUPERDORI_OWNER 또는 config.json 의 discordOwner)." >&2
   exit 1
@@ -59,6 +72,8 @@ while :; do
       # 리드에는 지브가 '리드'를 넣어 시킨 글만 넣는다(decisions.md 2026-11-24). 나머지(봇 글, 잡담, '리드' 없는
       # 지브 글)는 디코도리 판(discord-chat)이 맡는다. 예전엔 route=chat 만 뺐더니 리드에 넘어간 30건 중 28건이
       # 봇 글이었다(2026-11-26 실측).
+      # `[수신 | $OWNER]` 는 정확한 한 조각으로만 맞춘다(구분자와 이름을 정확히): 부분문자열이면 'OWNER' 가 'OWNER2' 에도,
+      # 빈 이름이면 누구에게나 맞는다. 이름은 위에서 공백 금지로 검증했다.
       case "$line" in
         INBOUND\ *"[수신 | $OWNER]"*리드*) send_line "$line" ;;
       esac
