@@ -1,8 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
 import { renderPromptFile } from "./cli-up.ts";
-import { prompt, type Deps } from "./harness.ts";
+import { configKey, prompt, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { askCheckpoint, capture, type MigrateOpts, type Subject } from "./migrate-capture.ts";
 import { swapAgent, swapLoop } from "./migrate-swap.ts";
@@ -53,6 +55,20 @@ function laneSubject(d: Deps, key: string): Subject {
   };
 }
 
+/**
+ * Fills `{{devinWorkdir}}` with the folder this host actually uses. The prompt file keeps the token (it must not carry a
+ * home path), so the value is put in where the text is handed to the agent - a lead told to work under a literal
+ * `{{devinWorkdir}}` has no isolation folder at all (#29 review).
+ */
+const resolveWorkdir = (d: Deps, text: string): string => {
+  if (!text.includes("{{devinWorkdir}}")) return text;
+  const section = configKey(d.store.root, "devin");
+  const raw = typeof section === "object" && section !== null ? Reflect.get(section, "workdir") : undefined;
+  const dir = typeof raw === "string" && raw.trim() ? raw.trim() : "~/Desktop/devin";
+  const full = dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
+  return text.replaceAll("{{devinWorkdir}}", full);
+};
+
 function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
   const name = role === "lead" ? "lead.md" : "duty.md";
   return {
@@ -60,7 +76,7 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
     kind: "role",
     from,
     cwd: process.cwd(),
-    brief: () => readFileSync(renderPromptFile(d, name), "utf8"),
+    brief: () => resolveWorkdir(d, readFileSync(renderPromptFile(d, name), "utf8")),
     logTail: [],
     spec: (group) => ({
       name: role === "lead" ? "dori" : "duty",
@@ -72,15 +88,9 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
       env: { DORI_HOME: d.store.root },
       ...(group === undefined ? {} : { group }),
     }),
-    // `--append-system-prompt` takes the prompt itself: the rendered role prompt, then the captured brief (checkpoint,
-    // screen, inbox) read from the path this command is handed. A role that got only one of them would start without its
-    // instructions or without the handoff (#29 review).
-    command: (brief) => {
-      const prompt = readFileSync(renderPromptFile(d, name), "utf8");
-      const captured = existsSync(brief) ? readFileSync(brief, "utf8") : "";
-      const text = captured.trim() ? `${prompt}\n\n${captured}` : prompt;
-      return `${d.agentCmd} --append-system-prompt ${shq(text)}`;
-    },
+    // The captured brief already holds the role prompt and its "## Handoff" section, so its path is what the agent is
+    // pointed at; reading the template again here dropped the handoff (#29 review).
+    command: (brief) => `${d.agentCmd} --append-system-prompt ${shq(brief)}`,
     setHold: () => {},
     switchTo: (ref) => d.store.setRole(role, ref),
   };
