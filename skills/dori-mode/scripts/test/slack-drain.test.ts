@@ -23,7 +23,7 @@ const CWD = "/Users/example/.dori-superagent";
 const LEAD = "t99";
 const REPLY = { ts: "100.2", thread_ts: "100.1", user: "U0OWNER01", text: "빌드 다시 돌려봐" };
 
-const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
+export const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "slack-drain-"));
   try {
     await run(dir);
@@ -151,7 +151,7 @@ test("an answer the pane never posts does not keep every later pass blocked", ()
   }));
 
 /** One pass on a fake clock: `ticks` moves only on the drain's own polls, so a bound is counted, never waited out. */
-const watch = async (stateDir: string, opts: { readonly minutes: number; readonly gate: OwnerGate }) => {
+export const watch = async (stateDir: string, opts: { readonly minutes: number; readonly gate: OwnerGate }) => {
   paneSession(join(stateDir, "sessions"));
   const run = { printed: [] as string[], logged: [] as string[], delivered: [] as string[], polls: [] as number[] };
   // Idle until the hand-over, working after: that flip is what sendVerified reads as delivered; it never answers.
@@ -227,25 +227,3 @@ const watch = async (stateDir: string, opts: { readonly minutes: number; readonl
   );
   return run;
 };
-
-/** The counts are the only sign the room is being seen, so they print even while the gate refuses every message. */
-test("a gate that refuses every message still prints the unread counts and hands nothing over", () =>
-  withState(async (stateDir) => {
-    const run = await watch(stateDir, { minutes: 0, gate: ownerFrom("") });
-    expect(run.printed.some((line) => line.startsWith("INBOUND unread C1 "))).toBe(true);
-    expect(run.logged.some((line) => line.startsWith("INBOUND unread"))).toBe(false);
-    expect(run.delivered).toEqual([]);
-  }));
-
-/** 40 is `ONE_SHOT_DRAIN_POLLS`, 4 `LOOP_DRAIN_POLLS`: moving either fails here. */
-test("a one-shot pass waits out the answer bound, a loop pass waits one pass's worth", () =>
-  withState(async (oneShotDir) =>
-    withState(async (loopDir) => {
-      const gate = ownerFrom("U0OWNER01");
-      const oneShot = await watch(oneShotDir, { minutes: 0, gate });
-      const loop = await watch(loopDir, { minutes: 1, gate });
-      // The hand-over is what leaves something owed; without it both counts would be zero.
-      expect([oneShot.delivered.length, loop.delivered.length]).toEqual([1, 1]);
-      expect([oneShot.polls.length, loop.polls.length]).toEqual([40, 4]);
-    }),
-  ));
