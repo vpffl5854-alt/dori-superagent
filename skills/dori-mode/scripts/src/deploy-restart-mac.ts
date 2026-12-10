@@ -69,7 +69,9 @@ export const restartMac = async (
     const handOff = hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled);
     for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);
     if (io.macWorking()) return io.macStale(true);
-    // Fresh means the old pid is gone and another one serves: an old process that outlived the stop is not a restart.
+    // Fresh means a serve that was not there before this restart is there after it. The old pids are taken BEFORE the tab
+    // is closed: closing it kills the old serve, so comparing afterwards always found "old gone" true and a dead new serve
+    // still cleared the stale mark (2026-12-10 review).
     const pids = async () => (await pgrep()).out.split("\n").filter(Boolean);
     const old = new Set(await pids());
     // The tab itself is stopped and reopened: killing the serve alone leaves the tab's shell, and every mac-hand run then
