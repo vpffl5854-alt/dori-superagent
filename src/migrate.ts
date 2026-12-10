@@ -72,10 +72,15 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
       env: { DORI_HOME: d.store.root },
       ...(group === undefined ? {} : { group }),
     }),
-    // `--append-system-prompt` takes the prompt itself, so the role route reads the captured brief back as text; the
-    // lane route below hands its agent the path and tells it to read that (#29 review).
-    command: (brief) =>
-      `${d.agentCmd} --append-system-prompt ${shq(existsSync(brief) ? readFileSync(brief, "utf8") : brief)}`,
+    // `--append-system-prompt` takes the prompt itself: the rendered role prompt, then the captured brief (checkpoint,
+    // screen, inbox) read from the path this command is handed. A role that got only one of them would start without its
+    // instructions or without the handoff (#29 review).
+    command: (brief) => {
+      const prompt = readFileSync(renderPromptFile(d, name), "utf8");
+      const captured = existsSync(brief) ? readFileSync(brief, "utf8") : "";
+      const text = captured.trim() ? `${prompt}\n\n${captured}` : prompt;
+      return `${d.agentCmd} --append-system-prompt ${shq(text)}`;
+    },
     setHold: () => {},
     switchTo: (ref) => d.store.setRole(role, ref),
   };
