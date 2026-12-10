@@ -28,11 +28,15 @@ test("a sheet this run met is waited on; a wait that gives up stops the run", as
   const history: { act: string; result: string }[] = [];
   expect(await waitSheet(ok, "7", "메시지 암호 창", history, async () => true)).toEqual({ wait: true, closed: true });
   expect(history).toEqual([{ act: "메시지 암호 창", result: "지브가 넣었어요" }]);
-  expect(await waitSheet(ok, "8", "메시지 암호 창", history, async () => false)).toEqual({ wait: true, closed: false });
-  expect(await waitSheet(sheets(true), "8", "메시지 암호 창", history, undefined)).toEqual({
-    wait: true,
-    closed: false,
-  });
+  let waits = 0;
+  const giveUp = async () => {
+    waits++;
+    return false;
+  };
+  expect(await waitSheet(ok, "8", "메시지 암호 창", history, giveUp)).toEqual({ wait: true, closed: false });
+  // Judged once: a sheet that did not close is never waited on (and Escaped at) again in this run.
+  expect(await waitSheet(ok, "8", "메시지 암호 창", history, giveUp)).toEqual({ wait: false, closed: true });
+  expect(waits).toBe(1);
 });
 
 test("a gone sheet is forgotten, so a reused window id is judged anew", () => {

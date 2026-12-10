@@ -140,19 +140,19 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
     return "switched";
   };
 
+  // A learned recipe runs with no model at all, as before the gate: the same words never spend a model call, and a
+  // DeepSeek hiccup cannot turn a known replay into a head run. A failed replay falls through to the gate and the head.
+  const played = recipe && d.replay ? await d.replay(recipe) : undefined;
+  if (played?.ok && recipe)
+    return { ...(await finish(true, "")), history: played.history, tiers: [], played: { recipe, result: played } };
   // The gate: a "not feasible" from DeepSeek is asked of Sonnet once more; Sonnet's no ends the task untouched.
-  // It lives in mac-intent.ts now: the typed intent, or the request ends untouched, or it asks for what the goal lacks.
+  // It lives in mac-intent.ts: the typed intent, the request ends untouched, or it asks for what the goal lacks.
   const apps = async () => [...new Set((await windows()).map((w) => w.app))];
   const gate = await resolveIntent(goal, { think: d.think, tier: () => tier, toSonnet, apps, history });
   if ("stop" in gate) return finish(false, gate.stop);
   intent = gate.intent;
   plan = intent.milestones;
   if (intent.missing.length) return finish(false, askText(intent.missing));
-  // A recipe plays only after the gate said the goal lacks nothing: "ask before touching" comes first, so a learned
-  // recipe never runs a goal whose gate would stop for a value. A failed replay falls through to the head, as before.
-  const played = recipe && d.replay ? await d.replay(recipe) : undefined;
-  if (played?.ok && recipe)
-    return { ...(await finish(true, "")), history: played.history, tiers: [], played: { recipe, result: played } };
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     if (d.stopped()) return finish(false, '도리방 "멈춰"로 멈췄어요');
     let wins = await windows();
@@ -228,7 +228,12 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
     onWeb = web && tab !== undefined;
     if (act.do !== "look") sheets.acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
-    if (r.end) return finish(false, r.end.text, r.end.held);
+    if (r.end) {
+      // An action that ended the run (a hold, a stop with the owner in front) still counts as its own for a sheet: the
+      // next turn must wait on a password sheet this run raised, not pass it off as an earlier request's.
+      if (act.do !== "look") sheets.acted = true;
+      return finish(false, r.end.text, r.end.held);
+    }
     history.push({ act: actLine(act) + look, result: r.result });
     // Only what worked is learned: a failed step in the recipe would fail every replay.
     if (r.ok && r.step && !web) steps.push({ app: act.app, step: r.step });

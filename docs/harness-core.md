@@ -15,8 +15,8 @@
       ├ mac-quick.ts       빠른 명령(화면·볼륨·앱 열기): 모델 없이
       └ doGoal
           ├ mac-goal.ts runGoal       ← 머리
-          │   ├ 관문: planPrompt → parsePlan (할 수 있나 + 이정표 2~6개); missing 이 있으면 여기서 멈춤
-          │   └ learned.json   같은 말(goalKey)이 전에 성공했으면 그 순서대로(runTask), 관문이 되묻기 없이 넘긴 뒤에만, 모델 없이
+          │   ├ learned.json   같은 말(goalKey)이 전에 성공했으면 그 순서대로(runTask), 관문보다 먼저, 모델 없이
+          │   ├ 관문(mac-intent.ts: planPrompt → parsePlan): 할 수 있나 + 이정표 2~6개; missing 이 있으면 여기서 멈춤
           ├ 턴 반복(MAX_TURNS 25): prompt → think → parseDecision → doAct / doWeb
           │    실패 수로 딥식 → 소넷(nextTier, DEEPSEEK_FAILS 2, SONNET_FAILS 3)
           ├ mac-acts.ts   앱 손(엔진 AX 누르기·메뉴·단축키·입력)
@@ -36,7 +36,7 @@ live-eval-scenarios.ts macHead  배포 관문: 맥손 머리 시험
 
 | 설계서 | 지금 맥손 | 바꿀 것 |
 |---|---|---|
-| 의도 정리(Pydantic) | 관문 `parsePlan` 이 되나/안 되나와 이정표만 냄. 빠진 값이 있어도 그냥 시작 | 1단계: `Intent` 타입(할 일 종류·앱/사이트·값들·위험 여부). 빠진 값은 `missing` 으로 받아 구조화된 되묻기(도리방 글)로 멈춤 |
+| 의도 정리(Pydantic) | 관문 `parsePlan`(mac-intent.ts) 이 되나/안 되나와 이정표만 냄. 빠진 값이 있어도 그냥 시작 | 1단계: `Intent` 타입(할 일 종류·앱/사이트·값들·위험 여부). 빠진 값은 `missing` 으로 받아 구조화된 되묻기(도리방 글)로 멈춤 |
 | 상태 기계 | `runGoal` 안 `for` 반복과 지역 변수들(acted, pageRead, fails …). 단계 이름이 없음 | 2단계: `IDLE→INTENT_RESOLVED→AUTH_VERIFIED→STEP_EXECUTION→HUMAN_APPROVAL_GATE→COMPLETED`(+`FAILED`). 허용된 이동만 되는 순수 함수, 단계 수·되돌림 한도, 매 이동을 history 에 기록 |
 | 승인 게이트 | `hold`→`submit`(도리방 [진행]), `dangerousSteps`, 맥 암호 [🔐], 캡차 [풀었어], `dori approve iphone` | 그대로 쓴다. 상태 기계의 `HUMAN_APPROVAL_GATE` 가 이 셋을 부르는 한 곳이 됨 |
 | 레시피·셀렉터 캐시 | `learned.json`(말 → 한 앱 누름 순서), `recipes.json`(손으로 저장), `tips.json` | 3단계: 한 파일 형식으로 합침. 버전(`v`)·앱/사이트·단계(이름·메뉴·키·웹 라벨)·기대값. 재생은 모델 없이, 한 단계라도 실패하면 그 자리에서 머리로 물러섬. 사파리 단계도 라벨로 저장 |

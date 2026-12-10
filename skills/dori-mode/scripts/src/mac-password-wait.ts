@@ -2,7 +2,7 @@
  * The run's wait on a password sheet, in the step loop of mac-goal.ts. A sheet on screen stops the run until the owner
  * types it (screen sharing from the phone) and it closes. One that was already up before this run acted was left by an
  * earlier request: it is not this task's to wait on, and waiting on it (a minute, then Escape) lost a read-only check
- * overnight (2026-12-03). A sheet seen and handled is not waited on twice.
+ * overnight (2026-12-03). A sheet is judged once per run, and every wait runs at most once per window.
  */
 import type { Turn } from "./mac-brain.ts";
 
@@ -32,6 +32,9 @@ export const waitSheet = async (
     }
     return { wait: false, closed: true };
   }
+  // Judged once: a wait that gave up would send Escape to the owner's sheet again each turn, and that Escape lands on
+  // whatever has focus on their Mac.
+  s.stale.add(id);
   const closed = !!wait && (await wait());
   if (closed) history.push({ act: where, result: "지브가 넣었어요" });
   return { wait: true, closed };

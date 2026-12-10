@@ -169,7 +169,7 @@ export const goalReport = (goal: string, g: GoalResult & { replayed: boolean }):
     }: ${goal}`,
     g.replayed
       ? `배운 순서대로 했어요 (모델 없이)${
-          played?.result.shown.length ? `. 보이는 값: ${played.result.shown.slice(0, 3).join(", ")}` : ""
+          played?.result.shown?.length ? `. 보이는 값: ${played.result.shown.slice(0, 3).join(", ")}` : ""
         }`
       : g.text,
     ...(g.history.length ? ["한 일:", ...g.history.map((h, i) => `${i + 1}. ${h.act} → ${h.result}`)] : []),

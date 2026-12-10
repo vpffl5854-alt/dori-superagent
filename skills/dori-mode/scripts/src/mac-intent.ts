@@ -77,7 +77,10 @@ export const parsePlan = (answer: string): Plan | undefined => {
   const o = firstObject(answer);
   if (o?.["feasible"] === false && str(o["reason"])) return { feasible: false, reason: o["reason"].trim() };
   const ms = o?.["milestones"];
-  if (o?.["feasible"] !== true || !Array.isArray(ms) || !ms.length || !ms.every(str)) return undefined;
+  const usable = Array.isArray(ms) && ms.length > 0 && ms.every(str);
+  // Feasible with no usable milestones is still an answer: what it lacks and whether it is risky are kept, so a goal the
+  // model lacked a value for stops at the gate even when it gave no plan.
+  if (o?.["feasible"] !== true) return undefined;
   const kind = INTENT_KINDS.find((k) => k === o["kind"]) ?? "app";
   const target = str(o["target"]) ? o["target"].trim().slice(0, 100) : undefined;
   return {
@@ -85,7 +88,7 @@ export const parsePlan = (answer: string): Plan | undefined => {
     kind,
     ...(target ? { target } : {}),
     risky: o["risky"] === true,
-    milestones: ms.map((m) => m.trim()),
+    milestones: usable ? (ms as string[]).map((m) => m.trim()) : [],
     params: paramsOf(o["params"]),
     missing: missingOf(o["missing"]),
   };
@@ -96,7 +99,7 @@ export const askText = (missing: readonly Missing[]): string =>
   [
     "이 일을 하려면 더 알려 주세요:",
     ...missing.map((m, i) => `${i + 1}. ${m.ask}`),
-    '알려 줄 내용을 넣어 "맥 …"으로 다시 시켜 주세요. 아직 아무것도 건드리지 않았어요.',
+    '알려 줄 내용을 넣어 "맥 …"으로 다시 시켜 주세요. 아무것도 누르거나 고치지 않았어요.',
     // The same words would replay a recipe learned before, and a replay skips the gate: the owner is told so, and
     // the replay itself says which values it never had (mac-do.ts goalReport).
     "(배운 같은 말에는 되묻기 없이 그 순서를 그대로 다시 해요. 새 말로 여쭌 내용을 넣어 주세요.)",

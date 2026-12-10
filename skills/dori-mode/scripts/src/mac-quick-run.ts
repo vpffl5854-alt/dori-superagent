@@ -7,6 +7,7 @@ import type { ThinkConfig } from "./mac-think.ts";
 import { askOmoProvider, withImage } from "./omo-provider.ts";
 import { run } from "./run.ts";
 
+/** A quick command (`mac-quick.ts`) run at once, with its answer and, for the screen, a photo. */
 export const runQuick = async (
   q: Quick,
   openApp: (app: string, background?: boolean) => Promise<boolean>,

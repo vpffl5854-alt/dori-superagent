@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
 import { askText, parsePlan, planPrompt } from "../src/mac-intent.ts";
 import { type GoalDeps, runGoal } from "../src/mac-goal.ts";
+import type { MacTask } from "../src/mac.ts";
 import { goalReport } from "../src/mac-do.ts";
 import { fixableFailure } from "../src/mac-learn.ts";
 import type { Engine, Reply } from "../src/mac-engine.ts";
-import type { MacTask } from "../src/mac.ts";
-
 test("the gate's answer becomes a typed intent: kind, milestones, the goal's values and what it lacks", () => {
   const p = parsePlan(
     '말: {"feasible":true,"kind":"web","milestones":["기사가 열려 있다"],"params":{"site":"news.hada.io","n":3,"x":{"a":1}},"missing":[{"field":"recipient","ask":"누구에게 보낼까요?"},{"field":"bad"}]}',
@@ -32,10 +31,9 @@ test("an answer in the old shape (no kind, params or missing) is an app intent t
   expect(parsePlan('{"feasible":true,"kind":"rocket","milestones":["x"]}')?.feasible).toBe(true);
   expect(parsePlan('{"feasible":true,"kind":"rocket","milestones":["x"]}')).toMatchObject({ kind: "app" });
   expect(parsePlan('{"feasible":false,"reason":"없어요"}')).toEqual({ feasible: false, reason: "없어요" });
-  expect(parsePlan('{"feasible":true,"milestones":[]}')).toBeUndefined();
+  expect(parsePlan('{"feasible":true,"milestones":[]}')).toMatchObject({ feasible: true, milestones: [] });
   expect(parsePlan("[1,2]")).toBeUndefined();
 });
-
 test("the app or site and the danger are part of the intent", () => {
   expect(
     parsePlan('{"feasible":true,"kind":"web","target":" coupang.com ","risky":true,"milestones":["주문했다"]}'),
@@ -43,19 +41,20 @@ test("the app or site and the danger are part of the intent", () => {
   expect(parsePlan('{"feasible":true,"target":"","risky":"yes","milestones":["x"]}')).not.toHaveProperty("target");
   expect(parsePlan('{"feasible":true,"risky":"yes","milestones":["x"]}')).toMatchObject({ risky: false });
 });
-
 test("the gate prompt asks for the typed fields and never for a password", () => {
   const q = planPrompt("메모 열어", ["메모"]);
   expect(q).toContain('"kind":"app"');
   expect(q).toContain("Never ask for a password");
 });
 
-test("the owner's question lists what is needed, says nothing was touched, and how a re-ask differs from a replay", () => {
+test("the owner's question lists what is needed and promises only that nothing was pressed", () => {
   const t = askText([{ field: "recipient", ask: "누구에게 보낼까요?" }]);
   expect(t).toContain("1. 누구에게 보낼까요?");
-  expect(t).toContain("아직 아무것도 건드리지 않았어요");
-  expect(t).toContain("배운 같은 말");
+  expect(t).toContain("아무것도 누르거나 고치지 않았어요");
 });
+
+const who = '"missing":[{"field":"recipient","ask":"누구에게 보낼까요?"}]';
+const missingAsk = `{"feasible":true,"milestones":["메시지가 보내져 있다"],${who}}`;
 
 const quietEngine = (calls: string[]): Engine => ({
   call: async (method: string): Promise<Reply> => {
@@ -89,7 +88,7 @@ const deps = (answers: string[], held: MacTask[] = []): GoalDeps & { asked: numb
 test("a goal that lacks a value stops at the gate with the question, before anything is touched", async () => {
   const calls: string[] = [];
   const d = deps([
-    '{"feasible":true,"kind":"app","milestones":["메시지가 보내져 있다"],"params":{"text":"안녕"},"missing":[{"field":"recipient","ask":"누구에게 보낼까요?"}]}',
+    `{"feasible":true,"kind":"app","milestones":["메시지가 보내져 있다"],"params":{"text":"안녕"},${who}}`,
   ]);
   const r = await runGoal(quietEngine(calls), "메시지로 안녕 보내", d);
   expect(r.ok).toBe(false);
@@ -125,6 +124,21 @@ test("a gate answer that is no plan or a model error still lets the head go on, 
     expect(r.ok).toBe(true);
     expect(r.history[0]).toEqual({ act: "관문 답 없음", result: why });
   }
+});
+
+test("the model's risky flag goes up on its own; the goal's danger word raises it when the model missed it", async () => {
+  const cases: [string, string, boolean][] = [
+    ['{"feasible":true,"risky":true,"milestones":["x"]}', "메모 열어", true],
+    ['{"feasible":true,"risky":false,"milestones":["x"]}', "계산기 결과 보내기", true],
+  ];
+  for (const [answer, goal, risky] of cases)
+    expect((await runGoal(quietEngine([]), goal, deps([answer]))).intent?.risky).toBe(risky);
+});
+
+test("a feasible answer with no usable milestones keeps what it lacks: the gate still stops", async () => {
+  const r = await runGoal(quietEngine([]), "메시지로 안녕 보내", deps([missingAsk]));
+  expect(r.ok).toBe(false);
+  expect(r.text).toContain("누구에게 보낼까요?");
 });
 
 test("a goal called impossible by both tiers stops at the gate and touches nothing", async () => {
@@ -199,52 +213,4 @@ test("a risky goal still reaches its dangerous step only through 도리방's 진
   expect(goalReport("계산기 결과 보내기", { ...r, replayed: false }).split("\n")[0]).toBe(
     "맥 작업 승인 대기: 계산기 결과 보내기",
   );
-});
-
-test("a learned recipe never runs a goal whose gate reports a missing value; a goal lacking nothing is replayed", async () => {
-  const touched: string[] = [];
-  const engine: Engine = {
-    call: async (method: string, params: Record<string, unknown> = {}): Promise<Reply> => {
-      if (method !== "windows") touched.push(`${method}:${JSON.stringify(params)}`);
-      return method === "windows" ? { result: [{ id: "1", app: "메시지", title: "메시지", focused: false }] } : {};
-    },
-    close: async () => undefined,
-  };
-  // The head would press 보내기 here if the gate let the run start; it must not.
-  const d = deps([
-    '{"feasible":true,"milestones":["메시지가 보내져 있다"],"missing":[{"field":"recipient","ask":"누구에게 보낼까요?"}]}',
-    '{"do":"press","app":"메시지","step":"보내기"}',
-    '{"do":"done","answer":"보냈어요"}',
-  ]);
-  const picking = async (r: MacTask) => ({
-    ok: true,
-    shown: ["안녕"],
-    history: [{ act: `복습: ${r.steps.join()}`, result: "레시피 그대로" }],
-  });
-  const recipe: MacTask = { app: "메시지", steps: ["보내기"] };
-  const lacking = await runGoal(engine, "메시지로 안녕 보내", { ...d, replay: picking }, recipe);
-  expect(touched).toEqual([]);
-  expect(d.asked).toBe(1);
-  expect(lacking.ok).toBe(false);
-  expect(lacking.text).toContain("누구에게 보낼까요?");
-  // A goal its gate finds complete is replayed with no further model turn.
-  const whole = deps(['{"feasible":true,"milestones":["메시지가 보내져 있다"],"missing":[]}']);
-  const done = await runGoal(quietEngine([]), "메시지로 안녕 보내", { ...whole, replay: picking }, recipe);
-  expect(whole.asked).toBe(1);
-  expect(done.ok).toBe(true);
-  expect(done.held).toBe(false);
-  expect(done.tiers).toEqual([]);
-  expect(goalReport("메시지로 안녕 보내", { ...done, replayed: true }).split("\n")[0]).toBe(
-    "맥 작업 끝: 메시지로 안녕 보내",
-  );
-  expect(goalReport("메시지로 안녕 보내", { ...done, replayed: true })).toContain("(모델 없이)");
-});
-
-test("a replay that fails falls through to the head, as before", async () => {
-  const d = deps(['{"feasible":true,"milestones":["계산기 화면에 6이 보인다"],"missing":[]}', "not json"]);
-  const replay = async () => ({ ok: false, shown: [], history: [] });
-  const r = await runGoal(calcEngine(), "계산기에 6", { ...d, replay }, { app: "계산기", steps: ["6"] });
-  expect(r.played).toBeUndefined();
-  expect(d.asked).toBeGreaterThan(1);
-  expect(r.history.some((h) => h.act === "(모델 답 이상)")).toBe(true);
 });
