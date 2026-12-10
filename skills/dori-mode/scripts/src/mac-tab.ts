@@ -2,7 +2,7 @@
  * The 맥손 tab as the Herdr app sees it: which tabs exist, closing them and opening a fresh one running `mac serve`.
  * Kept out of deploy-restart.ts so that file stays under the 250-line cap and the app's argv has one home.
  */
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 /** The app path is read when the tab is driven, not at import: a process whose HOME changes later must follow it. */
@@ -32,21 +32,6 @@ export const macTabs = async (space: string): Promise<{ id: string; name: string
   const found = (await macSpaces()).find((s) => s.name === space || s.id === space);
   if (!found) throw new Error(`no ${space} space`);
   return (found.tabs ?? []).filter((t) => t.name === MAC_TAB);
-};
-
-/**
- * Whether this Mac has no 맥손 tab at all: a tab that exists but runs no serve is the state a restart heals. Asked of the
- * app's own tab list, not of `hc ls` (2026-12-10 review of #41): hc lists terminals by name and misses a settled tab,
- * which is exactly the bare-shell tab left behind when a serve dies.
- */
-export const noMacTab = async (): Promise<boolean> => {
-  try {
-    return (await macTabs(MAC_SPACE)).length === 0;
-  } catch (e) {
-    // No 슈퍼도리 space is no tab; an unreadable app is a failure the caller sees instead of a silent skip.
-    if (e instanceof Error && e.message.startsWith("no ")) return true;
-    throw e;
-  }
 };
 
 /**
@@ -80,19 +65,27 @@ export const tabNewArgs = (spaceId: string, folder: string, argv: readonly strin
 export const macTab = async (
   sleep: (ms: number) => Promise<void> = (ms) => Bun.sleep(ms),
   closeTries = 20,
+  liveRepo?: string,
 ): Promise<void> => {
+  // Everything the new tab needs is settled BEFORE the old one is closed (2026-12-10 review, MEDIUM): a missing space or
+  // folder used to surface after `tab.close`, leaving the serve stopped with no tab to bring it back.
+  // The space by its id, as `ls` names it: the name is what a person reads, and the app opens a tab in `--space` by id.
+  const space = (await macSpaces()).find((s) => s.name === MAC_SPACE || s.id === MAC_SPACE);
+  if (!space) throw new Error(`no ${MAC_SPACE} space`);
+  const home = process.env["HOME"] ?? "";
+  // The live checkout when configured (`liveRepo`), else the one beside this repo (what the tests make).
+  const isRepo = (p: string): boolean => existsSync(join(p, "skills/dori-mode/scripts/src"));
+  const repo = [liveRepo, join(home, "dori-superagent"), join(home, ".dori-superagent")].find(
+    (p): p is string => typeof p === "string" && isRepo(p),
+  );
+  const folder = join(home, ".dori-superagent");
+  if (!repo) throw new Error(`no dori checkout to serve from (${folder})`);
+  mkdirSync(folder, { recursive: true });
+  const argv = macServeArgv(process.execPath, repo);
   for (const t of await macTabs(MAC_SPACE)) await tab("close", ["--id", t.id, "--confirmed", "true"]);
   // Closing may take a moment to leave the list; a tab left behind would make the new one the second 맥손.
   for (let i = 0; i < closeTries && (await macTabs(MAC_SPACE)).length > 0; i++) await sleep(250);
   const left = await macTabs(MAC_SPACE);
   if (left.length > 0) throw new Error(`old 맥손 tab did not close (${left.map((t) => t.id).join(", ")})`);
-  // The space by its id, as `ls` names it: the name is what a person reads, and the app opens a tab in `--space` by id.
-  const space = (await macSpaces()).find((s) => s.name === MAC_SPACE || s.id === MAC_SPACE);
-  if (!space) throw new Error(`no ${MAC_SPACE} space`);
-  const home = process.env["HOME"] ?? "";
-  // The tab serves the live checkout beside this one when it is there, else this repo itself (what the tests make).
-  const isRepo = (p: string): boolean => existsSync(join(p, "skills/dori-mode/scripts/src"));
-  const repo =
-    [join(home, "dori-superagent"), join(home, ".dori-superagent")].find(isRepo) ?? join(home, ".dori-superagent");
-  await tab("new", tabNewArgs(space.id, join(home, ".dori-superagent"), macServeArgv(process.execPath, repo)));
+  await tab("new", tabNewArgs(space.id, folder, argv));
 };

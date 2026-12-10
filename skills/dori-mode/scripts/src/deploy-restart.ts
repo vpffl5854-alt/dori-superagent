@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { macDir } from "./mac-jobs.ts";
-import { macTab, noMacTab } from "./mac-tab.ts";
+import { MAC_SPACE, macTab, macTabs } from "./mac-tab.ts";
 import { type Ran, run } from "./run.ts";
 
 /** One label after `kickstart -k`: restarted, left out (this Mac lacks it or the owner disabled it), or stuck. */
@@ -50,10 +50,23 @@ export type RestartIo = {
   readonly macStale: (stale: boolean) => void;
   /** Stops the 맥손 tab and opens a fresh one running `mac serve`; a throw means it could not. */
   readonly macTab: () => Promise<void>;
+  /** The 맥손 tabs the app reports; throws when there is no such space (the real app, or a test's stub). */
+  readonly macTabs: () => Promise<{ id: string; name: string }[]>;
 };
 
 /** Where the "맥손 tab was not restarted on the new code" mark lives; `macBlocked` reads it. */
 export const macStalePath = (config: DoriConfig): string => macDir(config, "stale");
+
+/** Why the app must not be driven: under the test runner from a HOME outside the temp dir (2026-12-10: a probe with
+ * the owner's real HOME closed and reopened the live 맥손 tab). `undefined` means it may run. */
+export const refusalForTest = (
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  temp = tmpdir(),
+): string | undefined => {
+  const home = env["HOME"] ?? "";
+  if (env["NODE_ENV"] !== "test" || home.startsWith(temp)) return undefined;
+  return `refusing to drive the real herdr-app under a test (HOME=${home}); set HOME to a temp dir`;
+};
 
 const realIo = (config: DoriConfig): RestartIo => ({
   // The env as it is now, not Bun's start-time copy: a test's PATH/HOME stubs must reach these children, and without this
@@ -64,12 +77,12 @@ const realIo = (config: DoriConfig): RestartIo => ({
   macWorking: () => macWorking(config),
   macTab: async () => {
     // A test that reaches the real app has closed the owner's live 맥손 tab (2026-12-10, a probe with the real HOME).
-    // Under the test runner the app is driven only from a HOME under the temp dir; anything else fails here, loudly.
-    const home = process.env["HOME"] ?? "";
-    if (process.env["NODE_ENV"] === "test" && !home.startsWith(tmpdir()))
-      throw new Error(`refusing to drive the real herdr-app under a test (HOME=${home}); set HOME to a temp dir`);
-    await macTab();
+    const refusal = refusalForTest();
+    if (refusal) throw new Error(refusal);
+    // The configured live checkout when there is one (the deploy's own DeployConfig field), else macTab's search.
+    await macTab(undefined, undefined, (config as { readonly liveRepo?: string }).liveRepo);
   },
+  macTabs: () => macTabs(MAC_SPACE),
   macStale: (stale) =>
     stale
       ? writeFileSync(macStalePath(config), new Date().toISOString())
@@ -138,6 +151,16 @@ export const restartAll = async (
  * and never killed; a tab that cannot be brought back (com.dori.mac-hand missing or off) is not stopped at all. Either
  * way the tab is marked as still on the old code, so 맥손 머리 skips rather than passing on old code.
  */
+/** No 맥손 tab at all: only then is there nothing to heal. Asks the injected tab list, so a test drives this too. */
+const noMacTabs = async (io: RestartIo): Promise<boolean> => {
+  try {
+    return (await io.macTabs()).length === 0;
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith("no ")) return true;
+    throw e;
+  }
+};
+
 const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: string[]): Promise<void> => {
   const pattern = MAC_SERVE;
   // `killGroup` bounds the read itself, not just the command (2026-12-10 review of #41): a fake `pgrep` whose shell
@@ -146,7 +169,7 @@ const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: s
   const up = async () => (await pgrep()).code === 0;
   // No serve is exactly the state this heals: a tab left as a bare shell after the serve died. Keep going and open the
   // tab again; only a machine with no 맥손 tab at all is nothing to do (the tab itself is the check inside macTab).
-  if (!(await up()) && (await noMacTab())) return io.macStale(false);
+  if (!(await up()) && (await noMacTabs(io))) return io.macStale(false);
   const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });
   if (hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled)) return io.macStale(true);
   for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);

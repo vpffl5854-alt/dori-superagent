@@ -146,6 +146,21 @@ const evalCmd: Command = async ({ opt, values, config }) => {
 /** A boolean flag is on for `--background` and for the paired value parseArgs leaves in strict:false mode. */
 export const flagOn = (v: string | boolean | (string | boolean)[] | undefined): boolean => v === true || v === "true";
 
+/**
+ * `deploy`'s own options from the parsed flags. `util.parseArgs` in strict:false mode hands a boolean flag over as the
+ * string "true", so every flag goes through `flagOn`; `=== true` read `--force` as off (2026-12-10 review, HIGH).
+ */
+export const deployOptions = (
+  values: Readonly<Record<string, string | boolean | (string | boolean)[] | undefined>>,
+  c: DeployConfig,
+  fx: { readonly remote: string; readonly branch: string },
+): { readonly remote: string; readonly branch: string; readonly force: boolean; readonly evaluate: boolean } => ({
+  remote: c.liveEval?.remote ?? fx.remote,
+  branch: c.deployBranch ?? fx.branch,
+  force: flagOn(values["force"]),
+  evaluate: !flagOn(values["no-eval"]),
+});
+
 /** The command line to run this same deploy again in the foreground: everything after the runtime, minus `--background`. */
 export const backgroundArgv = (argv: readonly string[]): string[] => argv.slice(1).filter((a) => a !== "--background");
 
@@ -219,12 +234,7 @@ const deployCmd: Command = async ({ values, config }) => {
         lock: () => takeLock(lockPath, Date.now(), 2 * 3_600_000),
         pause: (ms) => Bun.sleep(ms),
       },
-      {
-        remote: c.liveEval?.remote ?? fx.remote,
-        branch: c.deployBranch ?? fx.branch,
-        force: values["force"] === true,
-        evaluate: values["no-eval"] !== true,
-      },
+      deployOptions(values as Record<string, string | boolean | (string | boolean)[] | undefined>, c, fx),
     );
     console.log(`DEPLOY ${r.outcome} ${r.from.slice(0, 7)} -> ${r.to.slice(0, 7)}`);
     if (r.outcome !== "nothing" && r.outcome !== "deployed") process.exitCode = 1;

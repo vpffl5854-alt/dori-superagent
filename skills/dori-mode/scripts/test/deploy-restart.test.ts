@@ -14,7 +14,7 @@ const mac = (o: {
   keepAlive?: string;
   noPlist?: boolean;
   labels: Record<string, string>;
-  tab?: "up" | "none";
+  tab?: "up" | "bare" | "none";
   busy?: boolean;
   hand?: "ok" | "off";
   comesBack?: boolean;
@@ -25,8 +25,10 @@ const mac = (o: {
   reopen?: "ok" | "fail";
 }) => {
   const ran: string[][] = [];
-  let tab = o.tab === "up";
+  let tab = o.tab !== "none";
+  let serving = o.tab === "up";
   let pid = 100;
+  let tabsOpened = 0;
   let loopRuns = 0;
   let stale: boolean | undefined;
   let clock = 0;
@@ -61,10 +63,11 @@ const mac = (o: {
               : ok("state = not running");
       if (cmd === "plutil" && argv.includes("-lint")) return o.noPlist ? no() : ok();
       if (cmd === "plutil") return argv.includes("raw") ? ok(o.keepAlive ?? "true") : ok();
-      if (cmd === "pgrep") return tab ? ok(String(pid)) : no();
+      if (cmd === "pgrep") return tab && serving ? ok(String(pid)) : no();
       if (cmd === "pkill") {
         if (o.survives) return ok();
         tab = false;
+        serving = false;
         return ok();
       }
       return ok();
@@ -76,14 +79,17 @@ const mac = (o: {
     macTab: async () => {
       if (o.reopen === "fail") throw new Error("herdr-app tab.new: no 슈퍼도리 space");
       tab = true;
+      serving = true;
       pid++;
+      tabsOpened++;
     },
     macWorking: () => o.busy === true,
+    macTabs: async () => (tab ? [{ id: "tb", name: "맥손" }] : []),
     macStale: (s) => {
       stale = s;
     },
   };
-  return { io, ran, kicks, stale: () => stale };
+  return { io, ran, kicks, stale: () => stale, macTabs: () => tabsOpened };
 };
 
 const cfg = defaultConfig("/tmp/dori-test-home");
@@ -163,6 +169,17 @@ test("a 맥손 tab that never comes back is given up after 4 minutes of wall-clo
   const gaps = m.kicks.slice(1).map((t, i) => t - (m.kicks[i] ?? 0));
   // Dropping the closed tab and kicking again is mac-hand's road, so at most one kickstart per 30 s of wall-clock time.
   expect(gaps.every((g) => g >= 30_000)).toBe(true);
+});
+
+// What mac-hand answers when the tab's shell is still there (logs/mac-hand.log, 852aa25 deploy): it types into a tab
+// that already exists, so it can never start a new serve, however many times it is kicked. The tab exists and no serve
+// runs (tab: "bare"), so the restart must reopen through macTab, never kickstart mac-hand.
+test("a 맥손 tab left as a bare shell is reopened through macTab, not answered by mac-hand", async () => {
+  const m = mac({ labels: {}, tab: "bare" });
+  expect(await restartAll(cfg, [], m.io)).toEqual([]);
+  expect(m.macTabs()).toBe(1);
+  expect(m.ran.some((a) => a[0] === "pkill")).toBe(false);
+  expect(m.ran.some((a) => a[0] === "launchctl" && a[1] === "kickstart")).toBe(false);
 });
 
 test("no 맥손 tab on this Mac: nothing to restart, nothing stuck", async () => {

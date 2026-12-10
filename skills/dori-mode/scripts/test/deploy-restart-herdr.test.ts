@@ -10,12 +10,12 @@ import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { macStalePath, type RestartIo } from "../src/deploy-restart.ts";
 import { restartAll } from "../src/deploy-restart.ts";
-import { macServeArgv, macTab, tabNewArgs } from "../src/mac-tab.ts";
+import { MAC_SPACE, macServeArgv, macTab, macTabs, tabNewArgs } from "../src/mac-tab.ts";
 import { run } from "../src/run.ts";
 
 const SPACE_ID = "sp1dori";
 const roots: string[] = [];
-const saved = { HOME: process.env["HOME"], PATH: process.env["PATH"] };
+const saved = { HOME: process.env["HOME"], PATH: process.env["PATH"], NODE_ENV: process.env["NODE_ENV"] };
 afterEach(() => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
   for (const [k, v] of Object.entries(saved)) {
@@ -30,6 +30,7 @@ const rigIo = (closeTries = 20): RestartIo => ({
   run: (argv, opts) => run(argv, { ...opts, env: process.env }),
   sleep: async () => undefined,
   macWorking: () => false,
+  macTabs: () => macTabs(MAC_SPACE),
   macTab: () => macTab(async () => undefined, closeTries),
   macStale: (stale) =>
     stale ? writeFileSync(macStalePath(cfg), new Date().toISOString()) : rmSync(macStalePath(cfg), { force: true }),
@@ -82,6 +83,8 @@ writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
   for (const name of ["launchctl", "pgrep", "pkill"]) expect(existsSync(join(bin, name))).toBe(true);
   process.env["HOME"] = home;
   process.env["PATH"] = `${bin}:/usr/bin:/bin`;
+  // The guard that refuses a real home is exercised here for real: the rig runs as the test runner does.
+  process.env["NODE_ENV"] = "test";
   const read = () => JSON.parse(readFileSync(state, "utf8")) as { tabs: number; opened?: Record<string, string> };
   const log = () =>
     readFileSync(calls, "utf8")
