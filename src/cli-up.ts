@@ -31,11 +31,11 @@ export async function up(d: Deps, cwd: string): Promise<void> {
   const rt = d.runtimes.default;
   // The prompt names the command as bare `dori`, so this pane's shell has to be able to resolve it: this Mac has no
   // `dori` on PATH, and a prompt carrying $HOME or the store's name would be host-specific (2026-12-10 lead).
+  // An omo-host session refuses any env at all (it runs in the host's own environment), so it gets none: passing the PATH
+  // there made `dori up` fail on that runtime, which worked before (2026-12-10 review).
   const toolPath = `${join(d.store.root, "bin")}:${join(homedir(), ".local/bin")}`;
-  const env: Record<string, string> = {
-    DORI_HOME: d.store.root,
-    PATH: `${toolPath}:${process.env["PATH"] ?? ""}`,
-  };
+  const env: Record<string, string> =
+    rt.kind === "omo-host" ? {} : { DORI_HOME: d.store.root, PATH: `${toolPath}:${process.env["PATH"] ?? ""}` };
   const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPromptFile(d, name))}`;
   // herdr ignores the group of a workspace-root session and reports the new workspace as the lead ref's group.
   // The pane gets the same home the prompt was rendered for: `{{dori}} review/merge` and the hooks inside it read this
