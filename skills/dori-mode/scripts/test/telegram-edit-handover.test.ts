@@ -6,6 +6,11 @@
  * Both halves are asserted, not just the silence. A gate moved above the `console.log` silences the hand-over and the
  * print together, so the contract "printed, never handed over" would read as satisfied while the owner's edit vanished
  * without a trace; the INBOUND line is the only place an edit is seen.
+ *
+ * The riskiest shape is a message and its edit in the same `getUpdates` batch: the edit arrives before the message has
+ * been handed over, so no pending entry exists to recognise it by. It is still dropped, because the edit is gated on
+ * `kind` before anything that touches the pending list; that test pins the gate, so moving it above the print or folding
+ * the print into an async hand-over turns it red.
  */
 import { expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -27,6 +32,18 @@ import {
   TOPIC,
   withState,
 } from "./telegram-fixtures.ts";
+
+const original = (updateId: number, messageId: number, text: string) => ({
+  update_id: updateId,
+  message: {
+    message_id: messageId,
+    from: { id: OWNER, is_bot: false, username: "지브" },
+    chat: { id: CHAT, type: "supergroup" },
+    is_topic_message: true,
+    message_thread_id: TOPIC,
+    text,
+  },
+});
 
 const edited = (updateId: number, messageId: number, text: string) => ({
   update_id: updateId,
@@ -65,6 +82,20 @@ const printedEditLine = async (run: () => Promise<void>): Promise<string> => {
   return printed[0] as string;
 };
 
+/** Every INBOUND line a run prints, the originals included, captured only for the run's own duration. */
+const printedLines = async (run: () => Promise<void>): Promise<string[]> => {
+  const said: string[] = [];
+  const spy = spyOn(console, "log").mockImplementation((line: unknown) => {
+    said.push(String(line));
+  });
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
+  return said.filter((l) => l.startsWith("INBOUND "));
+};
+
 const oneShot =
   (stateDir: string, http: ReturnType<typeof recorder>["http"], sessionLog: string, delivered: string[]) =>
   async (): Promise<void> => {
@@ -86,6 +117,25 @@ const oneShot =
     ).catch(settle);
     await Promise.race([offsetSaved(stateDir), finished]);
   };
+
+test("a message and its edit in one batch hand over the original once and print the edit without handing it over", () =>
+  withState(async (stateDir) => {
+    const sessionLog = paneSession(join(stateDir, "sessions"));
+    const delivered: string[] = [];
+    const { http } = recorder([original(703, 302, "빌드 다시 돌려봐"), edited(704, 302, "빌드 다시 돌려봐 (고침)")]);
+    const lines = await printedLines(oneShot(stateDir, http, sessionLog, delivered));
+
+    // The original only: a second hand-over of the edit would ask the pane twice for one thought.
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toContain("빌드 다시 돌려봐");
+    expect(delivered[0]).not.toContain("고침");
+    // And the edit is not lost silently: it is the one place its text is recorded.
+    const edits = lines.filter((l) => l.startsWith("INBOUND edit:"));
+    expect(edits).toHaveLength(1);
+    expect(edits[0]).toContain(`INBOUND edit:topic ${CHAT} ${TOPIC}`);
+    expect(edits[0]).toContain("mid=302");
+    expect(edits[0]).toContain("고침");
+  }));
 
 test("an edit of a message already answered is printed and never handed over", () =>
   withState(async (stateDir) => {
