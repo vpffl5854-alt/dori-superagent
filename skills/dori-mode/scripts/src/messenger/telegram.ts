@@ -29,12 +29,12 @@ export type InlineKeyboard = {
 };
 
 /** One line per post: the chat it went to, then the method and the body or caption it carried. */
-const recordPost = (logPath: string | undefined, method: string, params: Record<string, unknown>): void => {
+const recordPost = (logPath: string | undefined, method: string, params: Record<string, unknown>, now: Date): void => {
   if (!POSTS.has(method)) return;
   const text = params["caption"] ?? params["text"] ?? "";
   const thread = params["message_thread_id"] === undefined ? "" : ` topic=${params["message_thread_id"]}`;
   const body = `${method}${thread} ${String(text)}`;
-  recordSent({ chat: String(params["chat_id"] ?? "-"), text: body }, logPath);
+  recordSent({ chat: String(params["chat_id"] ?? "-"), text: body }, logPath, now);
 };
 
 export class Telegram {
@@ -67,7 +67,7 @@ export class Telegram {
     };
     if (!body.ok)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, body.error_code ?? res.status);
-    recordPost(this.logPath, method, params);
+    recordPost(this.logPath, method, params, new Date(this.clock.now()));
     return body.result as T;
   }
 
@@ -170,7 +170,7 @@ export class Telegram {
     };
     if (!body.ok || !body.result)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, res.status);
-    recordPost(this.logPath, method, { ...fields, caption });
+    recordPost(this.logPath, method, { ...fields, caption }, new Date(this.clock.now()));
     return body.result.message_id;
   }
 

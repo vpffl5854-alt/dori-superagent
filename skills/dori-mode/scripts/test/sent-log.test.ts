@@ -45,12 +45,55 @@ test("a line of the sent log is time, chat, sender, text with the newline folded
 
 test("the log masks bot tokens, named secrets and long hex runs, and cuts the text at 2000 characters", () => {
   expect(maskSecrets("bot 123456789:AAF-abcdefghijklmnopqrstu ok")).toBe("bot «가림» ok");
-  expect(maskSecrets("Authorization: token abcdef")).toBe("Authorization: «가림»");
+  expect(maskSecrets("Authorization: token abcdef")).toBe("Authorization: token «가림»");
   expect(maskSecrets("sha 0123456789abcdef0123456789abcdef0123")).toBe("sha «가림»");
   expect(maskSecrets("id 01234567-89ab-cdef-0123-456789abcdef stays")).toBe(
     "id 01234567-89ab-cdef-0123-456789abcdef stays",
   );
   expect(logField("x".repeat(2500), 2000)).toHaveLength(2000);
+});
+
+test("a password typed after 암호/비밀번호/password is masked, and the prose around it is kept", () => {
+  for (const line of [
+    "맥 암호 hunter2",
+    "password is hunter2",
+    "비번: hunter2",
+    "비밀번호는 가나다입니다",
+    "암호 1234 넣었어",
+  ])
+    expect(logField(line, 2000)).toContain("«가림»");
+  expect(logField("맥 암호 hunter2", 2000)).toBe("맥 암호 «가림»");
+  expect(logField("password is hunter2", 2000)).toBe("password is «가림»");
+  expect(logField("비밀번호는 가나다입니다", 2000)).toBe("비밀번호는 «가림»");
+  expect(logField("🔐 맥 암호 창이 떴어요. 맞는 일이면 눌러 주세요", 2000)).toBe(
+    "🔐 맥 암호 창이 떴어요. 맞는 일이면 눌러 주세요",
+  );
+});
+
+test("a Korean or multi-word value after a secret name is masked whole, up to the next key or the line end", () => {
+  expect(logField("token: 값", 2000)).toBe("token: «가림»");
+  expect(logField("api_key=가나다", 2000)).toBe("api_key=«가림»");
+  expect(logField("password: 두 낱말 비밀", 2000)).toBe("password: «가림»");
+  expect(logField("token: abcde 차단", 2000)).toBe("token: «가림»");
+  expect(logField("token=hunter2 user=bob", 2000)).toBe("token=«가림» user=bob");
+});
+
+test("the log belongs to no one else: a 0700 folder and a 0600 file, even when the file was world-readable", () => {
+  const state = withState();
+  try {
+    const dir = join(state.dir, "logs");
+    mkdirSync(dir, { mode: 0o755 });
+    const path = join(dir, "dorichat-sent.log");
+    writeFileSync(path, "earlier\n", { mode: 0o644 });
+    chmodSync(dir, 0o755);
+    chmodSync(path, 0o644);
+    recordSent({ chat: 1, text: "sent after the mode fix" }, path);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(2);
+  } finally {
+    state.done();
+  }
 });
 
 test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0600 again", () => {
@@ -59,10 +102,10 @@ test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0
     const path = join(state.dir, "dorichat-sent.log");
     writeFileSync(path, "", { mode: 0o644 });
     appendFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
-    recordSent({ chat: 1, text: "after rotation" }, path);
+    recordSent({ chat: 1, text: "after rotation" }, path, new Date("2026-12-08T01:02:03Z"));
     expect(readFileSync(`${path}.1`, "utf8")).toHaveLength(SENT_LOG_MAX_BYTES);
     expect(fields(readFileSync(path, "utf8").trim())).toEqual([
-      expect.any(String),
+      "2026-12-08T01:02:03.000Z",
       "1",
       expect.any(String),
       "after rotation",
