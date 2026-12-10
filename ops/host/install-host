@@ -108,7 +108,7 @@ if [ "$MODE" = "check" ]; then
     fi
   done
   [ "$stale" -eq 0 ] || exit 1
-  echo "PLIST_TEMPLATES_OK $rendered templates render cleanly for HOME=$store"
+  echo "PLIST_TEMPLATES_OK $rendered templates render cleanly for __HOME__=$home __STORE__=$store"
   exit 0
 fi
 
