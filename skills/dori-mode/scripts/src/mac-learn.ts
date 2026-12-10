@@ -38,6 +38,10 @@ export const learnedKey = (goal: string, fields: readonly string[] = []): string
  * whose words begin with its starting words and that is not those words alone (`남에게 보내` → `남에게 김철수에게 보내`).
  * That is what makes the words that lacked the value go to the gate and its answer replay.
  */
+/**
+ * The recipe for this goal, with the ask it answers. A plain recipe needs no value. A grouped one plays only for the ask
+ * answered with a value the gate asked for (learnedFor's namedValue below): the words that lacked it never match.
+ */
 export const learnedFor = (
   all: Record<string, MacTask & { readonly asked?: string; readonly missing?: readonly string[] }>,
   goal: string,
@@ -49,12 +53,27 @@ export const learnedFor = (
     const fields = k.split(" # ")[1]?.split(",") ?? [];
     const asked = recipe.asked;
     if (!asked || !fields.length || recipe === plain) continue;
-    const start = goalKey(asked);
-    const told = (words: readonly string[]) => words.every((w) => goalKey(goal).includes(goalKey(w)));
-    if (start && start !== bare && told(asked.split(/\s+/).filter(Boolean).slice(0, 2)))
-      return { recipe, asked, missing: fields };
+    if (namedValue(goal, asked, fields)) return { recipe, asked, missing: fields };
   }
   return undefined;
+};
+
+/**
+ * True when this goal is the ask's answer: the words that came after the asked value in the original request are the
+ * same here, and the goal names one of the fields the gate asked for. The words that lacked the value have no value
+ * named, so they never match; a different value without its name matches neither.
+ */
+const namedValue = (goal: string, asked: string, fields: readonly string[]): boolean => {
+  const split = (s: string) =>
+    s
+      .toLowerCase()
+      .split(/[\s.,!?~]+/)
+      .filter(Boolean);
+  const words = split(goal);
+  const value = words.find((w) => fields.includes(w));
+  if (!value) return false;
+  const tail = (ws: readonly string[]) => ws.filter((w) => !fields.includes(w)).join("");
+  return tail(words) === tail(split(asked));
 };
 
 /** The key a success is saved under: its own words, or, when the run answered an ask, the ask's starting words + fields. */

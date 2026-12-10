@@ -5,8 +5,8 @@ import { goalReport } from "../src/mac-do.ts";
 import type { Engine, Reply } from "../src/mac-engine.ts";
 import type { MacTask } from "../src/mac.ts";
 
-const recipe: MacTask = { app: "메시지", steps: ["보내기"] };
-const ASKING = { words: "메시지로 안녕 보내", answer: "메시지로 김철수에게 안녕 보내", field: "recipient" };
+const recipe: MacTask = { app: "메시지", steps: ["6"] };
+const ASKING = { words: "안녕 메시지로 보내", answer: "recipient 안녕 메시지로 보내", field: "recipient" };
 const asksWho = JSON.stringify({
   feasible: true,
   milestones: ["메시지가 보내져 있다"],
@@ -48,6 +48,28 @@ const replay = async () => ({
   history: [{ act: "복습: 보내기", result: "레시피 그대로" }],
 });
 
+test("a learned recipe with an approve-held step is not replayed: the owner is asked instead", async () => {
+  const risky: MacTask = { app: "메시지", steps: ["보내기"] };
+  const played: string[] = [];
+  const d = deps([]);
+  const r = await runGoal(
+    message([]),
+    "메시지로 안녕 보내",
+    {
+      ...d,
+      replay: async (t: MacTask) => {
+        played.push(t.app);
+        return { ok: true, shown: [], history: [] };
+      },
+    },
+    risky,
+  );
+  expect(played).toEqual([]);
+  expect(d.asked).toBe(0);
+  expect(r.held).toBe(true);
+  expect(r.text).toContain("승인이 필요한 단계");
+});
+
 test("a goal that lacks nothing is replayed with no model call at all", async () => {
   const touched: string[] = [];
   const d = deps([]);
@@ -71,7 +93,7 @@ test("a goal that lacks a value is not replayed: the gate runs, asks, and record
 });
 
 test("the words that lacked a value never find the answer's recipe; the group key is the only way in", () => {
-  const answer = "메시지로 김철수에게 안녕 보내";
+  const answer = ASKING.answer;
   const ask = {
     recipe: { ...recipe, asked: ASKING.words, missing: ["recipient"] },
     asked: ASKING.words,
@@ -82,13 +104,14 @@ test("the words that lacked a value never find the answer's recipe; the group ke
   expect(groupKey).not.toBe(answer.replace(/[\s.,!?~]+/g, "").toLowerCase());
   expect(learnedFor(learned, ASKING.words)).toBeUndefined();
   expect(learnedFor(learned, answer)?.recipe).toEqual(ask.recipe);
+  expect(learnedFor(learned, "recipient2 안녕 메시지로 보내")).toBeUndefined();
   expect(learnedFor({ [keyForSave("메시지로 안녕 보내", undefined)]: recipe }, "메시지로 안녕 보내")?.recipe).toEqual(
     recipe,
   );
 });
 
 test("the answer naming the value is replayed with no model", async () => {
-  const answer = "메시지로 김철수에게 안녕 보내";
+  const answer = ASKING.answer;
   const ask = {
     recipe: { ...recipe, asked: ASKING.words, missing: ["recipient"] },
     asked: ASKING.words,

@@ -7,8 +7,8 @@ import { saveRecipe } from "../src/mac-do.ts";
 import { learnedFor } from "../src/mac-learn.ts";
 import type { GoalResult } from "../src/mac-goal.ts";
 
-const ASK = "메시지로 안녕 보내";
-const ANSWER = "메시지로 김철수에게 안녕 보내";
+const ASK = "안녕 메시지로 보내";
+const ANSWER = "recipient 안녕 메시지로 보내";
 const recipe = { app: "메시지", steps: ["보내기"] };
 const config = { stateDir: join(mkdtempSync(join(tmpdir(), "mac-save-")), "state") } as unknown as DoriConfig;
 const learned = () =>
@@ -21,9 +21,10 @@ test("doGoal's save path: the answering run is keyed to the ask, so the words th
   const g: GoalResult = { ok: true, text: "보냈어요", history: [], tiers: [], held: false, recipe };
   saveRecipe(config, ANSWER, g, { recipe, asked: ASK, missing: ["recipient"] });
   const saved = learned();
-  expect(Object.keys(saved)).toEqual(["메시지로안녕보내 # recipient"]);
+  expect(Object.keys(saved)).toEqual(["안녕메시지로보내 # recipient"]);
   expect(learnedFor(saved as never, ASK)).toBeUndefined();
   expect(learnedFor(saved as never, ANSWER)?.missing).toEqual(["recipient"]);
+  expect(learnedFor(saved as never, "recipient2 안녕 메시지로 보내")).toBeUndefined();
 });
 
 test("doGoal's save path: a goal that lacked nothing is saved, and replays, under its own words", () => {

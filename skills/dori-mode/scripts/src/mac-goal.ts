@@ -16,6 +16,7 @@ import {
   wantsSonnet,
 } from "./mac-brain.ts";
 import { findWindow, isPasswordApp, type MacTask, modelView, sheetPassword, type Win } from "./mac.ts";
+import { replayHolds } from "./mac-replay-guard.ts";
 import { doAct, menuView } from "./mac-acts.ts";
 import type { Engine } from "./mac-engine.ts";
 import { photo, type RunOpts } from "./mac-run.ts";
@@ -27,7 +28,6 @@ import { forgetGone, waitSheet } from "./mac-password-wait.ts";
 
 /** A learned task (mac-do.ts learned.json): every step is replayed by name, menu or key in one app. */
 export type Replay = (recipe: MacTask) => Promise<ReplayResult>;
-
 export type GoalDeps = RunOpts &
   WebDeps & {
     readonly think: (tier: Tier, prompt: string) => Promise<Thought>;
@@ -143,14 +143,18 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
     return "switched";
   };
 
-  // A learned recipe runs with no model at all, as before the gate: the same words never spend a model call, and a
-  // DeepSeek hiccup cannot turn a known replay into a head run. The lookup (mac-do.ts learnedKey) already leaves out a
-  // goal that lacks a value the gate asked for, so this never skips the ask. A failed replay falls through to the gate.
-  const played = recipe && d.replay ? await d.replay(recipe) : undefined;
+  // A learned recipe runs first, with no model, unless it holds an approve-held step or a prompt is up.
+  const held = recipe
+    ? replayHolds(
+        recipe.steps,
+        (await windows()).map((w) => w.app),
+      )
+    : undefined;
+  const played = recipe && !held && d.replay ? await d.replay(recipe) : undefined;
+  if (held) return finish(false, `배운 순서에 승인이 필요한 단계가 있어요(${held.join(", ")}).`, true);
   if (played?.ok && recipe)
     return { ...(await finish(true, "")), history: played.history, tiers: [], played: { recipe, result: played } };
-  // The gate: a "not feasible" from DeepSeek is asked of Sonnet once more; Sonnet's no ends the task untouched.
-  // It lives in mac-intent.ts: the typed intent, the request ends untouched, or it asks for what the goal lacks.
+  // The gate (mac-intent.ts): a "not feasible" from DeepSeek is asked of Sonnet once more; Sonnet's no ends it untouched.
   const apps = async () => [...new Set((await windows()).map((w) => w.app))];
   const gate = await resolveIntent(goal, { think: d.think, tier: () => tier, toSonnet, apps, history });
   if ("stop" in gate) return finish(false, gate.stop);

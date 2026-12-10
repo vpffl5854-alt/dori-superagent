@@ -206,12 +206,7 @@ test("a risky goal still reaches its dangerous step only through 도리방's 진
     ['{"feasible":true,"milestones":["보내져 있다"]}', '{"do":"press","app":"계산기","step":"보내기"}'],
     held,
   );
-  const r = await runGoal(
-    calcEngine(),
-    "계산기 결과 보내기",
-    { ...d, replay: async () => ({ ok: false, shown: [], history: [] }) },
-    { app: "계산기", steps: ["보내기"] },
-  );
+  const r = await runGoal(calcEngine(), "계산기 결과 보내기", d);
   expect(r.intent?.risky).toBe(true);
   expect(r.ok).toBe(false);
   expect(r.held).toBe(true);
