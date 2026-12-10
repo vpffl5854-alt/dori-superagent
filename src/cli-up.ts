@@ -30,9 +30,11 @@ export async function up(d: Deps, cwd: string): Promise<void> {
   const env = { DORI_HOME: d.store.root };
   const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPromptFile(d, name))}`;
   // herdr ignores the group of a workspace-root session and reports the new workspace as the lead ref's group.
+  // The pane gets the same home the prompt was rendered for: `{{dori}} review/merge` and the hooks inside it read this
+  // home's receipts, and a pane left at the `~/.dori` default would look for them where none are written (#29 review).
   const lead = await openSession(
     rt,
-    { name: "dori", role: "lead", container: "workspace-root", cwd, env: {}, group: groupId(d.store.root) },
+    { name: "dori", role: "lead", container: "workspace-root", cwd, env, group: groupId(d.store.root) },
     agent("lead.md"),
   );
   d.store.setRole("lead", lead);
