@@ -7,6 +7,8 @@ import { findWindow, type MacTask, parseSteps, SELFTEST, type Win } from "./mac.
 import { enginePath, openEngine } from "./mac-engine.ts";
 import { applyConsent, scanConsent } from "./mac-consent.ts";
 import { doAndReport } from "./mac-do.ts";
+import { askPassword } from "./mac-password.ts";
+import { power, sudoWith } from "./mac-power.ts";
 import {
   decidePending,
   dequeue,
@@ -129,26 +131,6 @@ const serve = async (config: DoriConfig): Promise<never> => {
   }
 };
 
-/**
- * `dori mac power sleep|restart|shutdown`: 전원 제어. 수면(`pmset sleepnow`)은 sudo 없이 되지만 종료·재부팅은
- * 루트가 필요하다. 지브가 폰에서 "컴 꺼줘"라고 할 때 리드가 쓸 수 있는 유일한 경로(2026-12-09 요청).
- */
-const power = async (action: string | undefined): Promise<void> => {
-  if (action === "sleep") {
-    const r = await run(["pmset", "sleepnow"]);
-    return void console.log(r.code === 0 ? "MAC_SLEEP_NOW" : `MAC_SLEEP_FAILED rc=${r.code} ${r.err.trim().slice(0, 160)}`);
-  }
-  if (action === "restart" || action === "shutdown") {
-    // sudo without a password: try the passwordless path first and say exactly what stopped it.
-    const r = await run(["sudo", "-n", "shutdown", action === "restart" ? "-r" : "-h", "now"]);
-    if (r.code === 0) return void console.log(`MAC_${action.toUpperCase()}_NOW`);
-    return void console.log(
-      `MAC_POWER_NEEDS_SUDO ${action} rc=${r.code} ${(r.err || r.out).trim().slice(0, 160)} — 맥 앞에서 암호를 넣거나 재부팅 한 번 필요`,
-    );
-  }
-  return void console.log("usage: dori-skill mac power sleep|restart|shutdown");
-};
-
 const mac: Command = async ({ positionals, opt, values, config }) => {
   const [sub, a, b] = positionals;
   const send = values["no-send"] !== true;
@@ -165,7 +147,8 @@ const mac: Command = async ({ positionals, opt, values, config }) => {
       );
     });
   if (sub === "press") return printSubmitted(await submit(config, taskFrom(opt), send));
-  if (sub === "power") return power(a);
+  if (sub === "power")
+    return void console.log(await power(a, { run, sudo: sudoWith, askPassword: (why) => askPassword(config, why) }));
   if (sub === "do") {
     const goal = opt("text") ?? die('do needs --text "맥에서 할 일"');
     const id = newId();

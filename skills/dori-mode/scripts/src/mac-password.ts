@@ -119,13 +119,31 @@ export const sheetAsks = (snapshot: string): string =>
     .slice(0, 2)
     .join(" ");
 type Tell = (text: string, markup?: unknown) => Promise<void>;
-const tellDorichat =
+export const tellDorichat =
   (config: DoriConfig): Tell =>
   async (text, reply_markup) => {
     const bot = dorichatBot(config);
     if (bot?.cfg.chatId)
       await bot.tg.call("sendMessage", { chat_id: bot.cfg.chatId, text, ...(reply_markup ? { reply_markup } : {}) });
   };
+
+/** One 🔐 request: its id, a nonce, and the button. The button hides after one use, so "try again" sends it again. */
+const request = async (config: DoriConfig) => {
+  const id = newId()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  const n = b64u(crypto.getRandomValues(new Uint8Array(12)));
+  const url = pageUrl(macConfig(config).passwordPage ?? PAGE, id, n, await publicKey(config));
+  return {
+    id,
+    n,
+    button: {
+      keyboard: [[{ text: "🔐 맥 암호 넣기", web_app: { url } }]],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    },
+  };
+};
 
 /** The task waits here while the sheet is up; true once it is gone (the password went in, or the owner typed it). */
 export const waitPassword = async (
@@ -139,17 +157,7 @@ export const waitPassword = async (
   const c = macConfig(config);
   const ms = c.passwordWaitMs ?? 60_000;
   const mins = Math.max(1, Math.round(ms / 60_000));
-  const id = newId()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-  const n = b64u(crypto.getRandomValues(new Uint8Array(12)));
-  const url = pageUrl(c.passwordPage ?? PAGE, id, n, await publicKey(config));
-  // The button hides after one use, so every "try again" brings it back.
-  const button = {
-    keyboard: [[{ text: "🔐 맥 암호 넣기", web_app: { url } }]],
-    resize_keyboard: true,
-    one_time_keyboard: true,
-  };
+  const { id, n, button } = await request(config);
   console.log(`MAC_PASSWORD_WAIT ${app} ${id}`);
   const first = await sheetUp(engine, inWindow);
   const firstText = first ? await snapshotText(engine, first.id) : "";
@@ -206,4 +214,37 @@ export const waitPassword = async (
       : `${mins}분 안에 암호가 안 와서 맥 암호 창을 닫고(허용 안 함) 맥손이 멈췄어요`,
   );
   return false;
+};
+
+/**
+ * A bare 🔐 request with no sheet (지브 2026-12-10), for a command that wants the password itself (`sudo shutdown`).
+ * Same page and checks; the caller pipes the password straight into the command and drops it. undefined on timeout.
+ */
+export const askPassword = async (
+  config: DoriConfig,
+  why: string,
+  say: Tell = tellDorichat(config),
+  ms = macConfig(config).passwordWaitMs ?? 180_000,
+): Promise<string | undefined> => {
+  const { id, n, button } = await request(config);
+  console.log(`MAC_PASSWORD_ASK ${id}`);
+  await say(
+    `🔐 ${why}\n아래 [🔐 맥 암호 넣기]를 눌러 맥 암호를 넣어 주세요. 채팅에는 안 남아요(${Math.max(1, Math.round(ms / 60_000))}분 기다려요).`,
+    button,
+  );
+  for (const until = Date.now() + ms; Date.now() < until && !isStopped(config); ) {
+    await Bun.sleep(2_000);
+    const f = inbox(config, id);
+    if (!existsSync(f)) continue;
+    const sealed = readFileSync(f, "utf8");
+    rmSync(f, { force: true });
+    const got = await openSealed(config, sealed).catch(() => ({}) as { id?: string; n?: string; pw?: string });
+    if (got.id === id && got.n === n && got.pw) {
+      await say("암호를 받았어요", { remove_keyboard: true });
+      return got.pw;
+    }
+    console.log("MAC_PASSWORD_REFUSED not this request");
+  }
+  await say("암호가 안 와서 그만뒀어요", { remove_keyboard: true });
+  return undefined;
 };

@@ -4,7 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
-import { helperPath, openSealed, pageUrl, parseSealed, publicKey, sheetAsks } from "../src/mac-password.ts";
+import {
+  askPassword,
+  helperPath,
+  keepSealed,
+  openSealed,
+  pageUrl,
+  parseSealed,
+  publicKey,
+  sheetAsks,
+} from "../src/mac-password.ts";
 
 const cfg = (): DoriConfig => {
   const d = mkdtempSync(join(tmpdir(), "mac-pw-"));
@@ -77,4 +86,31 @@ test("a password sheet inside an app's own window is seen, and the helper types 
   expect(src).toContain('"--app"');
   expect(src).toContain("kAXSheetRole");
   expect(src).toContain("not-in-sheet");
+});
+
+/** A 도리방 stand-in: when the 🔐 button goes out, the page answers with what `answer` builds from its id and nonce. */
+const pageAnswers =
+  (c: DoriConfig, pub: string, said: string[], answer: (id: string, n: string) => unknown) =>
+  async (text: string, markup?: unknown) => {
+    said.push(text);
+    const url = (markup as { keyboard?: { web_app: { url: string } }[][] })?.keyboard?.[0]?.[0]?.web_app.url;
+    if (!url) return;
+    const q = new URLSearchParams(url.split("#")[1]);
+    const id = q.get("id") ?? "";
+    keepSealed(c, { id, c: await seal(pub, answer(id, q.get("n") ?? "")) });
+  };
+
+test("a bare 🔐 ask returns the password sealed for this very request, and the chat never shows it", async () => {
+  const c = cfg();
+  const said: string[] = [];
+  const say = pageAnswers(c, await publicKey(c), said, (id, n) => ({ id, n, pw: "fake1234" }));
+  expect(await askPassword(c, "맥 종료에 맥 암호가 필요해요", say, 4_000)).toBe("fake1234");
+  expect(said[0]).toContain("맥 종료");
+  expect(said.join("\n")).not.toContain("fake1234");
+});
+
+test("a bare 🔐 ask refuses a password sealed for another request and gives up in time", async () => {
+  const c = cfg();
+  const say = pageAnswers(c, await publicKey(c), [], (id) => ({ id, n: "other", pw: "nope" }));
+  expect(await askPassword(c, "x", say, 1_900)).toBeUndefined();
 });
