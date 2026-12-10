@@ -24,11 +24,15 @@ try:
 except Exception:
     sys.exit(0)' "$(config_path)" 2>/dev/null
 }
-# This home's config, by the product's own rule (src/store.ts:46): DORI_CONFIG, then DORI_HOME, then ~/.dori. The same
-# order install-host and cost-monthly use; a host that keeps its records in ~/.dori-superagent sets DORI_HOME there.
+# This home's config, by the product's own rule (src/store.ts:46), then the home the installed jobs actually run in:
+# DORI_CONFIG, else DORI_HOME, else ~/.dori-superagent/config.json, else ~/.dori/config.json. A host that keeps its
+# records in ~/.dori-superagent (this Mac, and every host install-host provisions) has no ~/.dori/config.json, and the
+# bridge refused every message there (2026-12-10 review).
 config_path() {
   if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; return; fi
-  printf '%s' "${DORI_HOME:-$HOME/.dori}/config.json"
+  if [ -n "${DORI_HOME:-}" ]; then printf '%s' "$DORI_HOME/config.json"; return; fi
+  if [ -r "$HOME/.dori-superagent/config.json" ]; then printf '%s' "$HOME/.dori-superagent/config.json"; return; fi
+  printf '%s' "$HOME/.dori/config.json"
 }
 # Surrounding whitespace (a plist env value, a trailing newline in the config) never belongs to the name.
 OWNER="$(printf '%s' "${SUPERDORI_OWNER:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
@@ -88,7 +92,9 @@ while :; do
       # `[수신 | $OWNER]` 와 리드 지시는 각각 한 조각으로만 맞춘다: 부분문자열이면 'OWNER' 가 'OWNER2' 에도, 빈 이름이면
       # 누구에게나 맞고, 끝의 리드도 본문 어디에나 있기만 하면 다른 사람 글까지 넘어간다(2026-12-10 review).
       case "$line" in
-        INBOUND\ *" [수신 | $OWNER]"*"리드"*) send_line "$line" ;;
+        # The receiver logs `[ts] INBOUND <id> ...`, so the timestamp comes first and the match has to step over it; an arm
+        # anchored on INBOUND at position zero matched nothing and the lead received no message at all (2026-12-10 review).
+        *" INBOUND "*" [수신 | $OWNER]"*"리드"*) send_line "$line" ;;
       esac
     done <<< "$chunk"
   fi

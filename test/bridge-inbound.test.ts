@@ -1,0 +1,82 @@
+/**
+ * The bridge's inbound filter, run as the shell runs it: a log line from the receiver has to reach the lead, and
+ * everything else has to stay out. The receiver writes `[ts] INBOUND <id> [수신 | <name>] "<json>" 리드 ...`, so the
+ * timestamp prefix must be part of the match - anchoring on `INBOUND` at position zero dropped every owner message
+ * (2026-12-10 review).
+ */
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const bridge = readFileSync(join(import.meta.dir, "..", "ops", "host", "슈퍼도리-디코브리지"), "utf8");
+
+/** The case pattern the bridge applies to one log line, found rather than copied so a change here is tested there. */
+const pattern = (): string => {
+  const at = bridge.indexOf('case "$line" in');
+  const end = bridge.indexOf("esac", at);
+  // The arm is the line under the case header that starts the match; a comment line is not an arm.
+  const arm = bridge
+    .slice(at, end)
+    .split("\n")
+    .filter((l) => l.includes("INBOUND") && !l.trimStart().startsWith("#"))
+    .at(0);
+  return (arm ?? "").split(")")[0]?.trim() ?? "";
+};
+
+const OWNER = "zb";
+/** The exact shape the receiver logs, with the timestamp the matcher has to step over. */
+const line = (who: string, text: string): string =>
+  `[2026-12-10T21:03:11Z] INBOUND 123456789012345678 [수신 | ${who}] "{"content":"${text}","author":"x"}"`;
+
+const matches = (l: string): boolean => {
+  const p = pattern();
+  if (p === "") return false;
+  // The pattern carries `$OWNER`; the shell expands it before the case runs, so it is expanded here too.
+  const expanded = p.replaceAll("$OWNER", OWNER);
+  return Bun.spawnSync(["bash", "-c", `case "$1" in ${expanded}) exit 0 ;; esac; exit 1`, "case", l]).exitCode === 0;
+};
+
+describe("bridge inbound filter", () => {
+  test("a timestamped owner line asking the lead reaches the lead", () => {
+    expect(matches(line(OWNER, "리드 이거 봐"))).toBe(true);
+  });
+
+  test("the owner is found in the home the installed jobs use, with only HOME set", () => {
+    // This host keeps its config in ~/.dori-superagent and has no ~/.dori/config.json, so a fallback that stops at
+    // ~/.dori left the bridge with no owner at all and it refused every message (2026-12-10 review).
+    const home = mkdtempSync(join(tmpdir(), "bridge-home-"));
+    try {
+      mkdirSync(join(home, ".dori-superagent"), { recursive: true });
+      writeFileSync(join(home, ".dori-superagent", "config.json"), JSON.stringify({ discordOwner: "o" }));
+      // The function ends at the line that is a closing brace alone; an inner if-block has one too, so a first-brace
+      // slice cut the body in half and the shell printed nothing.
+      const start = bridge.indexOf("config_path() {");
+      const fnLines: string[] = [];
+      for (const l of bridge.slice(start).split("\n")) {
+        fnLines.push(l);
+        if (l === "}") break;
+      }
+      const fn = fnLines.join("\n");
+      // "Only HOME set" means the lane's own DORI_* variables must not leak in, or they short-circuit the fallback.
+      const env = Object.fromEntries(Object.entries(Bun.env).filter(([k]) => !k.startsWith("DORI_")));
+      // The function is fed on stdin, not through -c: a definition and a call in one -c string is parsed as a command
+      // named after the assignment, and the shell printed nothing at all.
+      const out = Bun.spawnSync(["bash", "-s"], {
+        env: { ...env, HOME: home },
+        stdin: new TextEncoder().encode(`${fn}\nconfig_path\n`),
+      })
+        .stdout.toString()
+        .trim();
+      expect(out).toBe(join(home, ".dori-superagent", "config.json"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a bot line, another person's line and an owner line with no lead instruction stay out", () => {
+    expect(matches(line("bot", "리드 이거 봐"))).toBe(false);
+    expect(matches(line("someone2", "리드 이거 봐"))).toBe(false);
+    expect(matches(line(OWNER, "그냥 잡담"))).toBe(false);
+  });
+});
