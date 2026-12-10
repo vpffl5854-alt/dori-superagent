@@ -17,18 +17,23 @@ POLL="${SUPERDORI_BRIDGE_POLL:-2}"
 # 아무 글도 넘기지 않고 이유를 남긴 뒤 멈춘다 — [수신 | ] 로 조용히 아무것도 안 맞는 것이 제일 나쁘다.
 config_owner() {
   python3 -c 'import json,sys
-print(json.load(open(sys.argv[1])).get("discordOwner", ""))' "$(config_path)" 2>/dev/null \
+print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())' "$(config_path)" 2>/dev/null \
     || printf ''
 }
-# This home's config, in the order the rest of dori reads it: DORI_CONFIG, else ${DORI_HOME:-$HOME/.dori}/config.json.
-# (install-host renders __HOME__/.dori-superagent plists, but the config the tools read lives under .dori by default.)
+# This home's config, in the order cost-monthly reads it: DORI_CONFIG, else ${DORI_HOME}/config.json, else the legacy
+# ~/.dori-superagent/config.json this job's log and state already live under, else ~/.dori. Reading only ~/.dori by
+# default would leave every name that lives in the legacy home unrecognised (2026-12-10 review).
 config_path() {
-  if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; else printf '%s' "${DORI_HOME:-$HOME/.dori}/config.json"; fi
+  if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; return; fi
+  if [ -n "${DORI_HOME:-}" ]; then printf '%s' "$DORI_HOME/config.json"; return; fi
+  if [ -f "$HOME/.dori-superagent/config.json" ]; then printf '%s' "$HOME/.dori-superagent/config.json"; return; fi
+  printf '%s' "$HOME/.dori/config.json"
 }
-OWNER="${SUPERDORI_OWNER:-}"
+# Surrounding whitespace (a plist env value, a trailing newline in the config) never belongs to the name.
+OWNER="$(printf '%s' "${SUPERDORI_OWNER:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 [ -n "$OWNER" ] || OWNER="$(config_owner)"
-# A name that is empty, has surrounding spaces or an inner space cannot be the owner: [수신 | ] would match anyone,
-# and [수신 | 이름 ] would match a prefix. Refuse loudly instead of passing the wrong person's posts to the lead.
+# A name that is empty or has an inner space cannot be the owner: [수신 | ] would match anyone, and [수신 | 이름 ] would
+# match a prefix. Refuse loudly instead of passing the wrong person's posts to the lead.
 case "$OWNER" in
   *" "*)
     printf '%s\n' "디코브리지: 주인 디스코드 이름에 공백이 있어 맞출 수 없다: '$OWNER' (SUPERDORI_OWNER 또는 config.json 의 discordOwner)." >&2

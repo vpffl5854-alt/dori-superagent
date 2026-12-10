@@ -47,11 +47,18 @@ test("every template renders the machine's home in place of __HOME__ and stays a
     expect(written).toEqual(templateNames());
     for (const name of written) {
       const text = readFileSync(join(b.out, name), "utf8");
+      // Two tokens (2026-12-10 review): __HOME__ is the real home (repo, bin, logs), __STORE__ the config's home.
       expect(text).not.toContain("__HOME__");
-      // The home every tool reads: DORI_HOME, else $HOME/.dori, not $HOME itself (#29 review, HIGH).
-      expect(text).toContain(join(b.home, ".dori"));
+      expect(text).not.toContain("__STORE__");
+      expect(text).toContain(b.home);
       if (Bun.which("plutil")) expect(Bun.spawnSync(["plutil", "-lint", join(b.out, name)]).exitCode).toBe(0);
     }
+    // A plain run with no DORI_* variables: repo and logs under the real home, the config under $HOME/.dori.
+    const backup = readFileSync(join(b.out, "com.dori.backup.plist"), "utf8");
+    expect(backup).toContain(join(b.home, "dori-superagent/ops/backup/dori-backup"));
+    expect(backup).toContain(join(b.home, ".dori-superagent/logs/backup.log"));
+    expect(backup).toContain(`<string>${join(b.home, ".dori/config.json")}</string>`);
+    expect(backup).not.toContain(".dori/dori-superagent");
   } finally {
     after(roots);
   }
@@ -117,8 +124,40 @@ test("a template that still holds the token after rendering is refused, never in
       env: { ...boxEnv(b.home), PATH: `${fake}:${process.env["PATH"] ?? ""}` },
     });
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain("still holds __HOME__ after rendering");
+    expect(r.stderr.toString()).toContain("still holds __HOME__/__STORE__ after rendering");
     expect(readdirSync(b.out)).toEqual([]);
+  } finally {
+    after(roots);
+  }
+});
+
+test("a swap that fails after the first file puts every installed copy back", () => {
+  // The old copies are backed up as they are replaced, and a failure restores them (2026-12-10 review): a half install
+  // would leave launchd running a mix of old and new jobs.
+  const b = box();
+  expect(run(b.home).exitCode).toBe(0);
+  const before = readdirSync(b.agents)
+    .sort()
+    .map((name) => [name, readFileSync(join(b.agents, name), "utf8")]);
+  const fake = join(b.home, "bin");
+  mkdirSync(fake, { recursive: true });
+  const failure = join(b.home, "fail-once");
+  const second = templateNames()[1] ?? "";
+  writeFileSync(
+    join(fake, "mv"),
+    `#!/bin/sh\ncase \"$*\" in *${second}*) [ -e '${failure}' ] || { touch '${failure}'; exit 1; };; esac\nexec /bin/mv \"$@\"\n`,
+  );
+  chmodSync(join(fake, "mv"), 0o755);
+  try {
+    const r = Bun.spawnSync(["/bin/bash", script], {
+      env: { ...boxEnv(b.home), PATH: `${fake}:${process.env["PATH"] ?? ""}` },
+    });
+    expect(r.exitCode).toBe(1);
+    const kept = readdirSync(b.agents)
+      .filter((n) => !n.startsWith(".dori-plists"))
+      .sort()
+      .map((n) => [n, readFileSync(join(b.agents, n), "utf8")]);
+    expect(kept).toEqual([...before]);
   } finally {
     after(roots);
   }

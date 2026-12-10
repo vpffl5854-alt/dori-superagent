@@ -5,7 +5,7 @@
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>DORI_CONFIG</key>
-		<string>__HOME__/.dori-superagent/config.json</string>
+		<string>__STORE__/config.json</string>
 		<key>PATH</key>
 		<string>__HOME__/.local/bin:__HOME__/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 	</dict>
