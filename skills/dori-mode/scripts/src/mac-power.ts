@@ -11,24 +11,40 @@ export type PowerDeps = {
   readonly run: Runner;
   readonly askPassword: (why: string) => Promise<string | undefined>;
   readonly sudo: (pw: string, argv: readonly string[]) => Promise<{ code: number; err: string }>;
+  /** The owner's 멈춰 (`mac stop`): read before every step, so a wrongly routed "컴 꺼줘" can still be stopped. */
+  readonly stopped: () => boolean;
+  /** Every outcome, failures included, kept as a receipt (`<stateDir>/mac/power.log`). */
+  readonly record: (line: string) => void;
 };
 
 const WORD = { restart: "재부팅", shutdown: "종료" } as const;
 
 export const power = async (action: string | undefined, d: PowerDeps): Promise<string> => {
+  const out = await step(action, d);
+  if (!out.startsWith("usage")) d.record(`${new Date().toISOString()} ${out}`);
+  return out;
+};
+
+const step = async (action: string | undefined, d: PowerDeps): Promise<string> => {
+  if (action !== "sleep" && action !== "restart" && action !== "shutdown")
+    return "usage: dori-skill mac power sleep|restart|shutdown";
+  const tag = `MAC_${action.toUpperCase()}`;
+  const stopped = `${tag}_STOPPED`;
+  if (d.stopped()) return stopped;
   if (action === "sleep") {
     const r = await d.run(["pmset", "sleepnow"]);
-    return r.code === 0 ? "MAC_SLEEP_NOW" : `MAC_SLEEP_FAILED rc=${r.code} ${r.err.trim().slice(0, 160)}`;
+    return r.code === 0 ? `${tag}_NOW` : `${tag}_FAILED rc=${r.code} ${r.err.trim().slice(0, 160)}`;
   }
-  if (action !== "restart" && action !== "shutdown") return "usage: dori-skill mac power sleep|restart|shutdown";
-  const tag = `MAC_${action.toUpperCase()}`;
   const verb = action === "restart" ? "restart" : "shut down";
   const se = await d.run(["osascript", "-e", `tell application "System Events" to ${verb}`], { timeoutMs: 20_000 });
   if (se.code === 0) return `${tag}_NOW system-events`;
   const argv = ["shutdown", action === "restart" ? "-r" : "-h", "now"];
+  if (d.stopped()) return stopped;
   if ((await d.run(["sudo", "-n", ...argv])).code === 0) return `${tag}_NOW sudo-n`;
+  if (d.stopped()) return stopped;
   const why = `맥 ${WORD[action]}에 맥 암호가 필요해요 (System Events 거부: rc=${se.code} ${se.err.trim().slice(0, 80)})`;
   const pw = await d.askPassword(why);
+  if (d.stopped()) return stopped;
   if (!pw) return `${tag}_NO_PASSWORD`;
   const r = await d.sudo(pw, argv);
   return r.code === 0 ? `${tag}_NOW sudo` : `${tag}_SUDO_FAILED rc=${r.code} ${r.err.trim().slice(0, 120)}`;

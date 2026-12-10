@@ -1,5 +1,5 @@
 /** dori mac …: 슈퍼도리 컴퓨터 유즈 on OmO's desktop engine (see mac-jobs.ts for where a task runs). */
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 import { kstDay } from "./decisions.ts";
@@ -148,7 +148,15 @@ const mac: Command = async ({ positionals, opt, values, config }) => {
     });
   if (sub === "press") return printSubmitted(await submit(config, taskFrom(opt), send));
   if (sub === "power")
-    return void console.log(await power(a, { run, sudo: sudoWith, askPassword: (why) => askPassword(config, why) }));
+    return void console.log(
+      await power(a, {
+        run,
+        sudo: sudoWith,
+        askPassword: (why) => askPassword(config, why),
+        stopped: () => isStopped(config),
+        record: (line) => appendFileSync(macDir(config, "power.log"), `${line}\n`),
+      }),
+    );
   if (sub === "do") {
     const goal = opt("text") ?? die('do needs --text "맥에서 할 일"');
     const id = newId();

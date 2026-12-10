@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { type PowerDeps, power } from "../src/mac-power.ts";
 
-const deps = (codes: Record<string, number>, pw?: string) => {
+const deps = (codes: Record<string, number>, pw?: string, stopAfter = Infinity) => {
   const calls: string[] = [];
+  const records: string[] = [];
+  let checks = 0;
   const asked: string[] = [];
   const sudoed: { pw: string; argv: readonly string[] }[] = [];
   const d: PowerDeps = {
@@ -20,8 +22,10 @@ const deps = (codes: Record<string, number>, pw?: string) => {
       sudoed.push({ pw: p, argv });
       return { code: 0, err: "" };
     },
+    stopped: () => ++checks > stopAfter,
+    record: (line) => records.push(line),
   };
-  return { d, calls, asked, sudoed };
+  return { d, calls, asked, sudoed, records };
 };
 
 describe("mac power", () => {
@@ -62,5 +66,26 @@ describe("mac power", () => {
   test("sleep and usage", async () => {
     expect(await power("sleep", deps({}).d)).toBe("MAC_SLEEP_NOW");
     expect(await power("nap", deps({}).d)).toContain("usage");
+  });
+
+  test("the owner's 멈춰 before anything runs: nothing runs, and it is recorded", async () => {
+    const t = deps({}, undefined, 0);
+    expect(await power("shutdown", t.d)).toBe("MAC_SHUTDOWN_STOPPED");
+    expect(t.calls).toEqual([]);
+    expect(t.records[0]).toContain("MAC_SHUTDOWN_STOPPED");
+  });
+
+  test("멈춰 while the 🔐 password was awaited: sudo never runs", async () => {
+    const t = deps({ "System Events": 1, "sudo -n": 1 }, "pw1", 3);
+    expect(await power("restart", t.d)).toBe("MAC_RESTART_STOPPED");
+    expect(t.asked).toHaveLength(1);
+    expect(t.sudoed).toEqual([]);
+  });
+
+  test("a failed sleep leaves a receipt", async () => {
+    const t = deps({ pmset: 1 });
+    expect(await power("sleep", t.d)).toContain("MAC_SLEEP_FAILED rc=1");
+    expect(t.records).toHaveLength(1);
+    expect(t.records[0]).toContain("MAC_SLEEP_FAILED");
   });
 });
