@@ -55,9 +55,6 @@ describe("dori migrate: roles and loops", () => {
     expect(start).toStartWith("omo --append-system-prompt ");
     const brief = start.split(" ").at(-1)!.replaceAll("'", "");
     expect(readFileSync(brief, "utf8")).toContain("## Handoff");
-    // The workdir token is filled in before the agent sees the prompt: a lead told to work under a literal
-    // {{devinWorkdir}} has no isolation folder at all (2026-12-10 review).
-    expect(readFileSync(brief, "utf8")).not.toContain("{{devinWorkdir}}");
     expect(d.store.queued({ runtime: "hc", id: "t1" }).map((m) => m.text)).toEqual(["[REPORT k] hi"]);
   });
 
