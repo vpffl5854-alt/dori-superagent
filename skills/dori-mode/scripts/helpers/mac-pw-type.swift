@@ -63,7 +63,10 @@ if let m = markText, !m.isEmpty {
 }
 func ownWindow(_ e: AXUIElement?) -> Bool {
   guard let w = sheetWin else { return true }
-  guard let e = e, let ew = attr(e, kAXWindowAttribute as String) else { return false }
+  guard let e = e else { return false }
+  // A field inside a secure dialog can refuse kAXWindowAttribute; falling back to "is it in this sheet's tree" keeps that
+  // from reading as "the other sheet has focus" and raising SecurityAgent over the owner's work (#58 review).
+  guard let ew = attr(e, kAXWindowAttribute as String) else { return inSheet(e) }
   return CFEqual(ew, w)
 }
 var focused = attr(app, kAXFocusedUIElementAttribute as String).map { $0 as! AXUIElement }
