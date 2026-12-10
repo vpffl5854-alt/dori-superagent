@@ -21,11 +21,11 @@ config_owner() {
   python3 -c 'import json,sys
 print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())' "$(config_path)"
 }
-# This home's config, by the same rule install-host renders with: DORI_CONFIG, then DORI_HOME, then the host jobs'
-# home ~/.dori-superagent — which is also where this job's log and state live. The two files state one order on purpose.
+# This home's config, by the product's own rule (src/store.ts:46): DORI_CONFIG, then DORI_HOME, then ~/.dori. The same
+# order install-host and cost-monthly use; a host that keeps its records in ~/.dori-superagent sets DORI_HOME there.
 config_path() {
   if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; return; fi
-  printf '%s' "${DORI_HOME:-$HOME/.dori-superagent}/config.json"
+  printf '%s' "${DORI_HOME:-$HOME/.dori}/config.json"
 }
 # Surrounding whitespace (a plist env value, a trailing newline in the config) never belongs to the name.
 OWNER="$(printf '%s' "${SUPERDORI_OWNER:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
@@ -58,11 +58,13 @@ mkdir -p "$(dirname "$STATE")"
 # 결과(DELIVERED/QUEUED/HELD)는 logs/superagent-bridge.log 에 남는다. HELD 는 다시 보내지 않는다(중복 방지).
 # 리포 원본으로 돈다(duty 루프와 같은 코드). 번들 bin/dori.js 는 11-21 빌드라 그 뒤 고친 전달 코드가 없다.
 DORI=("$HOME/.bun/bin/bun" "$HOME/dori-superagent/src/cli.ts")
-BRIDGE_LOG="$HOME/.dori-superagent/logs/superagent-bridge.log"
+# This job's own log and state: the host home it is launched from (its plist's WorkingDirectory), not the store.
+host_home="${DORI_HOST_HOME:-$HOME/.dori-superagent}"
+BRIDGE_LOG="$host_home/logs/superagent-bridge.log"
 send_line() {
   local line="$1" id out
   id=$(printf '%s' "$line" | awk '{print $6}')
-  out=$(printf '%s' "$line" | DORI_HOME="$HOME/.dori-superagent" DORI_RUNTIME=hc "${DORI[@]}" send lead 2>&1 | tail -1)
+  out=$(printf '%s' "$line" | DORI_HOME="$(dirname "$(config_path)")" DORI_RUNTIME=hc "${DORI[@]}" send lead 2>&1 | tail -1)
   printf '[%s] %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$id" "$out" >> "$BRIDGE_LOG"
 }
 

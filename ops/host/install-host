@@ -37,9 +37,11 @@ done
 
 home="${HOME:-}"
 [ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
-# The home the host jobs read: DORI_CONFIG's directory, else DORI_HOME, else the legacy ~/.dori-superagent these
-# plists already set as their WorkingDirectory and that ops/host/discord-chat-lane pins (#29 review).
-config="${DORI_CONFIG:-${DORI_HOME:-$HOME/.dori-superagent}/config.json}"
+# The store the product itself reads: DORI_CONFIG, else DORI_HOME, else ~/.dori — the same default as src/store.ts:46 and
+# skills/dori-mode/scripts/src/config.ts, so a rendered DORI_CONFIG always points at the file `dori` commands load. A host
+# whose jobs live in another home (this Mac's launchd jobs run from ~/.dori-superagent) names it with DORI_HOME in the
+# environment that runs this script (#29 review: hard-coding the host's legacy name here was the split this PR removes).
+config="${DORI_CONFIG:-${DORI_HOME:-$HOME/.dori}/config.json}"
 store="$(dirname -- "$config")"
 # One check for both values, because both are substituted into the plists by `sed`: only an absolute path of plain
 # characters may go there. `|`, `\`, `&`, quotes, whitespace and newlines all break the s||| substitution or the XML.
