@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
 import { renderPromptFile } from "./cli-up.ts";
@@ -60,7 +60,7 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
     kind: "role",
     from,
     cwd: process.cwd(),
-    brief: () => renderPromptFile(d, name),
+    brief: () => readFileSync(renderPromptFile(d, name), "utf8"),
     logTail: [],
     spec: (group) => ({
       name: role === "lead" ? "dori" : "duty",
@@ -72,7 +72,10 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
       env: { DORI_HOME: d.store.root },
       ...(group === undefined ? {} : { group }),
     }),
-    command: (brief) => `${d.agentCmd} --append-system-prompt ${shq(brief)}`,
+    // `--append-system-prompt` takes the prompt itself, so the role route reads the captured brief back as text; the
+    // lane route below hands its agent the path and tells it to read that (#29 review).
+    command: (brief) =>
+      `${d.agentCmd} --append-system-prompt ${shq(existsSync(brief) ? readFileSync(brief, "utf8") : brief)}`,
     setHold: () => {},
     switchTo: (ref) => d.store.setRole(role, ref),
   };
