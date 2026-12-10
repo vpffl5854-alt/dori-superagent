@@ -148,8 +148,7 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
   await plain.exited;
   expect(plain.exitCode).toBe(0);
 });
-
-test("every way a review is launched is blocked, and each message names its PR", () => {
+test("every way a review is launched is blocked, and each message names its PR", async () => {
   const lines = [
     anchor("--model opus review"),
     anchor("--brief X review"),
@@ -163,12 +162,15 @@ test("every way a review is launched is blocked, and each message names its PR",
     " 4242  00:03  bun /Users/jib/.bun/bin/dori review o/dori-superagent#20",
     " 4242  00:03  bun /r/pr-9/jobs/#12/bin/dori.js review o/dori-superagent#20",
   ];
-  // One run per line: a second Push for the same fact doubled what already crowded the 5 s default.
-  const blocked = (line: string) => {
-    const r = push(line);
-    return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
+  // Each hook is a whole bash process (~0.4 s): the lines run at once instead of queueing past the 5 s default.
+  const at = async (line: string) => {
+    const env = { ...gitEnv, PATH: stubPath(line) };
+    const p = Bun.spawn(["/bin/bash", hookCopy()], { env, cwd: checkout(), stdout: "pipe", stderr: "pipe" });
+    const err = new Response(p.stderr).text();
+    await p.exited;
+    return [line, p.exitCode, (await err).includes("o/dori-superagent#20")] as const;
   };
-  for (const line of lines) expect(blocked(line)).toEqual([line, 1, true]);
+  for (const row of await Promise.all(lines.map(async (line) => at(line)))) expect(row).toEqual([row[0], 1, true]);
 });
 
 test("the push message names the PR a review names, not the first #N on the command line", () => {
@@ -186,7 +188,7 @@ test("the real ps reads the process table without the failure message", () => {
   const r = run(`${fakeBun()}:${shell}`);
   if (r.stderr.toString().includes("could not read")) return console.warn(SKIPPED);
   // A review this Mac really is running is a clean answer; only a reading failure is this test s concern.
-  expect(r.stderr.toString()).not.toContain("pre-push: could not read");
+  expect(r.stderr.toString().includes("could not read")).toBe(false);
 });
 
 test("the hook hands ps its four arguments, with no terminal path or other flag added", () => {

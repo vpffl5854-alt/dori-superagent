@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dorichatBot } from "./dorichat-bot.ts";
 import type { DoriConfig } from "./config.ts";
-import { findWindow, type MacTask, type Win } from "./mac.ts";
+import type { MacTask } from "./mac.ts";
 import { enginePath, foregroundGranted, openEngine } from "./mac-engine.ts";
 import { type GoalResult, type ReplayResult, runGoal } from "./mac-goal.ts";
 import { sendCmd } from "./browser-bridge.ts";
@@ -21,7 +21,7 @@ import { waitPassword } from "./mac-password.ts";
 import { addTip, appendHistory, goalKey, learnedFor, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
 import { parseQuick } from "./mac-quick.ts";
 import { runQuick } from "./mac-quick-run.ts";
-import { runTask } from "./mac-run.ts";
+import { replayLine, replaySteps } from "./mac-replay-steps.ts";
 import { ask } from "./mac-think.ts";
 import { run } from "./run.ts";
 
@@ -79,19 +79,20 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       foregroundGrant: () => foregroundGranted(engine),
     };
     const learned = learnedFor(readLearned(config), goal);
-    /** The goal done before by the same words: its steps run again with no model, from its app. */
+    /** The goal done before by the same words: its steps run again with no model, each through doAct's own judgement. */
     const replay = async (recipe: MacTask): Promise<ReplayResult> => {
-      // A learned task starts where the model's run started: with its app open.
-      const wins = ((await engine.call("windows")).result as Win[] | undefined) ?? [];
-      if (!findWindow(wins, recipe.app)) {
-        await openApp(recipe.app);
-        await Bun.sleep(1_500);
-      }
-      const r = await runTask(engine, recipe, { ...base, foregroundGrant: () => foregroundGranted(engine) });
+      const r = await replaySteps(engine, recipe, {
+        ...base,
+        openApp: async (app, url) => void (await openApp(app, true, url)),
+        hold: async (task) => void (await submit(config, task, true)),
+        autoSend: c.autoSend ?? false,
+        settingsFree: c.settingsFree ?? false,
+      });
       return {
         ok: r.ok,
         shown: r.shown,
-        history: [{ act: `${recipe.app}: ${recipe.steps.join(" → ")}`, result: r.ok ? "레시피 그대로" : "실패" }],
+        history: r.history.length ? r.history : [{ act: replayLine(recipe), result: r.ok ? "레시피 그대로" : "실패" }],
+        ...(r.heldFor ? { heldFor: r.heldFor } : {}),
         ...(r.before ? { before: r.before } : {}),
         ...(r.after ? { after: r.after } : {}),
       };
@@ -144,8 +145,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
   }
 };
 
-/** Keeps this success as a recipe: under the ask's group key when the run answered one, else its own words. */
-/** Keeps this success as a recipe under its exact words (the base behaviour: the same sentence replays). */
+/** Keeps this success as a recipe under its exact words (the same sentence replays, nothing else). */
 export const saveRecipe = (config: DoriConfig, goal: string, g: GoalResult): void => {
   if (!g.ok || !g.recipe) return;
   writeFileSync(learnedPath(config), JSON.stringify({ ...readLearned(config), [goalKey(goal)]: g.recipe }, null, 2));

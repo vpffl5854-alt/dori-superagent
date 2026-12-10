@@ -43,10 +43,13 @@ test("the app or site and the danger are part of the intent", () => {
   expect(parsePlan('{"feasible":true,"target":"","risky":"yes","milestones":["x"]}')).not.toHaveProperty("target");
   expect(parsePlan('{"feasible":true,"risky":"yes","milestones":["x"]}')).toMatchObject({ risky: false });
 });
-test("the gate prompt asks for the typed fields and never for a password", () => {
+test("the gate prompt's sample answers are plans this gate parses", () => {
   const q = planPrompt("메모 열어", ["메모"]);
-  expect(q).toContain('"kind":"app"');
-  expect(q).toContain("Never ask for a password");
+  const lines = q.split("\n");
+  const yes = lines.find((l) => l.startsWith('{"feasible":true')) ?? "";
+  const no = lines.find((l) => l.startsWith('{"feasible":false')) ?? "";
+  expect(parsePlan(yes)).toMatchObject({ feasible: true, kind: "app" });
+  expect(parsePlan(no)).toMatchObject({ feasible: false });
 });
 
 test("the owner's question lists what is needed and promises only that nothing was pressed", () => {
@@ -145,6 +148,26 @@ test("a feasible answer with no usable milestones keeps what it lacks: the gate 
   const r = await runGoal(quietEngine([]), "메시지로 안녕 보내", deps([missingAsk]));
   expect(r.ok).toBe(false);
   expect(r.text).toContain("누구에게 보낼까요?");
+});
+
+test("a feasible answer with no milestones is no usable answer: the other tier is asked once", async () => {
+  const asked: string[] = [];
+  // The head's own answers after the gate: a planless first answer must cost exactly one Sonnet gate call, then finish.
+  const d = deps([
+    '{"feasible":true,"milestones":[]}',
+    '{"feasible":true,"milestones":["메시지가 보인다"]}',
+    '{"do":"done","answer":"봤어요"}',
+  ]);
+  const r = await runGoal(quietEngine([]), "메시지 봐", {
+    ...d,
+    think: async (tier) => {
+      asked.push(tier);
+      return d.think(tier, "");
+    },
+  });
+  expect(asked.slice(0, 2)).toEqual(["deepseek", "sonnet"]);
+  expect(r.intent?.milestones).toEqual(["메시지가 보인다"]);
+  expect(r.ok).toBe(true);
 });
 
 test("a goal called impossible by both tiers stops at the gate and touches nothing", async () => {

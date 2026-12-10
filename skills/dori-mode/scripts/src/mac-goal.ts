@@ -16,7 +16,6 @@ import {
   wantsSonnet,
 } from "./mac-brain.ts";
 import { findWindow, isPasswordApp, type MacTask, modelView, sheetPassword, type Win } from "./mac.ts";
-import { replayHolds } from "./mac-replay-guard.ts";
 import { doAct, menuView } from "./mac-acts.ts";
 import type { Engine } from "./mac-engine.ts";
 import { photo, type RunOpts } from "./mac-run.ts";
@@ -49,6 +48,8 @@ export type GoalDeps = RunOpts &
 
 export type ReplayResult = Pick<GoalResult, "ok" | "history" | "before" | "after"> & {
   readonly shown: readonly string[];
+  /** A step the recipe reached that needs the owner's 진행; it was submitted, and the run stops there. */
+  readonly heldFor?: string;
 };
 
 export type GoalResult = {
@@ -143,15 +144,8 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
     return "switched";
   };
 
-  // A learned recipe runs first, with no model, unless it holds an approve-held step or a prompt is up.
-  const held = recipe
-    ? replayHolds(
-        recipe.steps,
-        (await windows()).map((w) => w.app),
-      )
-    : undefined;
-  const played = recipe && !held && d.replay ? await d.replay(recipe) : undefined;
-  if (held) return finish(false, `배운 순서에 승인이 필요한 단계가 있어요(${held.join(", ")}).`, true);
+  // A learned recipe runs first, with no model, and each step goes through doAct's judgement (mac-replay-steps.ts).
+  const played = recipe && d.replay ? await d.replay(recipe) : undefined;
   if (played?.ok && recipe)
     return { ...(await finish(true, "")), history: played.history, tiers: [], played: { recipe, result: played } };
   // The gate (mac-intent.ts): a "not feasible" from DeepSeek is asked of Sonnet once more; Sonnet's no ends it untouched.

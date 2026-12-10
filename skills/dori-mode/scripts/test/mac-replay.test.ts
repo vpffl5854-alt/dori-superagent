@@ -47,26 +47,46 @@ const replay = async () => ({
   history: [{ act: "복습: 보내기", result: "레시피 그대로" }],
 });
 
-test("a learned recipe with an approve-held step is not replayed: the owner is asked instead", async () => {
-  const risky: MacTask = { app: "메시지", steps: ["보내기"] };
-  const played: string[] = [];
-  const d = deps([]);
-  const r = await runGoal(
-    message([]),
-    "메시지로 안녕 보내",
-    {
-      ...d,
-      replay: async (t: MacTask) => {
-        played.push(t.app);
-        return { ok: true, shown: [], history: [] };
-      },
+// The per-step judgement lives in mac-replay-steps.ts; runGoal hands the recipe to d.replay, so the act mapping and
+// the danger rules are read directly here (test/mac-save-recipe.test.ts drives the save-then-lookup path).
+test("replayed steps go through doAct: a send chord or a held press asks the owner", async () => {
+  const { actFor } = await import("../src/mac-replay-steps.ts");
+  const { dangerousSteps } = await import("../src/mac.ts");
+  expect(actFor("메시지", "key:cmd+return")).toEqual({ do: "key", app: "메시지", keys: ["cmd", "return"] });
+  for (const step of ["key:cmd+return", "key:return", "보내기", "key:cmd+delete"]) {
+    expect([step, dangerousSteps([step]).length]).toEqual([step, 1]);
+  }
+  expect(dangerousSteps(["6", "menu:보기>기본", "key:cmd+1"])).toEqual([]);
+});
+
+test("a recipe replay presses nothing when a permission prompt is the app's window", async () => {
+  const { replaySteps } = await import("../src/mac-replay-steps.ts");
+  const pressed: string[] = [];
+  const e: Engine = {
+    call: async (method: string, params: Record<string, unknown> = {}): Promise<Reply> => {
+      if (method === "ax.perform" || method === "keyChord") pressed.push(String(params["ref"] ?? params["keys"]));
+      return {
+        result:
+          method === "windows" ? [{ id: "2", app: "UserNotificationCenter", title: "", focused: true }] : { text: "" },
+      };
     },
-    risky,
+    close: async () => undefined,
+  };
+  const r = await replaySteps(
+    e,
+    { app: "UserNotificationCenter", steps: ["허용"] },
+    {
+      stopped: () => false,
+      sleep: async () => undefined,
+      waitMs: 1,
+      maxWaits: 1,
+      photos: false,
+      hold: async () => undefined,
+      openApp: async () => undefined,
+    },
   );
-  expect(played).toEqual([]);
-  expect(d.asked).toBe(0);
-  expect(r.held).toBe(true);
-  expect(r.text).toContain("승인이 필요한 단계");
+  expect(pressed).toEqual([]);
+  expect(r.heldFor).toBe("UserNotificationCenter 권한 창");
 });
 
 test("a goal that lacks nothing is replayed with no model call at all", async () => {

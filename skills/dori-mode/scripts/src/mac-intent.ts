@@ -100,8 +100,6 @@ export const askText = (missing: readonly Missing[]): string =>
     "이 일을 하려면 더 알려 주세요:",
     ...missing.map((m, i) => `${i + 1}. ${m.ask}`),
     '알려 줄 내용을 넣어 "맥 …"으로 다시 시켜 주세요. 아무것도 누르거나 고치지 않았어요.',
-    // The same words would replay a recipe learned before, and a replay skips the gate: the owner is told so, and
-    // the replay itself says which values it never had (mac-do.ts goalReport).
   ].join("\n");
 
 export type Gate = { readonly intent: Intent } | { readonly stop: string };
@@ -126,7 +124,9 @@ export const resolveIntent = async (
 ): Promise<Gate> => {
   for (;;) {
     const thought = await g.think(g.tier(), planPrompt(goal, await g.apps()));
-    const p = "text" in thought ? parsePlan(thought.text) : undefined;
+    const raw = "text" in thought ? parsePlan(thought.text) : undefined;
+    // A feasible answer with no milestones has no plan: it is no usable answer either, so the other tier is asked once.
+    const p = raw?.feasible && !raw.milestones.length && !raw.missing.length ? undefined : raw;
     // No usable answer: the history says so, and the ask moves on like a "not feasible" one, to Sonnet and then a stop.
     if (p === undefined) {
       g.history.push({
