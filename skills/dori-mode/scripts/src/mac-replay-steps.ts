@@ -6,7 +6,7 @@
 import { doAct } from "./mac-acts.ts";
 import { actLine } from "./mac-brain.ts";
 import type { Engine } from "./mac-engine.ts";
-import { findWindow, isConsentApp, type MacTask, parseStep, type Win } from "./mac.ts";
+import { findWindow, isConsentApp, type MacTask, parseStep, shownValues, type Win } from "./mac.ts";
 import { photo, type RunOpts } from "./mac-run.ts";
 
 export type ReplayDeps = RunOpts & {
@@ -73,7 +73,12 @@ export const replaySteps = async (e: Engine, recipe: MacTask, d: ReplayDeps): Pr
   }
   const w = findWindow(await all(), recipe.app);
   const after = d.photos && w ? await photo(e, w.id) : undefined;
-  return { ok: true, shown: [], history, ...(before ? { before } : {}), ...(after ? { after } : {}) };
+  const last = w
+    ? ((
+        (await e.call("ax.snapshot", { target: w.id, opts: { all: true, maxNodes: 3000 } })).result as { text?: string }
+      )?.text ?? "")
+    : "";
+  return { ok: true, shown: shownValues(last), history, ...(before ? { before } : {}), ...(after ? { after } : {}) };
 };
 
 /** A recipe as a report reads it: "계산기: 6 → menu 보기>기본 → key cmd+1". */

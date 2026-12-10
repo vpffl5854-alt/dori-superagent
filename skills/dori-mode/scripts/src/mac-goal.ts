@@ -48,7 +48,7 @@ export type GoalDeps = RunOpts &
 
 export type ReplayResult = Pick<GoalResult, "ok" | "history" | "before" | "after"> & {
   readonly shown: readonly string[];
-  /** A step the recipe reached that needs the owner's 진행; it was submitted, and the run stops there. */
+  /** A step that needs the owner's 진행 (already submitted): the run stops there and reports 승인 대기. */
   readonly heldFor?: string;
 };
 
@@ -65,8 +65,6 @@ export type GoalResult = {
   readonly recipe?: MacTask;
   /** A recipe played with no model, before the gate (a failed replay falls through to gate and head). */
   readonly played?: { readonly recipe: MacTask; readonly result: ReplayResult };
-  /** The gate's ask when the goal stopped for a value (`intent.missing`); the recipe key keeps it, so a re-ask replays. */
-  readonly missing?: Intent["missing"];
   readonly before?: Uint8Array<ArrayBuffer>;
   readonly after?: Uint8Array<ArrayBuffer>;
 };
@@ -106,7 +104,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
   const snapshotOf = async (id: string): Promise<string> =>
     ((await e.call("ax.snapshot", { target: id, opts: { all: true, maxNodes: 3000 } })).result as { text?: string })
       ?.text ?? "";
-  const finish = async (ok: boolean, text: string, held = false, missing?: Intent["missing"]): Promise<GoalResult> => {
+  const finish = async (ok: boolean, text: string, held = false): Promise<GoalResult> => {
     if (ok && missed && d.learnTip) await d.learnTip(missed, history).catch(() => undefined);
     const w = app ? findWindow(await windows(), app, title) : undefined;
     const after = d.photos && w ? await photo(e, w.id) : undefined;
@@ -123,7 +121,6 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
       held,
       ...(plan.length ? { plan } : {}),
       ...(intent ? { intent } : {}),
-      ...(missing ? { missing } : {}),
       ...(recipe ? { recipe } : {}),
       ...(before ? { before } : {}),
       ...(after ? { after } : {}),
@@ -144,17 +141,24 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
     return "switched";
   };
 
-  // A learned recipe runs first, with no model, and each step goes through doAct's judgement (mac-replay-steps.ts).
+  // A learned recipe runs first with no model, each step judged by doAct; a held step ends here as "승인 대기".
   const played = recipe && d.replay ? await d.replay(recipe) : undefined;
+  if (played?.heldFor && recipe)
+    return {
+      ...(await finish(false, played.heldFor, true)),
+      history: played.history,
+      tiers: [],
+      played: { recipe, result: played },
+    };
   if (played?.ok && recipe)
     return { ...(await finish(true, "")), history: played.history, tiers: [], played: { recipe, result: played } };
-  // The gate (mac-intent.ts): a "not feasible" from DeepSeek is asked of Sonnet once more; Sonnet's no ends it untouched.
+  // The gate (mac-intent.ts): "not feasible" is asked of Sonnet once more; Sonnet's no ends it untouched.
   const apps = async () => [...new Set((await windows()).map((w) => w.app))];
   const gate = await resolveIntent(goal, { think: d.think, tier: () => tier, toSonnet, apps, history });
   if ("stop" in gate) return finish(false, gate.stop);
   intent = gate.intent;
   plan = intent.milestones;
-  if (intent.missing.length) return finish(false, askText(intent.missing), false, intent.missing);
+  if (intent.missing.length) return finish(false, askText(intent.missing));
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     if (d.stopped()) return finish(false, '도리방 "멈춰"로 멈췄어요');
     let wins = await windows();
@@ -228,11 +232,11 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
       : await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
     if (web && r.tab !== undefined) tab = r.tab;
     onWeb = web && tab !== undefined;
-    if (act.do !== "look") sheets.acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
     // The acted line above comes before this return on purpose: an action that ended the run (a hold, a stop with the
     // owner in front) is still its own, so a sheet it raised is waited on next turn, not taken for an earlier request's.
     if (r.end) return finish(false, r.end.text, r.end.held);
+    if (act.do !== "look") sheets.acted = true;
     history.push({ act: actLine(act) + look, result: r.result });
     // Only what worked is learned: a failed step in the recipe would fail every replay.
     if (r.ok && r.step && !web) steps.push({ app: act.app, step: r.step });

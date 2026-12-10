@@ -89,6 +89,28 @@ test("a recipe replay presses nothing when a permission prompt is the app's wind
   expect(r.heldFor).toBe("UserNotificationCenter 권한 창");
 });
 
+test("a replay that stops for the owner's press reports 승인 대기 and never falls through to the head", async () => {
+  const d = deps([asksWho]);
+  const r = await runGoal(
+    message([]),
+    "메시지로 안녕 보내",
+    {
+      ...d,
+      replay: async () => ({
+        ok: false,
+        shown: [],
+        history: [{ act: "press 보내기", result: "보류" }],
+        heldFor: "보내기",
+      }),
+    },
+    recipe,
+  );
+  expect([d.asked, r.ok, r.held]).toEqual([0, false, true]);
+  expect(goalReport("메시지로 안녕 보내", { ...r, replayed: true }).split("\n")[0]).toBe(
+    "맥 작업 승인 대기: 메시지로 안녕 보내",
+  );
+});
+
 test("a goal that lacks nothing is replayed with no model call at all", async () => {
   const touched: string[] = [];
   const d = deps([]);
@@ -108,7 +130,7 @@ test("a goal that lacks a value is not replayed: the gate runs, asks, and record
   expect(d.asked).toBe(1);
   expect(r.ok).toBe(false);
   expect(r.text).toContain("누구에게 보낼까요?");
-  expect(r.missing).toEqual([{ field: "recipient", ask: "누구에게 보낼까요?" }]);
+  expect(r.intent?.missing).toEqual([{ field: "recipient", ask: "누구에게 보낼까요?" }]);
 });
 
 test("only the exact same sentence replays: another value or extra words go to the gate", () => {

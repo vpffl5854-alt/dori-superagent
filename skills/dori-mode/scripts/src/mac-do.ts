@@ -209,7 +209,7 @@ export const doAndReport = async (
     turns: g.history,
     ...(g.intent ? { intent: g.intent } : {}),
   });
-  console.log(`MAC_DO ${id} ok=${g.ok} tiers=${g.tiers.join(">") || "recipe"}\n${text}`);
+  console.log(`MAC_DO ${id} ok=${g.ok} tiers=${g.replayed ? "recipe" : g.tiers.join(">") || "-"}\n${text}`);
   if (bot && chatId) {
     if (g.before) await bot.tg.sendPhoto({ chatId }, g.before, "before.png", "하기 전");
     if (g.after) await bot.tg.sendPhoto({ chatId }, g.after, "after.png", text);
