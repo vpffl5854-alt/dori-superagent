@@ -155,7 +155,10 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       appName: shownAppName,
       autoSend: c.autoSend ?? false,
       settingsFree: c.settingsFree ?? false,
-      waitPassword: (app, inWindow) => waitPassword(config, engine, app, { inWindow }),
+      // The window id travels with the app: with two SecurityAgent sheets up, reading one sheet and pressing the other
+      // is the failure this pins (2026-12-10 review).
+      waitPassword: (app, inWindow) =>
+        waitPassword(config, engine, app, { ...(inWindow === undefined ? {} : { inWindow }) }),
       tips: (app) => tipsOf(macDir(config), app),
       learnTip: async (app, turns) => {
         const t = await ask("deepseek", c.think ?? {}, tipPrompt(goal, app, turns), run, macDir(config));

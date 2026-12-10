@@ -123,7 +123,9 @@ export const waitPassword = async (
     const { choices, note } = choicesOf(snap);
     const asks = inWindow ? (sheetPassword(snap) ?? "") : sheetAsks(snap);
     shown = sig(snap);
-    mark = inWindow ? [] : ["--window-text", sheetMark(snap)];
+    // The mark is kept even when the window id is known: without it the helper falls back to the first SecurityAgent
+    // sheet, so with two up it presses a button on the one the owner was never shown (2026-12-10 review).
+    mark = ["--window-text", sheetMark(snap)];
     offered = choices.map((ch) => ({ ...ch, n: b64u(crypto.getRandomValues(new Uint8Array(12))) }));
     button = {
       keyboard: offered.map((ch) => [
