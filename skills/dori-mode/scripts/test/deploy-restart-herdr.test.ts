@@ -181,9 +181,11 @@ test("the page the serve is typed into gets only SHELL variables, never the depl
 test("the serve start types into a t<digits> terminal only, after '--', without the deploy's Herdr terminal", () => {
   const env = { HOME: "/h", PATH: "/bin", HC_TERMINAL_ID: "t1", HC_SCOPE: "s" };
   const ok = serveArgs("t15", env);
+  // The page's shell is not a login shell, so the tool dirs are put on PATH here; without them the serve dies with
+  // "command not found" while the restart reports success (2026-12-10 review).
   expect(ok).toEqual({
     argv: ["/h/.local/bin/hc", "send", "--", "t15", "dori-skill mac serve"],
-    env: { HOME: "/h", PATH: "/bin" },
+    env: { HOME: "/h", PATH: "/h/.bun/bin:/h/.local/bin:/bin" },
   });
   // A shell fragment, an empty name, a leading letter and a trailing newline all fail the same plain shape.
   for (const bad of ["; rm -rf /", "$(id)", "", "x1", "t1\n"]) {

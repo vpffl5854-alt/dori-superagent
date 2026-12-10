@@ -218,6 +218,7 @@ const deployCmd: Command = async ({ values, config }) => {
   const fx = cfgOf(config);
   const lockPath = lockFile(config);
   const leftOut: string[] = [];
+  const skipMac: string[] = [];
   mkdirSync(join(config.stateDir, "eval"), { recursive: true });
   try {
     const r = await deploy(
@@ -225,9 +226,11 @@ const deployCmd: Command = async ({ values, config }) => {
         git: (args) => run(["git", "-C", c.liveRepo ?? fx.live, ...args], { timeoutMs: 120_000 }),
         restart: () => {
           leftOut.length = 0;
-          return restartAll(config, c.liveEval?.restart ?? RESTART, undefined, leftOut);
+          skipMac.length = 0;
+          return restartAll(config, c.liveEval?.restart ?? RESTART, undefined, leftOut, skipMac);
         },
         leftOut: () => leftOut,
+        restartSkipped: () => skipMac,
         install: () => installIn(c.liveRepo ?? fx.live),
         settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
         evaluate: () => runEval(realDeps(config), evalSettings(config), DEPLOY_SCENARIOS, SHARES_SAFARI),

@@ -103,6 +103,11 @@ export const serveArgs = (
   for (const key of Object.keys(passed)) {
     if (!PAGE_ENV.has(key)) delete passed[key];
   }
+  // The page's shell is not a login shell, so the rc line that puts the bun bin dir on PATH never runs there: without it
+  // `dori-skill mac serve` dies with "command not found" while the restart reports success (2026-12-10 review).
+  const home = env["HOME"] ?? "";
+  const toolPath = [join(home, ".bun/bin"), join(home, ".local/bin")].join(":");
+  passed["PATH"] = passed["PATH"] ? `${toolPath}:${passed["PATH"]}` : toolPath;
   return {
     argv: [join(env["HOME"] ?? "", ".local/bin/hc"), "send", "--", terminal, MAC_CMD],
     env: Object.fromEntries(Object.entries(passed).filter(([, v]) => v !== undefined)) as Record<string, string>,

@@ -17,6 +17,8 @@ export type DeployDeps = {
   readonly restart: () => Promise<readonly string[]>;
   /** Services the last restart left out (not on this Mac, or turned off): shown to the owner, not failed. */
   readonly leftOut?: () => readonly string[];
+  /** A check that did not run at all (a skipped 맥손 space, an unreachable app), named so the verdict stays unproven. */
+  readonly restartSkipped?: () => readonly string[];
   /** Waits for the restarted services to come up before they are asked anything. */
   readonly settle: () => Promise<void>;
   readonly evaluate: () => Promise<readonly EvalResult[]>;
@@ -197,7 +199,12 @@ const keepOrRollBack = async (
     broke = `시험 중 오류: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
   }
   const check = { stuck, results, broke, required, force: o.force === true, evaluated: o.evaluate !== false };
-  const { lines, failed, unproven } = verdict(check, d.state.read(UNCOVERED), d.leftOut?.() ?? []);
+  const { lines, failed, unproven } = verdict(
+    check,
+    d.state.read(UNCOVERED),
+    d.leftOut?.() ?? [],
+    d.restartSkipped?.() ?? [],
+  );
   if (!failed && !unproven) {
     const how = keptBy(check);
     const detail = lines.length ? `\n${lines.join("\n")}` : "";
