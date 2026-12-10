@@ -1,22 +1,16 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { shq } from "./delivery.ts";
-import { prompt, type Deps } from "./harness.ts";
+import { prompt, promptVars, type Deps } from "./harness.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
 
-/**
- * Writes one prompt to disk. `{{dori}}` resolves to the bare command name: the pane's PATH is what makes it
- * resolve (see up), and a prompt carrying a home path or this store's name would be host-specific. Nothing else is filled
- * in - a token without a value stays visible rather than silently changing what the agent is told (2026-12-10 lead).
- */
-export function renderPromptFile(d: Deps, name: string): string {
+function renderPrompt(d: Deps, name: string): string {
   const dir = join(d.store.root, "prompts");
   mkdirSync(dir, { recursive: true });
-  const src = prompt(name, { dori: process.env["DORI_PROMPT_CMD"] ?? "dori" });
+  const src = prompt(name, promptVars(d));
   const out = join(dir, name);
   writeFileSync(out, src);
   return out;
@@ -29,20 +23,12 @@ export function renderPromptFile(d: Deps, name: string): string {
  */
 export async function up(d: Deps, cwd: string): Promise<void> {
   const rt = d.runtimes.default;
-  // The prompt names the command as bare `dori`, so this pane's shell has to be able to resolve it: this Mac has no
-  // `dori` on PATH, and a prompt carrying $HOME or the store's name would be host-specific (2026-12-10 lead).
-  // An omo-host session refuses any env at all (it runs in the host's own environment), so it gets none: passing the PATH
-  // there made `dori up` fail on that runtime, which worked before (2026-12-10 review).
-  const toolPath = `${join(d.store.root, "bin")}:${join(homedir(), ".local/bin")}`;
-  const env: Record<string, string> =
-    rt.kind === "omo-host" ? {} : { DORI_HOME: d.store.root, PATH: `${toolPath}:${process.env["PATH"] ?? ""}` };
-  const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPromptFile(d, name))}`;
+  const env = { DORI_HOME: d.store.root };
+  const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPrompt(d, name))}`;
   // herdr ignores the group of a workspace-root session and reports the new workspace as the lead ref's group.
-  // The pane gets the same home the prompt was rendered for: `{{dori}} review/merge` and the hooks inside it read this
-  // home's receipts, and a pane left at the `~/.dori` default would look for them where none are written (#29 review).
   const lead = await openSession(
     rt,
-    { name: "dori", role: "lead", container: "workspace-root", cwd, env, group: groupId(d.store.root) },
+    { name: "dori", role: "lead", container: "workspace-root", cwd, env: {}, group: groupId(d.store.root) },
     agent("lead.md"),
   );
   d.store.setRole("lead", lead);

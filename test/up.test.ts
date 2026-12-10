@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { up } from "../src/cli-up.ts";
@@ -17,21 +16,44 @@ describe("dori up", () => {
       await up(d, "/w");
       return 0;
     });
-    // The PATH the pane is spawned with starts at the two tool dirs, so a bare `dori` in the prompt resolves there; the
-    // rest of the inherited PATH is this machine's and is not pinned (2026-12-10 lead).
-    const pathFlag = w.calls.flatMap((c) => c.argv.filter((a) => a.startsWith("PATH=")));
-    expect(pathFlag.length).toBeGreaterThan(0);
-    for (const p of pathFlag)
-      expect(p.startsWith(`PATH=${join(root, "bin")}:${join(homedir(), ".local/bin")}:`)).toBe(true);
-    expect(w.calls.length).toBe(8);
-    // (c) With that PATH, a `dori` on it is what the prompt's bare command resolves to; a stub stands in for the real one.
-    const bin = join(root, "bin");
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "dori"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    const found = Bun.spawnSync(["bash", "-c", "command -v dori"], {
-      env: { ...process.env, PATH: pathFlag[0]!.slice(5) },
-    });
-    expect(found.stdout.toString().trim()).toBe(join(bin, "dori"));
+    const prompt = (name: string) => `omo --append-system-prompt '${join(root, "prompts", name)}'`;
+    const split = (near: string, ...env: string[]) => [
+      "pane",
+      "split",
+      near,
+      "--direction",
+      "down",
+      "--ratio",
+      "0.3",
+      "--cwd",
+      "/w",
+      "--no-focus",
+      ...env.flatMap((e) => ["--env", e]),
+    ];
+    expect(w.calls.map((c) => [c.cmd, ...c.argv])).toEqual(
+      [
+        ["workspace", "create", "--label", "dori", "--cwd", "/w", "--no-focus"],
+        ["pane", "run", "w1:p2", prompt("lead.md")],
+        [
+          "tab",
+          "create",
+          "--label",
+          "duty",
+          "--cwd",
+          "/w",
+          "--no-focus",
+          "--workspace",
+          "w1",
+          "--env",
+          `DORI_HOME=${root}`,
+        ],
+        ["pane", "run", "w1:p3", prompt("duty.md")],
+        split("w1:p3", `DORI_HOME=${root}`),
+        ["pane", "run", "w1:p4", "dori duty --interval 60"],
+        split("w1:p4", `DORI_HOME=${root}`, "HERDR_WORKSPACE_ID=w1"),
+        ["pane", "run", "w1:p5", "dori loop"],
+      ].map((argv) => ["herdr", ...argv]),
+    );
     expect(JSON.parse(readFileSync(join(root, "roles.json"), "utf8"))).toEqual({
       lead: "w1:p2",
       duty: "w1:p3",
