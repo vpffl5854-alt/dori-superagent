@@ -6,78 +6,25 @@
  * password field only (keys posted to the sheet's process, not to whatever is in front; the engine is refused while
  * secure input is on) and forgets it.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readSecretValue, writeSecretOnce } from "../../../../src/vault.ts";
 import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { isPasswordApp, sheetPassword, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
-import { hidIdleMs, isStopped, macConfig, macDir, newId } from "./mac-jobs.ts";
+import { hidIdleMs, isStopped, macConfig, newId } from "./mac-jobs.ts";
 import { passwordChoices, sheetAsks, sheetMark } from "./mac-password-choices.ts";
 
 export { passwordChoices, sheetAsks } from "./mac-password-choices.ts";
-
-const PAGE = "https://doritalk.lsh5854.workers.dev/pw";
-const RSA = { name: "RSA-OAEP", hash: "SHA-256" } as const;
-const b64u = (b: ArrayBuffer | Uint8Array): string => Buffer.from(b as ArrayBuffer).toString("base64url");
-
-const KEY_NAME = "mac-password.key";
-const keyFile = (config: DoriConfig): string => join(dirname(config.stateDir), "secrets", KEY_NAME);
-/** The Mac's key pair: keychain `dori-mac-password.key` first, else the 0600 file. */
-const readKey = (config: DoriConfig): string => {
-  const value = readSecretValue(dirname(keyFile(config)), KEY_NAME);
-  if (!value) throw new Error(`no Mac password key (keychain dori-${KEY_NAME}, or ${keyFile(config)})`);
-  return value;
-};
-
-/** The Mac's key pair, made once: the private half in a 0600 file next to the other secrets, the public half returned. */
-export const publicKey = async (config: DoriConfig): Promise<string> => {
-  const f = keyFile(config);
-  if (!readSecretValue(dirname(f), KEY_NAME)) {
-    const k = await crypto.subtle.generateKey(
-      { ...RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
-      true,
-      ["encrypt", "decrypt"],
-    );
-    const pair = {
-      priv: b64u(await crypto.subtle.exportKey("pkcs8", k.privateKey)),
-      pub: b64u(await crypto.subtle.exportKey("spki", k.publicKey)),
-    };
-    writeSecretOnce(f, JSON.stringify(pair));
-  }
-  return (JSON.parse(readKey(config)) as { pub: string }).pub;
-};
-
-export const openSealed = async (
-  config: DoriConfig,
-  sealed: string,
-): Promise<{ id?: string; n?: string; pw?: string }> => {
-  const { priv } = JSON.parse(readKey(config)) as { priv: string };
-  const key = await crypto.subtle.importKey("pkcs8", Buffer.from(priv, "base64url"), RSA, false, ["decrypt"]);
-  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(RSA, key, Buffer.from(sealed, "base64"))));
-};
-
-/** What the page sends back through Telegram: the request id in the clear, the rest sealed. */
-export const parseSealed = (data: string | undefined): { id: string; c: string } | undefined => {
-  try {
-    const d = JSON.parse(data ?? "") as { id?: unknown; c?: unknown };
-    return typeof d.id === "string" && /^[a-z0-9]{6,20}$/.test(d.id) && typeof d.c === "string" && d.c.length < 2000
-      ? { id: d.id, c: d.c }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
-const inbox = (config: DoriConfig, id: string): string => {
-  mkdirSync(macDir(config, "password"), { recursive: true, mode: 0o700 });
-  return macDir(config, "password", id);
-};
-/** 도리방's listener drops the sealed text here for the task that asked (only the owner's message counts). */
-export const keepSealed = (config: DoriConfig, s: { id: string; c: string }): void =>
-  writeFileSync(inbox(config, s.id), s.c, { mode: 0o600 });
-
-export const pageUrl = (base: string, id: string, n: string, pub: string): string => `${base}#id=${id}&n=${n}&k=${pub}`;
+// The sealed round trip lives here so this file keeps its size; the names are unchanged for its importers.
+export {
+  keepSealed,
+  openSealed,
+  pageUrl,
+  parseSealed,
+  publicKey,
+} from "./mac-password-sealed.ts";
+import { b64u, inbox, openSealed, PAGE, pageUrl, publicKey } from "./mac-password-sealed.ts";
 
 // The typing helper (helpers/mac-pw-type.swift), built once with swiftc: it reads the password on stdin and posts the
 // keys to the SecurityAgent process alone, and only while that sheet's focused field is a secure (password) field.

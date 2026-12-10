@@ -67,6 +67,9 @@ const snapshotOf = async (e: Engine, id: string): Promise<string> =>
   ((await e.call("ax.snapshot", { target: id, opts: { all: true, maxNodes: 200 } })).result as { text?: string })
     ?.text ?? "";
 
+/** The 🔐 waits this module started and has not seen end; kept so a second scan cannot offer a twin for one window. */
+const pending = new Set<Promise<void>>();
+
 /** New prompts on screen go to 도리방 once each. */
 export const scanConsent = async (
   e: Engine,
@@ -101,8 +104,19 @@ export const scanConsent = async (
       // Only SecurityAgent's sheet can be typed into from here; a password field elsewhere is the owner's at the Mac.
       console.log(`MAC_CONSENT_PASSWORD ${id} ${w.app}`);
       sent++;
-      if (isPasswordApp(w.app)) await wait(w.app, w.id);
-      else if (bot && chatId)
+      if (isPasswordApp(w.app)) {
+        // The 🔐 wait runs to its own end (up to a minute) without holding the scan: 맥손's loop dequeues work every
+        // ten seconds, and a prompt on screen must not stall it (2026-12-10 review). `true` means the sheet is gone, so
+        // the record retires then; `false` means it is still up after its timeout, and the same record keeps the next
+        // scan from offering a twin 🔐 for that window.
+        const again = wait(w.app, w.id).then((answered) => {
+          if (answered) rmSync(macDir(config, "consent", `${id}.json`), { force: true });
+        });
+        pending.add(again);
+        void again.finally(() => pending.delete(again));
+        continue;
+      }
+      if (bot && chatId)
         await bot.tg.send(
           { chatId },
           `맥에 암호 칸이 있는 창이 떴어요 (${w.app})\n${v.text.slice(0, 600)}\n\n암호가 필요해서 허용 버튼은 안 보냈어요. 맥에서 직접 넣어 주세요.`,
