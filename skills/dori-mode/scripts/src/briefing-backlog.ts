@@ -43,10 +43,8 @@ export type Pending = { readonly id: string; readonly label: string; readonly qu
  */
 export const pendingBacklog = (home: string, stateDir: string): Pending[] => {
   const record = pressed(stateDir);
-  // Sorted by id like approvedItems: the button keyboard and the waiting section read the same twice in a row.
   return items(home)
     .filter(({ id, b }) => b.status === "open" && !record[id] && DECIDED_ID.test(id))
-    .sort((a, b) => a.id.localeCompare(b.id))
     .map(({ id, b }) => ({
       id,
       label: buttonLabel({ id, title: b.title ?? "" }),
@@ -69,10 +67,5 @@ export const approvedItems = (home: string, stateDir: string, lanes: readonly st
   );
   for (const id of Object.keys(record))
     if (agreed(record, id) && DECIDED_ID.test(id) && !inBacklog.has(id) && !lanes.includes(id)) waiting.set(id, id);
-  // Directory order is the filesystem's. The one line the owner reads must not change between two runs (2026-12-10:
-  // the briefing test failed on hunt-bun-1 and fix-a swapping places). The names are what are shown, so they are the
-  // sort key — by id would order by something the owner never sees — with the id breaking ties.
-  return [...waiting.entries()]
-    .sort(([idA, nameA], [idB, nameB]) => nameA.localeCompare(nameB) || idA.localeCompare(idB))
-    .map(([, name]) => name);
+  return [...waiting.values()];
 };
