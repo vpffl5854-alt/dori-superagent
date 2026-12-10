@@ -145,7 +145,7 @@ fi
 # The shim keeps these roots' pushes but runs no guard, so it is said here instead of being lost to /dev/null. The
 # install does not fail over it: the body lands with the next pull that carries ops/hooks/pre-push.
 for root in $unguarded; do
-  echo "Pre-push guard: NOT installed in $root: its HEAD has no ops/hooks/pre-push, so the shim lets every push there through. Pull it, then run: bash '$src/ops/hooks/install-hooks' '$root'" >&2
+  echo "Pre-push guard: NOT installed in $root: its working tree has no ops/hooks/pre-push, so the shim lets every push there through. Pull it, then run: bash '$src/ops/hooks/install-hooks' '$root'" >&2
 done
 # Roots that are neither: a liveRepo that is not a checkout on this machine was never a candidate, and a root whose
 # install failed (a foreign hook, a permission) is not covered either — it was named as a failure above and must not
@@ -163,6 +163,10 @@ elif [ -n "$not_installed" ]; then
   say "Pre-push guard: NOT installed in:$not_installed (see above)."
 elif [ -n "$unguarded" ]; then
   say "Pre-push guard: (see above for the root with no body at HEAD)."
+elif [ -n "$live" ] && [ -z "$guarded" ]; then
+  # Neither root installed and neither failed by name: saying "installed in" with nothing after it claimed a guard
+  # this run never wrote (2026-12-10 review, LOW).
+  echo "Pre-push guard: no root was guarded by this run; see the lines above for why." >&2
 elif [ -n "$live" ]; then
   echo "Pre-push guard: installed in$guarded."
 else

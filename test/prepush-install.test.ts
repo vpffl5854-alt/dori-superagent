@@ -79,6 +79,29 @@ test("the shim runs the body of the checkout being pushed, from a lane worktree 
   expect([r.exitCode, shimOf(repo), pushed.exitCode, readFileSync(marker, "utf8")]).toEqual([0, true, 0, "BODY_RAN\n"]);
 });
 
+test("the shim runs the working-tree body, never the HEAD blob a pushed branch could plant", () => {
+  // 2026-12-10 review (HIGH): the shim read the body with `git cat-file blob HEAD:ops/hooks/pre-push`, so a checkout
+  // on an untrusted branch executed that branch's script on every push, before anyone had read it. The body must come
+  // from the working tree the pusher can see. The committed body here would write HEAD_RAN; the working tree writes
+  // TREE_RAN, and only the second may run.
+  const dir = mkdtempSync(join(tmpdir(), "dori-shim-tree-"));
+  roots.push(dir);
+  const headMarker = join(dir, "head.txt");
+  const treeMarker = join(dir, "tree.txt");
+  const repo = checkout({ write: { "ops/hooks/pre-push": `#!/bin/bash\necho HEAD_RAN > "${headMarker}"\n` } });
+  install(repo);
+  writeFileSync(join(repo, "ops/hooks/pre-push"), `#!/bin/bash\necho TREE_RAN > "${treeMarker}"\n`, { mode: 0o755 });
+  const pushed = Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
+    cwd: repo,
+    env: gitEnv,
+  });
+  expect([
+    pushed.exitCode,
+    existsSync(headMarker),
+    existsSync(treeMarker) ? readFileSync(treeMarker, "utf8") : "",
+  ]).toEqual([0, false, "TREE_RAN\n"]);
+});
+
 test("install-hooks from a lane worktree installs into the shared hooks dir, not a stray path", () => {
   const repo = checkout();
   const lane = join(repo, "..", "lane");
@@ -218,7 +241,7 @@ test("a checkout whose HEAD has no body still gets the shim, which keeps its pus
     cwd: repo,
     env: gitEnv,
   });
-  expect([r.exitCode, shimOf(repo), r.stderr.toString().includes("no ops/hooks/pre-push is at")]).toEqual([
+  expect([r.exitCode, shimOf(repo), r.stderr.toString().includes("no ops/hooks/pre-push is in")]).toEqual([
     3,
     true,
     true,

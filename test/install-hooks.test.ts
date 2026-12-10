@@ -113,6 +113,7 @@ const withLive = (liveRepo: string) => {
 const dropBody = (live: string) => {
   git(live, "rm", "-q", "--cached", "ops/hooks/pre-push");
   git(live, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "drop body");
+  rmSync(join(live, "ops/hooks/pre-push"), { force: true }); // the shim reads the working tree, so the file goes too
 };
 
 test("install-hooks does not take the override test for ours without the exit that follows it", () => {
@@ -232,7 +233,7 @@ test("a liveRepo whose HEAD has no body is reported as not installed, the clone 
   const guardedLine =
     summary.includes(`Installed in: ${src}`) && summary.includes(`NOT installed (no body at HEAD) in: ${live}`);
   expect([r.code, guarded(src), guarded(live), guardedLine]).toEqual([0, true, false, true]);
-  expect(summary).toContain(`Pre-push guard: NOT installed in ${live}: its HEAD has no ops/hooks/pre-push`);
+  expect(summary).toContain(`Pre-push guard: NOT installed in ${live}: its working tree has no ops/hooks/pre-push`);
 });
 
 test("an install whose guard cannot be installed fails instead of reporting success", () => {

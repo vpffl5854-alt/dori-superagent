@@ -5,12 +5,14 @@
 # body in .git/hooks drifts: on 2026-12-07 the live checkout still ran an installed copy while ops/hooks/pre-push had
 # moved on by 70 lines, and every push from it was refused for a review that --help had already ended. Only install.sh
 # installs, and an upgraded checkout does not run it again after a merge. A shim cannot drift that way: the body it runs
-# is the one at this checkout's HEAD.
+# is this checkout's own working-tree ops/hooks/pre-push.
 #
 # The body comes from the checkout whose HEAD is being pushed, not from this file's location: lanes push from worktrees,
-# and a worktree shares the hooks dir of the repository it belongs to. It is read at HEAD, so a merge or a pull lands it
-# without a re-install, and a half-updated working tree cannot slip an old body past it. A checkout whose HEAD ships no
-# body (one older than the guard) keeps its pushes and says why.
+# and a worktree shares the hooks dir of the repository it belongs to. It is read from that checkout's working tree, never
+# from the HEAD blob (2026-12-10 review, HIGH): a blob would execute whatever content sits at HEAD in the pushed
+# checkout, so a lane checkout on an untrusted branch would run that branch's script on every push before anyone had read
+# it. The working tree is what the pusher has on disk and can see. A checkout whose working tree has no body (one older
+# than the guard) keeps its pushes and says why.
 #
 # Nothing of the body outlives the push. It runs from a copy that is this push's own, removed however the push ends, so
 # two pushes at once never share a file. The copy sits two levels under the checkout's git dir (work/.git/hooks/pre-push),
@@ -21,23 +23,21 @@
 # works for a core.hooksPath whose dir no 'git rev-parse' names.
 here="${DORI_PREPUSH_INSTALLED_AT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 checkout="${DORI_PREPUSH_REPO:-$(git rev-parse --show-toplevel 2>/dev/null)}"
-blob=""
+body_src=""
 if [ -n "$checkout" ] && [ -e "$checkout/.git" ]; then
-  for path in ops/hooks/pre-push; do
-    # The blob at HEAD, not this checkout's copy of it: the commit being pushed is what the push is guarded by.
-    # A git that cannot answer (unborn HEAD, a broken repository) is not a checkout without the body: the push is
-    # refused below rather than let through on a guard that never ran.
-    if out="$(git -C "$checkout" rev-parse -q --verify "HEAD:$path" 2>/dev/null)"; then blob="$out"; break; fi
-    git -C "$checkout" cat-file -e "HEAD" 2>/dev/null || { echo "pre-push: git cannot read $checkout at all; nothing guards this push." >&2; exit 1; }
-    blob=""
-  done
+  # The working-tree file, not `git show HEAD:...`: see the header. `-f` also refuses a directory or a socket there.
+  if [ -f "$checkout/ops/hooks/pre-push" ]; then body_src="$checkout/ops/hooks/pre-push"; fi
+  # A git that cannot answer (unborn HEAD, a broken repository) is not a checkout without the body: the push is
+  # refused below rather than let through on a guard that never ran.
+  git -C "$checkout" rev-parse -q --verify HEAD >/dev/null 2>&1 || [ -n "$body_src" ] || {
+    echo "pre-push: git cannot read $checkout at all; nothing guards this push." >&2; exit 1; }
 fi
 if [ "${1:-}" = "--path-is-not-a-push" ]; then
-  if [ -n "$blob" ]; then echo "ran guard"; fi
+  if [ -n "$body_src" ]; then echo "ran guard"; fi
   exit 0
 fi
-if [ -z "$blob" ]; then
-  echo "pre-push: no ops/hooks/pre-push at the HEAD of ${checkout:-this checkout}; nothing guards this push." >&2
+if [ -z "$body_src" ]; then
+  echo "pre-push: no ops/hooks/pre-push in the working tree of ${checkout:-this checkout}; nothing guards this push." >&2
   echo " A checkout older than the guard keeps its pushes and says so: pull it, or re-run ops/hooks/install-hooks." >&2
   exit 0
 fi
@@ -48,8 +48,8 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/hooks"
 # Two levels under the git dir, as at $here/hooks: a work dir that fell back to TMPDIR keeps the same depth for the body.
 body="$work/hooks/pre-push"
-git -C "$checkout" cat-file blob "$blob" >"$body" || {
-  echo "pre-push: git could not read the guard at $checkout's HEAD; nothing guards this push." >&2
+cp "$body_src" "$body" || {
+  echo "pre-push: could not copy the guard at $body_src; nothing guards this push." >&2
   exit 0
 }
 
@@ -63,7 +63,7 @@ git -C "$checkout" cat-file blob "$blob" >"$body" || {
 # Not exec: replacing this shell skips the EXIT trap above, and the work dir outlives the push. Its status is the body's.
 status=$?
 if [ "$status" -eq 126 ] || [ "$status" -eq 127 ]; then
-  echo "pre-push: could not run the guard at $checkout's HEAD (exit $status); the review guard did not run." >&2
+  echo "pre-push: could not run the guard at $body_src (exit $status); the review guard did not run." >&2
   exit 0
 fi
 exit "$status"

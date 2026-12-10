@@ -4,17 +4,17 @@
 # Usage: ops/hooks/install-hooks [repo-root ...]   (default: the repository this script lives in)
 #
 # .git/hooks is outside version control: a fresh clone, another clone or another machine started with no pre-push guard
-# at all. What is installed there is ops/hooks/pre-push-mirror, which runs the ops/hooks/pre-push at the checkout's HEAD:
-# the body stays in the tree, so a merged fix reaches every push without a re-install. A hook already in place is replaced
-# when it is the shim (same bytes) or an earlier version of this same guard (a copy of the body); anything else is
-# reported and left alone rather than silently overwritten. A checkout whose HEAD ships no body is not a failure:
-# the shim it gets keeps that checkout's pushes and says why.
+# at all. What is installed there is ops/hooks/pre-push-mirror, which runs the ops/hooks/pre-push in the checkout's
+# working tree: the body stays in the tree, so an upgraded checkout runs the body it has on disk. A hook already in place
+# is replaced when it is the shim (same bytes) or an earlier version of this same guard (a copy of the body); anything
+# else is reported and left alone rather than silently overwritten. A checkout whose working tree lacks a body is not a
+# failure: the shim it gets keeps that checkout's pushes and says why.
 #
 # Several roots install into each one's own hooks dir (their worktrees share it). Every root is attempted even when an
 # earlier one fails: the failing roots are named as they fail, the installs that worked are said to have worked, and the
 # exit is 1 if any root failed.
 #
-# Wrote the shim but resolved no body at that root's HEAD is its own outcome, neither install nor failure: exit 3, with
+# Wrote the shim but resolved no body in that root's working tree is its own outcome, neither install nor failure: exit 3, with
 # `install-hooks: unresolved: <root>` on stderr per root. A caller that folded it into "installed" claimed a push guard
 # those roots do not have.
 set -euo pipefail
@@ -67,7 +67,7 @@ for root in "${roots[@]}"; do
     echo "install-hooks: wrote $dest"
     continue
   fi
-  echo "install-hooks: wrote $dest, but no ops/hooks/pre-push is at $root's HEAD; its pushes go unguarded until it has one" >&2
+  echo "install-hooks: wrote $dest, but no ops/hooks/pre-push is in $root's working tree; its pushes go unguarded until it has one" >&2
   echo "install-hooks: unresolved: $root" >&2
   unresolved+=("$root")
 done
