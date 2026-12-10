@@ -18,14 +18,14 @@ import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.t
 import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
-import { addTip, appendHistory, keyForSave, learnedFor, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
+import { addTip, appendHistory, goalKey, learnedFor, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
 import { parseQuick } from "./mac-quick.ts";
 import { runQuick } from "./mac-quick-run.ts";
 import { runTask } from "./mac-run.ts";
 import { ask } from "./mac-think.ts";
 import { run } from "./run.ts";
 
-type Learned = Record<string, MacTask & { readonly asked?: string; readonly missing?: readonly string[] }>;
+type Learned = Record<string, MacTask>;
 const loginHelpers = { activate: safariToFront, frontApp: frontBundle, click: handClick };
 const learnedPath = (config: DoriConfig): string => macDir(config, "learned.json");
 const readLearned = (config: DoriConfig): Learned =>
@@ -78,8 +78,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       ownerIdleMs: hidIdleMs,
       foregroundGrant: () => foregroundGranted(engine),
     };
-    const answered = learnedFor(readLearned(config), goal);
-    const learned = answered?.recipe;
+    const learned = learnedFor(readLearned(config), goal);
     /** The goal done before by the same words: its steps run again with no model, from its app. */
     const replay = async (recipe: MacTask): Promise<ReplayResult> => {
       // A learned task starts where the model's run started: with its app open.
@@ -138,7 +137,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       learned,
     );
     if (front) await run(["open", "-b", front], { timeoutMs: 10_000 });
-    if (g.ok && g.recipe) saveRecipe(config, goal, g, answered?.asked);
+    if (g.ok && g.recipe) saveRecipe(config, goal, g);
     return { ...g, replayed: Boolean(g.played) };
   } finally {
     await engine.close();
@@ -146,19 +145,10 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
 };
 
 /** Keeps this success as a recipe: under the ask's group key when the run answered one, else its own words. */
-/**
- * Keeps this success as a recipe under the words that answered it, with the fields its gate asked for (so a later ask of
- * the same words is not a plain recipe): another answer to the same ask is other words, and other words are other keys.
- */
-export const saveRecipe = (config: DoriConfig, goal: string, g: GoalResult, asked: string | undefined): void => {
+/** Keeps this success as a recipe under its exact words (the base behaviour: the same sentence replays). */
+export const saveRecipe = (config: DoriConfig, goal: string, g: GoalResult): void => {
   if (!g.ok || !g.recipe) return;
-  const fields = (g.missing ?? []).map((x) => x.field);
-  if (asked) fields.push(...(g.intent?.missing ?? []).map((x) => x.field));
-  const recipe = fields.length ? { ...g.recipe, asked: asked ?? goal, missing: fields } : g.recipe;
-  writeFileSync(
-    learnedPath(config),
-    JSON.stringify({ ...readLearned(config), [keyForSave(goal, fields)]: recipe }, null, 2),
-  );
+  writeFileSync(learnedPath(config), JSON.stringify({ ...readLearned(config), [goalKey(goal)]: g.recipe }, null, 2));
 };
 
 export const goalReport = (goal: string, g: GoalResult & { replayed: boolean }): string => {

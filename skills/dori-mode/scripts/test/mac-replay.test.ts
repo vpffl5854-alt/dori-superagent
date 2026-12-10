@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
-import { keyForSave, learnedFor } from "../src/mac-learn.ts";
+import { goalKey, learnedFor } from "../src/mac-learn.ts";
 import { type GoalDeps, runGoal } from "../src/mac-goal.ts";
 import { goalReport } from "../src/mac-do.ts";
 import type { Engine, Reply } from "../src/mac-engine.ts";
 import type { MacTask } from "../src/mac.ts";
 
 const recipe: MacTask = { app: "메시지", steps: ["6"] };
-const ASKING = { words: "안녕 메시지로 보내", answer: "recipient 안녕 메시지로 보내", field: "recipient" };
 const asksWho = JSON.stringify({
   feasible: true,
   milestones: ["메시지가 보내져 있다"],
-  missing: [{ field: ASKING.field, ask: "누구에게 보낼까요?" }],
+  missing: [{ field: "recipient", ask: "누구에게 보낼까요?" }],
 });
 
 const deps = (answers: string[]): GoalDeps & { asked: number } => {
@@ -85,19 +84,18 @@ test("a goal that lacks a value is not replayed: the gate runs, asks, and record
   const never = async () => {
     throw new Error("the words lacked a value, so there was no recipe to play");
   };
-  const r = await runGoal(message([]), ASKING.words, { ...d, replay: never });
+  const r = await runGoal(message([]), "안녕 메시지로 보내", { ...d, replay: never });
   expect(d.asked).toBe(1);
   expect(r.ok).toBe(false);
   expect(r.text).toContain("누구에게 보낼까요?");
   expect(r.missing).toEqual([{ field: "recipient", ask: "누구에게 보낼까요?" }]);
 });
 
-test("the words that lacked a value never find the answer's recipe; only the exact answer does", () => {
-  const group = { ...recipe, asked: ASKING.words, missing: ["recipient"] };
-  const learned = { [keyForSave(ASKING.answer, ["recipient"])]: group };
-  expect(learnedFor(learned, ASKING.words)).toBeUndefined();
-  expect(learnedFor(learned, ASKING.answer)?.recipe).toEqual(group);
-  expect(learnedFor(learned, "김철수에게 메시지로 안녕 보내 안녕")?.recipe).toBeUndefined();
-  expect(learnedFor(learned, "이영희에게 메시지로 안녕 보내")).toBeUndefined();
-  expect(learnedFor({ [keyForSave("계산기에 6")]: recipe }, "계산기에 6")?.recipe).toEqual(recipe);
+test("only the exact same sentence replays: another value or extra words go to the gate", () => {
+  const learned = { [goalKey("김철수에게 안녕 메시지로 보내")]: recipe };
+  expect(learnedFor(learned, "김철수에게 안녕 메시지로 보내")).toEqual(recipe);
+  expect(learnedFor(learned, "김철수에게 안녕 메시지로 보내!")).toEqual(recipe);
+  expect(learnedFor(learned, "안녕 메시지로 보내")).toBeUndefined();
+  expect(learnedFor(learned, "이영희에게 안녕 메시지로 보내")).toBeUndefined();
+  expect(learnedFor(learned, "김철수에게 안녕 메시지로 보내 안녕")).toBeUndefined();
 });
