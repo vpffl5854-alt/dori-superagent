@@ -151,7 +151,10 @@ const briefing: Command = async ({ values, config }) => {
   const waiting = approvedItems(
     home,
     config.stateDir,
-    files(join(home, "lanes"), ".json").map((f) => basename(f, ".json")),
+    // Sorted: a lane list in filesystem order makes the line depend on which file the disk lists first.
+    files(join(home, "lanes"), ".json")
+      .map((f) => basename(f, ".json"))
+      .sort(),
   );
   const deploys = deployBriefing(config.stateDir);
   let weather: string | undefined;
