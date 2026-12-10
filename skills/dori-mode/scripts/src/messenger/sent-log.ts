@@ -1,12 +1,18 @@
 /**
  * What the harness posted to 도리방, kept where someone other than the bot can read it (2026-12-08): the 2026-12-08
  * "맥손 serve 가 안 꺼짐" alert never reached Devin, because Telegram keeps a bot's own posts out of its reading path.
- * Every send that goes through `Telegram` appends one line here: `시각 \t chat \t 보낸 곳 \t 글`.
+ * Every post that goes through `Telegram` appends one line here: `시각 \t chat \t 보낸 곳 \t 글`. What the owner typed
+ * in 도리방 does not pass through it: `cli-dorichat.ts` hands the text to the harness over its argv (a child process)
+ * and answers with fixed lines, and the sealed password posts nothing at all — so no reply echoes it back into here.
+ * One send path is not a `Telegram` instance either: shorts' argv fallback (`cli-shorts.ts`, the `agent-telegrambot`
+ * command) posts through a configured argv when no `DORI_TELEGRAM_TOKEN` is set, and is not recorded.
  *
  * The record outlives no message: the line is written after the send succeeded, and nothing here may throw into the
  * caller. Every field is masked: shape first, then the secret word before it — after such a word the rest of the line
- * goes, so the log fails closed rather than open. The file is 0600 before the first byte; when the `logs/` folder
- * already existed it keeps its own mode (it is shared with the other dori logs), and at 5 MB the file becomes `.1`.
+ * goes, so the log fails closed rather than open. Bot tokens, git tokens and a 64+ hex key are masked wherever they
+ * are, while a 32-63 hex run (a sha, a uuid) is masked only after a hex secret's name, so an alert keeps its sha. The
+ * file is 0600 before the first byte; `logs/` is 0700 only when this call makes it (an existing one keeps its mode),
+ * and at 5 MB the file becomes `.1`.
  *
  * The path comes from the caller's config (`dirname(stateDir)/logs`, the folder every other dori log uses), never from
  * `DORI_HOME`: lanes can run under different homes but share one state dir, and only the state dir decides where
@@ -38,7 +44,56 @@ export const sentLogFor = (config: { readonly stateDir: string }): string =>
 const MASK = "«가림»";
 const BOT_TOKEN = /\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g;
 const GIT_TOKEN = /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}\b/g;
-const LONG_HEX = /\b[A-Fa-f0-9]{32,}\b/g;
+/**
+ * A long hex run (2026-12-10, PR #59 review): at 32+ any uuid-shaped id, 40-char sha or `0x…` value in an alert went
+ * `«가림»` and the log lost the line it exists for. Now only 64+ (a pasted key) or a 32+ run right after a hex secret's
+ * name (`sha`, `hash`, `signature`, …) is masked; a bare uuid, sha or `0x` value in prose stays readable.
+ */
+const HEX_RUN = /[A-Fa-f0-9]{32,63}/g;
+/**
+ * A hex secret's name right before a run (`sha 0123…`, `sig=…`, `sha1 0123…`). Read back from the end of the text:
+ * spaces and `=` only, then the name and up to 9 letters/digits it may carry (`sha1`, `checksums`, `signed`). Hand
+ * written because Bun 1.4.5 answers every anchored spelling of this test wrongly on short text (a lookbehind start, a
+ * `{0,n}` before `$`, or an alternation of names each fail for a name that ends the text).
+ */
+const HEX_NAMES = [
+  "sha1",
+  "sha224",
+  "sha256",
+  "sha384",
+  "sha512",
+  "hash",
+  "digest",
+  "hmac",
+  "signature",
+  "checksum",
+  "mac",
+  "sha",
+  "sig",
+].sort((a, b) => b.length - a.length);
+const nameTail = (before: string): boolean => {
+  let i = before.length;
+  while (i > 0 && (before[i - 1] === " " || before[i - 1] === "=")) i--;
+  let start = i;
+  while (start > 0 && /[A-Za-z0-9_]/.test(before[start - 1] ?? "")) start--;
+  const word = before.slice(start, i).toLowerCase();
+  if (!word) return false;
+  return HEX_NAMES.some((n) => word.startsWith(n) && word.length <= n.length + 9);
+};
+/**
+ * The hex run masked as far back as a hex secret's name reaches (`sha 0123…` masks all of it, `sig=` masks the run that
+ * follows and leaves the `sig=` shape alone). A run that starts with hex digits can swallow the last of a name's digits
+ * (`sha1 ` then the run), so each split point up to 20 is asked whether a name ends just before it.
+ */
+const maskAfterName = (run: string, at: number, text: string): string => {
+  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+  for (let split = 0; split <= Math.min(20, run.length - 32); split++) {
+    const before = text.slice(lineStart, at + split).replace(/[ ]+$/, "");
+    if (nameTail(before)) return `${run.slice(0, split)}${MASK}`;
+  }
+  return run;
+};
+const LONG_HEX = /\b[A-Fa-f0-9]{64,}\b/g;
 
 const SRC_NAMED =
   "(?<head>(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|password|passwd|pass|pw|pwd|auth|bearer|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*)\\s*[=:]\\s*)[^=\\s:]\\S*(?:\\s+[^=\\s:]+)*?(?=\\s+[A-Za-z0-9_-]+\\s*[=:]|$)";
@@ -60,15 +115,26 @@ const maskAfter = (text: string): string =>
     .replace(AFTER_SECRET_NAME, (_m, head: string) => `${head}${MASK}`)
     .replace(WORD_SECRET, (_m, head: string) => `${head}${MASK}`);
 
+/**
+ * Masks every secret in one line. Bot tokens, git tokens and a 64+ hex run are masked wherever they are; a named secret
+ * (`token: 값`) masks to the next `key=`; a 32-63 hex run is masked when a hex secret's name (`sha`, `hash`, `sig`, …)
+ * reaches it within 20 characters on the same line, and a bare uuid, sha or `0x…` in prose stays readable.
+ */
 export const maskSecrets = (text: string): string =>
-  maskAfter(text.replace(BOT_TOKEN, MASK).replace(GIT_TOKEN, MASK).replace(LONG_HEX, MASK));
-/** One field of a log line: secrets masked, tabs and newlines folded, cut to `max` characters. */
-export const logField = (value: unknown, max: number): string => {
-  const flat = String(value ?? "")
-    .replace(/\r\n?/g, "\n")
-    .replace(/\t/g, " ");
-  return maskSecrets(flat).replace(/\n+/g, "⏎").slice(0, max);
-};
+  maskAfter(
+    text.replace(BOT_TOKEN, MASK).replace(GIT_TOKEN, MASK).replace(LONG_HEX, MASK).replace(HEX_RUN, maskAfterName),
+  );
+/**
+ * One field of a log line: secrets masked, tabs and newlines folded, cut to `max` characters. The cut comes before the
+ * mask (masking only ever shortens a match), so a line cut at the limit ends on whole text, never half a `«가림»`.
+ */
+export const logField = (value: unknown, max: number): string =>
+  maskSecrets(
+    String(value ?? "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/\t/g, " ")
+      .slice(0, max),
+  ).replace(/\n+/g, "⏎");
 
 /** The first frame outside this pair of files, so a line names the caller and not the messenger every time. */
 export const senderOf = (stack: string | undefined = new Error().stack): string => {
@@ -106,21 +172,11 @@ const rotate = (path: string): void => {
 /**
  * Appends one line with a 0600 file: the mode is set on the open descriptor before the first byte, so a file someone
  * made world-readable is tightened before anything is written into it, never after. A `logs/` folder this call did not
- * create keeps its own mode — other dori logs share it — and only one this call makes is 0700.
+ * create keeps its own mode — other dori logs share it — and only one this call makes is 0700. The mode is the
+ * `mkdir`'s, never a later chmod: every folder it creates is ours.
  */
 const appendPrivate = (path: string, line: string): void => {
-  const dir = dirname(path);
-  const ours = !existsSync(dir);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (ours)
-    quietly(() => {
-      const d = openSync(dir, "r");
-      try {
-        fchmodSync(d, 0o700);
-      } finally {
-        closeSync(d);
-      }
-    });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const fd = openSync(path, existsSync(path) ? "a" : "wx", 0o600);
   try {
     fchmodSync(fd, 0o600);
@@ -131,16 +187,11 @@ const appendPrivate = (path: string, line: string): void => {
   }
 };
 
-const quietly = (fn: () => void): void => {
-  try {
-    fn();
-  } catch {}
-};
-
 /**
  * Appends one line per send (one per part of a split answer). The rotation keeps the previous file as `.1` so a
  * reader never has to care about sizes; both stay 0600. `path` is `undefined` when the caller has no state dir, and
- * then nothing is written. `now` is passed by the caller so a test reads a fixed time.
+ * then nothing is written. A test keeps its lines out of `~/.dori/logs` by pointing `DORI_SENT_LOG` at its own folder.
+ * `now` is passed by the caller so a test reads a fixed time.
  */
 export const recordSent = (
   input: { readonly chat: number | string; readonly text: string; readonly where?: string },

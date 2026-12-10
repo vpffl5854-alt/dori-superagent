@@ -26,7 +26,7 @@ import { setVisibility, uploadVideo, videoMeta } from "./shorts-youtube.ts";
 
 type Sender = { text(text: string): Promise<string>; video(file: string, caption: string): Promise<string> };
 
-/** The built-in Bot API client when DORI_TELEGRAM_TOKEN is set, else the configured commands (agent-telegrambot). */
+/** Bot API when DORI_TELEGRAM_TOKEN is set, else the argv (agent-telegrambot), whose posts are not in the sent log. */
 const sender = (cfg: ShortsConfig, config: DoriConfig): Sender | null => {
   const chat = cfg.sendChat;
   if (!chat) return null;

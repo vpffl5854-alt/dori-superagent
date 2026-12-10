@@ -1,12 +1,19 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { HttpResponse } from "../src/messenger/http.ts";
 import { join } from "node:path";
 
+import { Telegram } from "../src/messenger/telegram.ts";
 import { run } from "../src/run.ts";
-import { withState } from "./fakes.ts";
+import { fakeClock, withState } from "./fakes.ts";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 const recorder = join(import.meta.dir, "record-fetch.ts");
+const ok = (result: unknown): HttpResponse => ({
+  status: 200,
+  headers: {},
+  body: JSON.stringify({ ok: true, result }),
+});
 
 test("send telegram refuses a --thread or --edit that is not a message id before it posts anything", async () => {
   const state = withState();
@@ -126,6 +133,9 @@ test("a telegram send with no DORI_SENT_LOG writes the line where the config say
     expect(sent).toHaveLength(1);
     expect(sent[0]?.split("\t").slice(1, 3)).toEqual(["-1001", expect.stringContaining(".ts:")]);
     expect(sent[0]?.split("\t")[3]).toBe("sendMessage hello");
+    // A new Telegram client has no state dir, so the send goes out and nothing is logged anywhere.
+    const bare = new Telegram(async () => ok({ message_id: 8 }), fakeClock(0), "t");
+    await expect(bare.send({ chatId: 1 }, "x")).resolves.toBe(8);
   } finally {
     state.done();
   }

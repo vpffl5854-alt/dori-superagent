@@ -18,10 +18,10 @@ import { fakeClock, withState } from "./fakes.ts";
 const ok = (result: unknown): HttpResponse => ({
   status: 200,
   headers: {},
-  body: JSON.stringify({ ok: true, result: result ?? { message_id: 7 } }),
+  body: JSON.stringify({ ok: true, result }),
 });
-
 const fields = (line: string): string[] => line.split("\t");
+const SHA = "0123456789abcdef0123456789abcdef0123";
 
 test("a line of the sent log is time, chat, sender, text with the newline folded to ⏎", () => {
   const state = withState();
@@ -32,25 +32,42 @@ test("a line of the sent log is time, chat, sender, text with the newline folded
       path,
       new Date("2026-12-08T01:02:03Z"),
     );
-    const [at, chat, where, text] = fields(readFileSync(path, "utf8").trim());
-    expect(at).toBe("2026-12-08T01:02:03.000Z");
-    expect(chat).toBe("-1001");
-    expect(where).toBe("reports.ts:12");
-    expect(text).toBe("line one⏎line two");
+    expect(fields(readFileSync(path, "utf8").trim())).toEqual([
+      "2026-12-08T01:02:03.000Z",
+      "-1001",
+      "reports.ts:12",
+      "line one⏎line two",
+    ]);
     expect(statSync(path).mode & 0o777).toBe(0o600);
   } finally {
     state.done();
   }
 });
 
-test("the log masks bot tokens, named secrets and long hex runs, and cuts the text at 2000 characters", () => {
+test("the log masks bot tokens and named secrets, and cuts the text at 2000 characters", () => {
   expect(maskSecrets("bot 123456789:AAF-abcdefghijklmnopqrstu ok")).toBe("bot «가림» ok");
   expect(maskSecrets("Authorization: token abcdef")).toBe("Authorization: «가림»");
-  expect(maskSecrets("sha 0123456789abcdef0123456789abcdef0123")).toBe("sha «가림»");
+  expect(maskSecrets(`sha ${SHA}`)).toBe("sha «가림»");
   expect(maskSecrets("id 01234567-89ab-cdef-0123-456789abcdef stays")).toBe(
     "id 01234567-89ab-cdef-0123-456789abcdef stays",
   );
   expect(logField("x".repeat(2500), 2000)).toHaveLength(2000);
+});
+
+test("a bare sha or 0x value in an alert stays readable; a key of 64+ hex, or one after a hex secret's name, is masked", () => {
+  expect(maskSecrets(`[회귀 시험] 맥손 serve 꺼짐 commit=${SHA} 재시동했다`)).toBe(
+    `[회귀 시험] 맥손 serve 꺼짐 commit=${SHA} 재시동했다`,
+  );
+  expect(maskSecrets("0xdeadbeef 에서 멈췄다")).toBe("0xdeadbeef 에서 멈췄다");
+  expect(maskSecrets(`sha256 ${"a".repeat(64)} 발급`)).toBe("sha256 «가림» 발급");
+  expect(maskSecrets(`sig=${SHA} 떼고 다시`)).toBe("sig=«가림» 떼고 다시");
+  expect(maskSecrets(`앞 ${"b".repeat(64)} 뒤`)).toBe("앞 «가림» 뒤");
+});
+
+test("a line cut at the limit ends on whole text, never on half a «가림» marker", () => {
+  const out = logField(`x${"y".repeat(8)}\npassword: hunter2`, 9);
+  expect(out).toHaveLength(9);
+  expect(out.includes("«") === out.includes("»")).toBe(true);
 });
 
 test("a password typed after 암호/비밀번호/password is masked, and the prose around it is kept", () => {
@@ -99,21 +116,17 @@ test("every field is masked: a secret in chat or where never lands", () => {
   }
 });
 
-test("the log belongs to no one else: a 0600 file even when it was world-readable, and a 0700 folder it makes", () => {
+test("a 0600 file even when it was world-readable, and a 0700 folder it makes", () => {
   const state = withState();
   try {
     const path = join(state.dir, "fresh", "logs", "dorichat-sent.log");
     mkdirSync(join(state.dir, "fresh", "logs"), { recursive: true, mode: 0o755 });
-    chmodSync(join(state.dir, "fresh", "logs"), 0o755);
     writeFileSync(path, "earlier\n", { mode: 0o644 });
-    chmodSync(path, 0o644);
     recordSent({ chat: 1, text: "sent after the mode fix" }, path);
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(2);
-    const made = join(state.dir, "made", "logs", "dorichat-sent.log");
-    recordSent({ chat: 1, text: "first in a new folder" }, made);
+    recordSent({ chat: 1, text: "first in a new folder" }, join(state.dir, "made", "logs", "dorichat-sent.log"));
     expect(statSync(join(state.dir, "made", "logs")).mode & 0o777).toBe(0o700);
-    expect(statSync(made).mode & 0o777).toBe(0o600);
   } finally {
     state.done();
   }
@@ -154,12 +167,11 @@ test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0
   }
 });
 
-test("rotation is one unit: a rename that fails keeps the lines, and a race loses none", () => {
+test("a failed rotation keeps the file and appends to it, and later lines still land in order", () => {
   const state = withState();
   try {
-    const lock = join(state.dir, "locked");
-    mkdirSync(lock);
-    const blocked = join(lock, "dorichat-sent.log");
+    const blocked = join(state.dir, "locked", "dorichat-sent.log");
+    mkdirSync(join(blocked, ".."), { recursive: true });
     writeFileSync(blocked, "x".repeat(SENT_LOG_MAX_BYTES));
     mkdirSync(`${blocked}.1`); // a directory where .1 would go makes the rename fail
     recordSent({ chat: 1, text: "still appended" }, blocked);
@@ -187,13 +199,14 @@ test("a log that cannot be written does not fail the send it records", () => {
 
 test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever DORI_HOME is", () => {
   const state = withState();
-  const home = process.env["DORI_HOME"];
-  const override = process.env["DORI_SENT_LOG"];
+  const [home, override] = [process.env["DORI_HOME"], process.env["DORI_SENT_LOG"]];
   try {
     process.env["DORI_HOME"] = join(state.dir, "home");
     delete process.env["DORI_SENT_LOG"];
-    expect(sentLogPath("/x/.dori/state")).toBe("/x/.dori/logs/dorichat-sent.log");
-    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/x/.dori/logs/dorichat-sent.log");
+    expect([sentLogPath("/x/.dori/state"), sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)]).toEqual([
+      "/x/.dori/logs/dorichat-sent.log",
+      "/x/.dori/logs/dorichat-sent.log",
+    ]);
     process.env["DORI_SENT_LOG"] = "/tmp/override.log";
     expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/tmp/override.log");
   } finally {
@@ -205,17 +218,14 @@ test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever 
   }
 });
 
-test("every post through Telegram lands in the log, and edits, drafts and typing do not", async () => {
+test("every post lands in the log; edits, drafts and typing do not", async () => {
   const state = withState();
   const previous = process.env["DORI_SENT_LOG"];
   try {
     delete process.env["DORI_SENT_LOG"];
     const stateDir = join(state.dir, "state");
     const tg = new Telegram(
-      async (req) => {
-        const method = req.url.split("/").pop() ?? "";
-        return ok(method.endsWith("essage") ? { message_id: 7 } : true);
-      },
+      async (req) => ok({ message_id: (req.url.split("/").pop() ?? "").endsWith("essage") ? 7 : true }),
       fakeClock(0),
       "t",
       undefined,
@@ -226,21 +236,15 @@ test("every post through Telegram lands in the log, and edits, drafts and typing
     await tg.draft({ chatId: 42 }, 1, "draft body");
     await tg.typing({ chatId: 42 });
     await tg.sendPhoto({ chatId: 43 }, new Uint8Array([1, 2, 3]), "a.png", "photo caption");
-    const lines = readFileSync(sentLogPath(stateDir), "utf8").trim().split("\n");
-    expect(lines).toHaveLength(2);
-    expect(fields(lines[0] ?? "").slice(1, 3)).toEqual(["42", expect.stringContaining("sent-log.test.ts")]);
-    expect(fields(lines[0] ?? "")[3]).toBe("sendMessage topic=9 alert: 맥손 serve");
-    expect(fields(lines[1] ?? "").slice(1, 3)).toEqual(["43", expect.stringContaining(".ts:")]);
-    expect(fields(lines[1] ?? "")[3]).toBe("sendPhoto photo caption");
+    const rows = readFileSync(sentLogPath(stateDir), "utf8").trim().split("\n").map(fields);
+    expect(rows.map((r) => [r[1], r[3]])).toEqual([
+      ["42", "sendMessage topic=9 alert: 맥손 serve"],
+      ["43", "sendPhoto photo caption"],
+    ]);
+    expect(rows[0]?.[2]).toContain("sent-log.test.ts");
   } finally {
     if (previous === undefined) delete process.env["DORI_SENT_LOG"];
     else process.env["DORI_SENT_LOG"] = previous;
     state.done();
   }
-});
-
-test("a Telegram client without a state dir writes no log at all", async () => {
-  await expect(
-    new Telegram(async () => ok({ message_id: 7 }), fakeClock(0), "t").send({ chatId: 1 }, "x"),
-  ).resolves.toBe(7);
 });

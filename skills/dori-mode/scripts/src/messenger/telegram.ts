@@ -28,12 +28,16 @@ export type InlineKeyboard = {
   readonly inline_keyboard: { readonly text: string; readonly callback_data: string }[][];
 };
 
-/** One line per post: the chat it went to, then the method and the body or caption it carried. */
-const recordPost = (logPath: string | undefined, method: string, params: Record<string, unknown>, now: Date): void => {
+/** One line per post (chat, method, body); no argv post (`cli-shorts.ts`), and the log masks it. */
+export const recordPost = (
+  logPath: string | undefined,
+  method: string,
+  params: Record<string, unknown>,
+  now: Date,
+): void => {
   if (!POSTS.has(method)) return;
-  const text = params["caption"] ?? params["text"] ?? "";
   const thread = params["message_thread_id"] === undefined ? "" : ` topic=${params["message_thread_id"]}`;
-  const body = `${method}${thread} ${String(text)}`;
+  const body = `${method}${thread} ${String(params["caption"] ?? params["text"] ?? "")}`;
   recordSent({ chat: String(params["chat_id"] ?? "-"), text: body }, logPath, now);
 };
 
@@ -156,13 +160,8 @@ export class Telegram {
     for (const [k, v] of Object.entries(fields)) form.append(k, String(v));
     if (caption) form.append("caption", guardText(caption).slice(0, 1024));
     form.append(field, blob, filename);
-    const res = await withBackoff(
-      this.http,
-      this.clock,
-      { method: "POST", url: `${this.base}/bot${this.botToken}/${method}`, body: form },
-      undefined,
-      retryAfter,
-    );
+    const url = `${this.base}/bot${this.botToken}/${method}`;
+    const res = await withBackoff(this.http, this.clock, { method: "POST", url, body: form }, undefined, retryAfter);
     const body = JSON.parse(res.body || "{}") as {
       ok?: boolean;
       result?: { message_id: number };

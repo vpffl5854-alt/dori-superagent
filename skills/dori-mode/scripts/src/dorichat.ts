@@ -48,6 +48,9 @@ export const pressAnswer = (p: Press, ok: boolean): string =>
     ? `${p.id}: 처리 못 했어요. 다시 눌러 주세요`
     : `${p.id}: ${LABELS[p.action]}${p.action === "go" ? " — 루프가 레인으로 시작해요" : ""}`;
 
-/** The lead's inbox line for text the owner typed in 도리방, with how to answer there. */
+/**
+ * The lead's inbox line for text the owner typed in 도리방, with how to answer there. It goes to the harness over its
+ * argv, never back through `Telegram`, so it is not in the sent log; the confirmation the owner sees is a fixed line.
+ */
 export const forwardText = (text: string, replyArgv: readonly string[]): string =>
   [`[도리방] 지브: ${text}`, `답은 도리방으로 보내: ${replyArgv.join(" ")} "<답>"`].join("\n");
