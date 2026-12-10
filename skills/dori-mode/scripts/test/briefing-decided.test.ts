@@ -102,8 +102,5 @@ test("the briefing names only undecided questions and says the approved ones in 
   rmSync(home, { recursive: true, force: true });
   const text = printed.join("\n");
   expect(text).toContain("[승인 기다리는 것] 1건\n- #2: postgres or sqlite?");
-  // Order-independent: the count line is there and every approved name is on it, whatever order the disk lists
-  // them in. Pinning the order pinned something the briefing never promised (2026-12-10).
-  expect(text).toContain("[승인됨, 시작 대기] 3개 — ");
-  for (const name of ["hunt-bun-1: oven-sh/bun#1", "fix-a", "old"]) expect(text).toContain(name);
+  expect(text).toContain("[승인됨, 시작 대기] 3개 — hunt-bun-1: oven-sh/bun#1, fix-a, old");
 });
