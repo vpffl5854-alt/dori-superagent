@@ -8,15 +8,15 @@ import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
 
 /**
- * Writes one prompt to disk. `{{dori}}` resolves to the bare command name, never to this home's
- * `DORI_HOME=... bun ...` string: a prompt that pinned today's home would keep pointing at it after a migrate, and the
- * pane carries DORI_HOME itself. Nothing else is filled in - a token without a value stays visible in the file rather
- * than silently changing what the agent is told (#29 review).
+ * Writes one prompt to disk. `{{dori}}` resolves to `$HOME/.dori-superagent/bin/dori`, with `$HOME` left for the
+ * pane's shell to expand: this Mac has no `dori` on PATH, so a bare name would make every `{{dori}} …` line fail with
+ * "command not found", and the owner's absolute home path must not be written into the repository (2026-12-10 lead).
+ * Nothing else is filled in - a token without a value stays visible rather than silently changing what the agent is told.
  */
 export function renderPromptFile(d: Deps, name: string): string {
   const dir = join(d.store.root, "prompts");
   mkdirSync(dir, { recursive: true });
-  const src = prompt(name, { dori: process.env["DORI_PROMPT_CMD"] ?? "dori" });
+  const src = prompt(name, { dori: process.env["DORI_PROMPT_CMD"] ?? "$HOME/.dori-superagent/bin/dori" });
   const out = join(dir, name);
   writeFileSync(out, src);
   return out;
