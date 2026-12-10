@@ -170,13 +170,18 @@ test("the helper is told which sheet window by its first line, and acts on that 
   const src = await Bun.file(join(import.meta.dir, "..", "helpers", "mac-pw-type.swift")).text();
   expect(src).toContain('"--window-text"');
   expect(src.indexOf("focus-other-window")).toBeLessThan(src.indexOf("readDataToEndOfFile"));
-  // The focus moves to that sheet only after a minute of the owner leaving the Mac alone.
+  // The focus moves to that sheet only after a minute of the owner leaving the Mac alone, and that minute comes from
+  // IOHIDSystem's HIDIdleTime (--idle-ms), not the O(N), post-10.15-wrong CGEventSource ~0 query (#58 review).
   expect(src.indexOf("owner-active")).toBeLessThan(src.indexOf("kAXRaiseAction"));
   expect(src).toContain("if idle < 60");
+  expect(src).toContain("--idle-ms");
+  expect(src).not.toContain("secondsSinceLastEventType");
   expect(src.indexOf("no-window")).toBeLessThan(src.indexOf('args.contains("--cancel")'));
   expect(src).toContain("sheetWin.map { [$0] } ?? windows");
   const ts = await Bun.file(join(import.meta.dir, "..", "src", "mac-password.ts")).text();
   expect(ts).toContain('["--window-text", sheetMark(snap)]');
+  // Every helper run carries the owner's idle time, so a helper built without it can never move focus on its own.
+  expect(ts).toContain('["--idle-ms", String(hidIdleMs())]');
 });
 
 /** A fake 맥손 engine: SecurityAgent windows and what each shows, changeable while the 🔐 request waits. */

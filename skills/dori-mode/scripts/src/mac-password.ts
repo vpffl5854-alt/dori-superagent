@@ -13,7 +13,7 @@ import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { isPasswordApp, sheetPassword, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
-import { isStopped, macConfig, macDir, newId } from "./mac-jobs.ts";
+import { hidIdleMs, isStopped, macConfig, macDir, newId } from "./mac-jobs.ts";
 import { passwordChoices, sheetAsks, sheetMark } from "./mac-password-choices.ts";
 
 export { passwordChoices, sheetAsks } from "./mac-password-choices.ts";
@@ -95,7 +95,13 @@ const helper = async (config: DoriConfig): Promise<string> => {
 };
 /** 0 typed, 2 the sheet's focused field is not the password field (nothing typed), else could not type. */
 const typeInto = async (config: DoriConfig, pw: string, args: string[] = []): Promise<number> => {
-  const p = Bun.spawn([await helper(config), ...args], { stdin: new Blob([pw]), stdout: "ignore", stderr: "pipe" });
+  // The helper refuses to move focus while the owner is using the Mac; its clock is the same IOHIDSystem one 주인 is.
+  const idle = ["--idle-ms", String(hidIdleMs())];
+  const p = Bun.spawn([await helper(config), ...idle, ...args], {
+    stdin: new Blob([pw]),
+    stdout: "ignore",
+    stderr: "pipe",
+  });
   const code = await p.exited;
   if (code !== 0)
     console.log(`MAC_PASSWORD_NOT_TYPED ${code} ${(await new Response(p.stderr).text()).trim().slice(0, 80)}`);

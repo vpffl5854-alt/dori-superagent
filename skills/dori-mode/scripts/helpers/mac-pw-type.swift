@@ -71,7 +71,9 @@ if let w = sheetWin, !ownWindow(focused) {
   // The process's focus sits in the other sheet: bring this one up and focus its password field, or touch nothing.
   // Only while the owner has left the Mac alone for a minute (the 2026-12-04 login rule): someone typing into the
   // other sheet at the Mac keeps their focus, and the 🔐 asks again (#58 review).
-  let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+  // The caller passes the owner's idle time from IOHIDSystem (the same HIDIdleTime that ownerIdleMs reads): the
+  // CGEventSource ~0 query is O(N) over the event log and wrong after 10.15, so it is not used here (#58 review).
+  let idle = Double(args.firstIndex(of: "--idle-ms").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } ?? 0) / 1000
   if idle < 60 { FileHandle.standardError.write("owner-active \(Int(idle))s\n".data(using: .utf8)!); exit(2) }
   AXUIElementPerformAction(w, kAXRaiseAction as CFString)
   if let f = secureField(w, 0) { AXUIElementSetAttributeValue(f, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
