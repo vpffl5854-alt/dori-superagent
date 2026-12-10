@@ -57,7 +57,10 @@ test("the in-progress mark is written before the merge, so a run that dies right
     ...r.deps,
     state: {
       ...r.deps.state,
-      write: (n: string, v: string) => void (n === "deploy-pending" && marks.push(v), write(n, v)),
+      write: (n: string, v: string) => {
+        if (n === "deploy-pending") marks.push(v);
+        write(n, v);
+      },
     },
     git: async (args: readonly string[]) => {
       if (args[0] === "merge" && args[1] === "--ff-only") expect(marks.at(-1)).toBe(`${OLD} ${NEW}`);

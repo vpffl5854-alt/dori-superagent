@@ -58,7 +58,10 @@ export const rig = (o: RigOptions = {}) => {
     },
     settle: async () => undefined,
     evaluate: async () => o.results ?? [{ name: "도리톡", status: "pass", detail: "ok", ms: 1000 }],
-    tell: async (t: TellLine) => void (told.push(t.text), outcomes.push({ outcome: t.outcome, to: t.to })),
+    tell: async (t: TellLine) => {
+      told.push(t.text);
+      outcomes.push({ outcome: t.outcome, to: t.to });
+    },
     state: { read: (n) => state.get(n), write: (n, v) => void state.set(n, v) },
     lock: () => (o.locked ? undefined : () => undefined),
     install: async () => o.installFails,
