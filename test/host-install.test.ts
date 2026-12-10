@@ -74,8 +74,8 @@ test("every template renders the machine's home in place of __HOME__ and stays a
     const backup = readFileSync(join(b.out, "com.dori.backup.plist"), "utf8");
     expect(backup).toContain(join(b.home, "dori-superagent/ops/backup/dori-backup"));
     expect(backup).toContain(join(b.home, ".dori-superagent/logs/backup.log"));
-    expect(backup).toContain(`<string>${join(b.home, ".dori-superagent/config.json")}</string>`);
-    expect(backup).not.toContain(".dori/config.json");
+    // The product's own default (src/store.ts:46): with no DORI_* set, the config is the one `dori` reads.
+    expect(backup).toContain(`<string>${join(b.home, ".dori/config.json")}</string>`);
   } finally {
     after(roots);
   }

@@ -105,6 +105,7 @@ const tracked = (root: string): readonly string[] => {
 export const scanRepo = (
   root: string,
   files: readonly string[] = tracked(root),
+  handles: readonly string[] = extraHandles(process.env["DORI_PERSONAL_HANDLES"]),
 ): { files: number; findings: readonly Finding[] } => {
   const findings: Finding[] = [];
   let read = 0;
@@ -117,7 +118,7 @@ export const scanRepo = (
     }
     if (bytes.byteLength > 1024 * 1024 || bytes.includes(0)) continue;
     read += 1;
-    findings.push(...scanText(file, bytes.toString()));
+    findings.push(...scanText(file, bytes.toString(), handles));
   }
   return { files: read, findings };
 };

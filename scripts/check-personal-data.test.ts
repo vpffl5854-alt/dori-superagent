@@ -67,7 +67,23 @@ test("binary files and files over the size cap are left alone", () => {
 });
 
 test("this repository is clean under the widened rules", () => {
-  const { files, findings } = scanRepo(join(import.meta.dir, ".."));
+  // Shape-only, independent of the environment: no exact handles from DORI_PERSONAL_HANDLES, so this result is the same
+  // on a developer's Mac and on CI (2026-12-10 review: the env-supplied branch was never exercised).
+  const { files, findings } = scanRepo(join(import.meta.dir, ".."), undefined, []);
   expect(files).toBeGreaterThan(100);
   expect(findings).toEqual([]);
+});
+
+test("an exact handle from the environment turns a clean file red", () => {
+  const root = mkdtempSync(join(tmpdir(), "dori-pii-handle-"));
+  const file = join(root, "notes.md");
+  writeFileSync(file, "author: plainowner\n");
+  try {
+    expect(scanRepo(root, ["notes.md"], ["plainowner"]).findings).toEqual([
+      { file: "notes.md", line: 1, rule: "handle" },
+    ]);
+    expect(scanRepo(root, ["notes.md"], []).findings).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
