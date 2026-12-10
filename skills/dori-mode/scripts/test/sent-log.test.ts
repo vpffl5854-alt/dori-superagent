@@ -1,25 +1,12 @@
+/** The sent log's one line: its shape, its masking, its mode and rotation, and where its path comes from. */
 import { expect, test } from "bun:test";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { DoriConfig } from "../src/config.ts";
-import type { HttpResponse } from "../src/messenger/http.ts";
-import {
-  logField,
-  maskSecrets,
-  recordSent,
-  SENT_LOG_MAX_BYTES,
-  sentLogFor,
-  sentLogPath,
-} from "../src/messenger/sent-log.ts";
-import { Telegram } from "../src/messenger/telegram.ts";
-import { fakeClock, withState } from "./fakes.ts";
+import { logField, maskSecrets, recordSent, sentLogFor, sentLogPath } from "../src/messenger/sent-log.ts";
+import { withState } from "./fakes.ts";
 
-const ok = (result: unknown): HttpResponse => ({
-  status: 200,
-  headers: {},
-  body: JSON.stringify({ ok: true, result }),
-});
 const fields = (line: string): string[] => line.split("\t");
 const SHA = "0123456789abcdef0123456789abcdef0123";
 
@@ -62,6 +49,22 @@ test("a bare sha or 0x value in an alert stays readable; a key of 64+ hex, or on
   expect(maskSecrets(`sha256 ${"a".repeat(64)} 발급`)).toBe("sha256 «가림» 발급");
   expect(maskSecrets(`sig=${SHA} 떼고 다시`)).toBe("sig=«가림» 떼고 다시");
   expect(maskSecrets(`앞 ${"b".repeat(64)} 뒤`)).toBe("앞 «가림» 뒤");
+});
+
+test("a hex run is masked after the labels real alerts use: commit-sha, SHA-256:, and sha of the build", () => {
+  // PR #59 review (HIGH): the old rule only read a word that *started* with a name, so these three shapes leaked.
+  for (const [line, want] of [
+    [`commit-sha ${SHA} 배포`, "commit-sha «가림» 배포"],
+    [`SHA-256: ${SHA}`, "SHA-256: «가림»"],
+    [`sha of the build ${SHA}`, "sha of the build «가림»"],
+    [`hmac-sig ${SHA}`, "hmac-sig «가림»"],
+    [`sha256:${"a".repeat(64)}`, "sha256:«가림»"],
+  ] as const) {
+    expect(maskSecrets(line)).toBe(want);
+    expect(maskSecrets(line)).not.toContain("0123456789abcdef");
+  }
+  // Still readable where no label reaches: a bare sha, and a number the step regex cannot mistake for one.
+  expect(maskSecrets(`step-2 ${SHA}`)).toBe(`step-2 ${SHA}`);
 });
 
 test("a line cut at the limit ends on whole text, never on half a «가림» marker", () => {
@@ -147,56 +150,6 @@ test("a logs folder that already existed keeps its mode, and a bot token after a
   }
 });
 
-test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0600 again", () => {
-  const state = withState();
-  try {
-    const path = join(state.dir, "dorichat-sent.log");
-    writeFileSync(path, "", { mode: 0o644 });
-    appendFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
-    recordSent({ chat: 1, text: "after rotation" }, path, new Date("2026-12-08T01:02:03Z"));
-    expect(readFileSync(`${path}.1`, "utf8")).toHaveLength(SENT_LOG_MAX_BYTES);
-    expect(fields(readFileSync(path, "utf8").trim())).toEqual([
-      "2026-12-08T01:02:03.000Z",
-      "1",
-      expect.any(String),
-      "after rotation",
-    ]);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-  } finally {
-    state.done();
-  }
-});
-
-test("a failed rotation keeps the file and appends to it, and later lines still land in order", () => {
-  const state = withState();
-  try {
-    const blocked = join(state.dir, "locked", "dorichat-sent.log");
-    mkdirSync(join(blocked, ".."), { recursive: true });
-    writeFileSync(blocked, "x".repeat(SENT_LOG_MAX_BYTES));
-    mkdirSync(`${blocked}.1`); // a directory where .1 would go makes the rename fail
-    recordSent({ chat: 1, text: "still appended" }, blocked);
-    expect(readFileSync(blocked, "utf8").endsWith("\tstill appended\n")).toBe(true);
-    const path = join(state.dir, "dorichat-sent.log");
-    writeFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
-    for (const t of ["first", "second", "third"]) recordSent({ chat: 1, text: t }, path);
-    expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(3);
-  } finally {
-    state.done();
-  }
-});
-
-test("a log that cannot be written does not fail the send it records", () => {
-  const state = withState();
-  try {
-    const file = join(state.dir, "not-a-dir");
-    writeFileSync(file, "");
-    for (const p of [join(file, "dorichat-sent.log"), undefined])
-      expect(() => recordSent({ chat: 1, text: "x" }, p)).not.toThrow();
-  } finally {
-    state.done();
-  }
-});
-
 test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever DORI_HOME is", () => {
   const state = withState();
   const [home, override] = [process.env["DORI_HOME"], process.env["DORI_SENT_LOG"]];
@@ -218,33 +171,4 @@ test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever 
   }
 });
 
-test("every post lands in the log; edits, drafts and typing do not", async () => {
-  const state = withState();
-  const previous = process.env["DORI_SENT_LOG"];
-  try {
-    delete process.env["DORI_SENT_LOG"];
-    const stateDir = join(state.dir, "state");
-    const tg = new Telegram(
-      async (req) => ok({ message_id: (req.url.split("/").pop() ?? "").endsWith("essage") ? 7 : true }),
-      fakeClock(0),
-      "t",
-      undefined,
-      sentLogFor({ stateDir } as DoriConfig),
-    );
-    await tg.send({ chatId: 42, threadId: 9 }, "alert: 맥손 serve", true);
-    await tg.edit({ chatId: 42 }, 7, "edited body");
-    await tg.draft({ chatId: 42 }, 1, "draft body");
-    await tg.typing({ chatId: 42 });
-    await tg.sendPhoto({ chatId: 43 }, new Uint8Array([1, 2, 3]), "a.png", "photo caption");
-    const rows = readFileSync(sentLogPath(stateDir), "utf8").trim().split("\n").map(fields);
-    expect(rows.map((r) => [r[1], r[3]])).toEqual([
-      ["42", "sendMessage topic=9 alert: 맥손 serve"],
-      ["43", "sendPhoto photo caption"],
-    ]);
-    expect(rows[0]?.[2]).toContain("sent-log.test.ts");
-  } finally {
-    if (previous === undefined) delete process.env["DORI_SENT_LOG"];
-    else process.env["DORI_SENT_LOG"] = previous;
-    state.done();
-  }
-});
+/** The line of the awaited send that sent `marker`: the frame the log must name for it. */

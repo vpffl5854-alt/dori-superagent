@@ -1,17 +1,6 @@
 import type { Clock } from "../run.ts";
 import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
-import { recordSent } from "./sent-log.ts";
-
-/** The Telegram methods that put a post in a chat; the others (edits, drafts, typing, topic upkeep) change a chat, not its record. */
-const POSTS = new Set([
-  "sendMessage",
-  "sendPhoto",
-  "sendVideo",
-  "sendDocument",
-  "sendAnimation",
-  "sendAudio",
-  "sendVoice",
-]);
+import { POSTS, recordPost, senderOf } from "./sent-log.ts";
 
 export type TgTarget = { readonly chatId: number | string; readonly threadId?: number };
 
@@ -28,19 +17,6 @@ export type InlineKeyboard = {
   readonly inline_keyboard: { readonly text: string; readonly callback_data: string }[][];
 };
 
-/** One line per post (chat, method, body); no argv post (`cli-shorts.ts`), and the log masks it. */
-export const recordPost = (
-  logPath: string | undefined,
-  method: string,
-  params: Record<string, unknown>,
-  now: Date,
-): void => {
-  if (!POSTS.has(method)) return;
-  const thread = params["message_thread_id"] === undefined ? "" : ` topic=${params["message_thread_id"]}`;
-  const body = `${method}${thread} ${String(params["caption"] ?? params["text"] ?? "")}`;
-  recordSent({ chat: String(params["chat_id"] ?? "-"), text: body }, logPath, now);
-};
-
 export class Telegram {
   constructor(
     private readonly http: Http,
@@ -51,6 +27,7 @@ export class Telegram {
   ) {}
 
   async call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
+    const where = POSTS.has(method) ? senderOf() : "-";
     const res = await withBackoff(
       this.http,
       this.clock,
@@ -71,7 +48,11 @@ export class Telegram {
     };
     if (!body.ok)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, body.error_code ?? res.status);
-    recordPost(this.logPath, method, params, new Date(this.clock.now()));
+    // Recorded only once the post is out, so a refused send leaves no line, and nothing before this point touches the
+    // disk: no failing write can turn an answered send into an error (recordSent swallows every failure).
+    const at = new Date(this.clock.now());
+    const sent = String(params["caption"] ?? params["text"] ?? "");
+    recordPost({ logPath: this.logPath, method, params, now: at, where, body: sent });
     return body.result as T;
   }
 
@@ -155,10 +136,12 @@ export class Telegram {
     caption: string,
     extra: Record<string, string> = {},
   ): Promise<number> {
+    const where = senderOf();
+    const sent = caption ? guardText(caption).slice(0, 1024) : "";
     const form = new FormData();
     const fields = { ...this.where(t), ...extra };
     for (const [k, v] of Object.entries(fields)) form.append(k, String(v));
-    if (caption) form.append("caption", guardText(caption).slice(0, 1024));
+    if (sent) form.append("caption", sent);
     form.append(field, blob, filename);
     const url = `${this.base}/bot${this.botToken}/${method}`;
     const res = await withBackoff(this.http, this.clock, { method: "POST", url, body: form }, undefined, retryAfter);
@@ -169,7 +152,7 @@ export class Telegram {
     };
     if (!body.ok || !body.result)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, res.status);
-    recordPost(this.logPath, method, { ...fields, caption }, new Date(this.clock.now()));
+    recordPost({ logPath: this.logPath, method, params: fields, now: new Date(this.clock.now()), where, body: sent });
     return body.result.message_id;
   }
 
