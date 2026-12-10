@@ -154,11 +154,15 @@ export const restartAll = async (
  * way the tab is marked as still on the old code, so 맥손 머리 skips rather than passing on old code.
  */
 /** No 맥손 tab at all: only then is there nothing to heal. Asks the injected tab list, so a test drives this too. */
-const noMacTabs = async (io: RestartIo): Promise<boolean> => {
+/** Only an empty list is "no 맥손 tab". A missing space is its own answer: the machine may serve elsewhere (or the
+ * space was renamed), and reporting "nothing to restart" there would pass a check nobody made (2026-12-10 review). */
+type Tabs = { readonly tabs: "none" | "some" } | { readonly noSpace: string };
+
+const macTabsOrSpace = async (io: RestartIo): Promise<Tabs> => {
   try {
-    return (await io.macTabs()).length === 0;
+    return { tabs: (await io.macTabs()).length === 0 ? "none" : "some" };
   } catch (e) {
-    if (e instanceof Error && e.message.startsWith("no ")) return true;
+    if (e instanceof Error && e.message.startsWith("no ")) return { noSpace: e.message };
     throw e;
   }
 };
@@ -179,7 +183,14 @@ const restartMac = async (
     const up = async () => (await pgrep()).code === 0;
     // No serve is exactly the state this heals: a tab left as a bare shell after the serve died. Keep going and open the
     // tab again; only a machine with no 맥손 tab at all is nothing to do (the tab itself is the check inside macTab).
-    if (!(await up()) && (await noMacTabs(io))) return io.macStale(false);
+    if (!(await up())) {
+      const seen = await macTabsOrSpace(io);
+      if ("noSpace" in seen) {
+        skipMac.push(seen.noSpace);
+        return io.macStale(false);
+      }
+      if (seen.tabs === "none") return io.macStale(false);
+    }
     // mac-hand runs as a one-shot every 300 s, so its `print` answers non-zero most of the time: that state must not
     // skip the reopen (2026-12-10 review, HIGH). It decides only whether the kickstart fallback can help.
     const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });

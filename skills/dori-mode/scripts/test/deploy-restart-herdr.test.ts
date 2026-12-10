@@ -128,6 +128,7 @@ test("a 맥손 tab with no serve is closed and reopened on the new code, and the
   expect(opened?.["folder"]).toBe(join(m.home, ".dori-superagent"));
   // HIGH (2026-12-10): no agent argv, and the serve is started in the page; a shell page alone serves nothing.
   expect(opened?.["argv"]).toBeUndefined();
+  // The app's terminal id is checked first; `send` types into a t<digits> terminal and nothing else (2026-12-10 review).
   expect(readFileSync(join(m.home, "state", "hc.log"), "utf8").trim()).toBe("send t15w dori-skill mac serve");
   expect(m.read().tabs).toBe(1);
   expect(existsSync(join(cfg.stateDir, "mac", "stale"))).toBe(false);
