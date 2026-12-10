@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 
 import { ownerFrom } from "../src/messenger/slack-identity.ts";
-import { watch, withState } from "./slack-drain.test.ts";
+import { watch, withState } from "./slack-drain-rig.ts";
 
 /** The counts are the only sign the room is being seen, so they print even while the gate refuses every message. */
 test("a gate that refuses every message still prints the unread counts and hands nothing over", () =>
