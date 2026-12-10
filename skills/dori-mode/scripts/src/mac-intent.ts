@@ -31,16 +31,6 @@ export type Plan = ({ readonly feasible: true } & Intent) | { readonly feasible:
 
 const MISSING_MAX = 5;
 const PARAMS_MAX = 12;
-/** An answer with no plan at all still lets the run go on, as before the intent existed: the head plans as it goes. */
-export const NO_INTENT: Intent = {
-  kind: "app",
-  risky: false,
-  milestones: [],
-  params: {},
-  missing: [],
-  fromModel: false,
-};
-
 export const planPrompt = (goal: string, apps: readonly string[]): string =>
   [
     "You will operate the owner's Mac in the background. Before anything is touched, decide these things.",
@@ -116,7 +106,14 @@ export const askText = (missing: readonly Missing[]): string =>
 
 export type Gate = { readonly intent: Intent } | { readonly stop: string };
 
-/** The gate: the intent, or why the request ends untouched. */
+/** The danger words, never global: a g-flagged test would keep state between goals and flip the flag. */
+const dangerIn = (goal: string): boolean => new RegExp(DANGER.source, "i").test(goal);
+
+/**
+ * The gate: the intent, or why the request ends untouched. A "not feasible" line is asked of Sonnet once more; a model
+ * that could not answer at all, or whose answer is no plan, is asked of Sonnet too, because the gate is the only check
+ * against doing the impossible and an outage of the first model must not become "nothing planned".
+ */
 export const resolveIntent = async (
   goal: string,
   g: {
@@ -130,17 +127,23 @@ export const resolveIntent = async (
   for (;;) {
     const thought = await g.think(g.tier(), planPrompt(goal, await g.apps()));
     const p = "text" in thought ? parsePlan(thought.text) : undefined;
-    // No usable answer (a model error or an empty answer) goes on as before, but the history says so: a failure
-    // further on is not blamed on the head alone.
-    if ("text" in thought ? !p : true)
+    // No usable answer: the history says so, and the ask moves on like a "not feasible" one, to Sonnet and then a stop.
+    if (p === undefined) {
       g.history.push({
         act: "관문 답 없음",
         result: "text" in thought ? "JSON 한 개로 답하지 않음" : thought.error,
       });
-    if (p?.feasible !== false) {
-      const { feasible: _, ...intent } = p ?? { feasible: true, ...NO_INTENT };
+      if (g.tier() === "sonnet")
+        return {
+          stop: '관문에 못 물었어요(답 없음). 아무것도 건드리지 않았어요. 잠시 뒤 "맥 …"으로 다시 시켜 주세요.',
+        };
+      g.toSonnet();
+      continue;
+    }
+    if (p.feasible) {
+      const { feasible: _, ...intent } = p;
       // A model that missed the danger a word of the goal names is overruled: the flag only ever goes up.
-      return { intent: intent.risky || !DANGER.test(goal) ? intent : { ...intent, risky: true } };
+      return { intent: intent.risky || !dangerIn(goal) ? intent : { ...intent, risky: true } };
     }
     g.history.push({ act: "할 수 있나 판단", result: `안 됨: ${p.reason}` });
     if (g.tier() === "sonnet") return { stop: `할 수 없는 일이라 손대지 않았어요: ${p.reason}` };

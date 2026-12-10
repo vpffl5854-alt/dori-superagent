@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
-import { learnedFor, learnedKey } from "../src/mac-learn.ts";
+import { keyForSave, learnedFor } from "../src/mac-learn.ts";
 import { type GoalDeps, runGoal } from "../src/mac-goal.ts";
 import { goalReport } from "../src/mac-do.ts";
 import type { Engine, Reply } from "../src/mac-engine.ts";
 import type { MacTask } from "../src/mac.ts";
 
 const recipe: MacTask = { app: "메시지", steps: ["보내기"] };
+const ASKING = { words: "메시지로 안녕 보내", answer: "메시지로 김철수에게 안녕 보내", field: "recipient" };
 const asksWho = JSON.stringify({
   feasible: true,
   milestones: ["메시지가 보내져 있다"],
-  missing: [{ field: "recipient", ask: "누구에게 보낼까요?" }],
+  missing: [{ field: ASKING.field, ask: "누구에게 보낼까요?" }],
 });
 
 const deps = (answers: string[]): GoalDeps & { asked: number } => {
@@ -57,34 +58,47 @@ test("a goal that lacks nothing is replayed with no model call at all", async ()
   expect(second).toBe("배운 순서대로 했어요 (모델 없이). 보이는 값: 안녕");
 });
 
-test("a recipe asked for a value is not replayed by the words that lacked it, but is by the answer naming it", () => {
-  const asked = { ...recipe, missing: ["recipient"] };
-  const learned = { [learnedKey("메시지로 김철수에게 안녕 보내", ["recipient"])]: asked };
-  expect(learnedFor(learned, "메시지로 안녕 보내")).toBeUndefined();
-  expect(learnedFor(learned, "메시지로 김철수에게 안녕 보내")).toBe(asked);
-  expect(learnedFor(learned, "메시지로 김철수에게 안녕 보내 후보")).toBeUndefined();
-  expect(learnedFor({ [learnedKey("메시지로 안녕 보내")]: recipe }, "메시지로 안녕 보내")).toBe(recipe);
-});
-
 test("a goal that lacks a value is not replayed: the gate runs, asks, and records what it lacked", async () => {
   const d = deps([asksWho]);
-  const notReplayed = async () => {
-    throw new Error("the words lacked a value, so no recipe key matches");
+  const never = async () => {
+    throw new Error("the words lacked a value, so there was no recipe to play");
   };
-  const r = await runGoal(message([]), "메시지로 안녕 보내", { ...d, replay: notReplayed });
+  const r = await runGoal(message([]), ASKING.words, { ...d, replay: never });
   expect(d.asked).toBe(1);
   expect(r.ok).toBe(false);
   expect(r.text).toContain("누구에게 보낼까요?");
   expect(r.missing).toEqual([{ field: "recipient", ask: "누구에게 보낼까요?" }]);
 });
 
-test("the answer naming the value is another key, and that answer is replayed with no model", async () => {
-  // The first ask leaves the owner with the missing fields; mac-do.ts saves the answer under their key (runGoal cannot
-  // finish while it asks), so this reads the recipe back by that key and does not by the words that lacked the value.
-  const first = await runGoal(message([]), "메시지로 안녕 보내", { ...deps([asksWho]), replay });
-  expect(first.missing?.map((m) => m.field)).toEqual(["recipient"]);
+test("the words that lacked a value never find the answer's recipe; the group key is the only way in", () => {
+  const answer = "메시지로 김철수에게 안녕 보내";
+  const ask = {
+    recipe: { ...recipe, asked: ASKING.words, missing: ["recipient"] },
+    asked: ASKING.words,
+    missing: ["recipient"],
+  };
+  const groupKey = keyForSave(answer, ask);
+  const learned = { [groupKey]: ask.recipe };
+  expect(groupKey).not.toBe(answer.replace(/[\s.,!?~]+/g, "").toLowerCase());
+  expect(learnedFor(learned, ASKING.words)).toBeUndefined();
+  expect(learnedFor(learned, answer)?.recipe).toEqual(ask.recipe);
+  expect(learnedFor({ [keyForSave("메시지로 안녕 보내", undefined)]: recipe }, "메시지로 안녕 보내")?.recipe).toEqual(
+    recipe,
+  );
+});
+
+test("the answer naming the value is replayed with no model", async () => {
+  const answer = "메시지로 김철수에게 안녕 보내";
+  const ask = {
+    recipe: { ...recipe, asked: ASKING.words, missing: ["recipient"] },
+    asked: ASKING.words,
+    missing: ["recipient"],
+  };
+  const learned = { [keyForSave(answer, ask)]: ask.recipe };
+  const hit = learnedFor(learned, answer);
+  expect(hit?.missing).toEqual(["recipient"]);
   const d = deps([]);
-  const answered = await runGoal(message([]), "메시지로 김철수에게 안녕 보내", { ...d, replay }, recipe);
+  const second = await runGoal(message([]), answer, hit ? { ...d, replay } : d, hit?.recipe);
   expect(d.asked).toBe(0);
-  expect(answered.ok).toBe(true);
+  expect(second.ok).toBe(true);
 });

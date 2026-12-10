@@ -115,16 +115,21 @@ test("a goal that lacks a value stops at the gate with the question, before anyt
   expect(fixableFailure(entry)).toBe(false);
 });
 
-test("a gate answer that is no plan or a model error still lets the head go on, and the history says so", async () => {
-  const cases: [string, string][] = [
-    ["모르겠어요", "JSON 한 개로 답하지 않음"],
-    ["", "no answer"],
-  ];
-  for (const [answer, why] of cases) {
-    const r = await runGoal(quietEngine([]), "메시지 봐", deps([answer, '{"do":"done","answer":"봤어요"}']));
-    expect(r.ok).toBe(true);
-    expect(r.history[0]).toEqual({ act: "관문 답 없음", result: why });
-  }
+test("a gate that cannot answer is asked of Sonnet once; a silent Sonnet too ends it untouched", async () => {
+  const answers = ["", ""];
+  const asked: string[] = [];
+  const r = await runGoal(quietEngine([]), "메시지 봐", {
+    ...deps([]),
+    think: async (tier) => {
+      asked.push(tier);
+      const a = answers.shift();
+      return a ? { text: a } : { error: "no answer" };
+    },
+  });
+  expect(asked).toEqual(["deepseek", "sonnet"]);
+  expect(r.ok).toBe(false);
+  expect(r.text).toContain("관문에 못 물었어요");
+  expect(r.history.map((h) => h.act)).toEqual(["관문 답 없음", "모델 바꿈", "관문 답 없음"]);
 });
 
 test("the model's risky flag goes up on its own; the goal's danger word raises it when the model missed it", async () => {

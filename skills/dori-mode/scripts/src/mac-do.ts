@@ -1,6 +1,8 @@
 /**
  * dori mac do: a spoken request run end to end. A request done before is replayed from its learned recipe with no
- * model at all; if the replay fails (the app changed), the head works it out again. A success made only of presses
+ * model at all, before the gate; if the replay fails (the app changed), the gate sees it and the head works it out again.
+ * A recipe the gate answered for is saved under the words that answered it (learnedKey), so the words that lacked a
+ * value are never a key of their own and always reach the gate, which asks. A success made only of presses
  * in one app is learned for next time. 도리방 gets the before/after photos, what was done, and which model decided.
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,14 +18,23 @@ import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.t
 import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
-import { addTip, appendHistory, learnedFor, learnedKey, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
+import {
+  addTip,
+  appendHistory,
+  keyForSave,
+  learnedFor,
+  parseTip,
+  type RecipeGroup,
+  tipPrompt,
+  tipsOf,
+} from "./mac-learn.ts";
 import { parseQuick } from "./mac-quick.ts";
 import { runQuick } from "./mac-quick-run.ts";
 import { runTask } from "./mac-run.ts";
 import { ask } from "./mac-think.ts";
 import { run } from "./run.ts";
 
-type Learned = Record<string, MacTask & { readonly missing?: readonly string[] }>;
+type Learned = Record<string, MacTask & { readonly asked?: string; readonly missing?: readonly string[] }>;
 const loginHelpers = { activate: safariToFront, frontApp: frontBundle, click: handClick };
 const learnedPath = (config: DoriConfig): string => macDir(config, "learned.json");
 const readLearned = (config: DoriConfig): Learned =>
@@ -76,7 +87,8 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       ownerIdleMs: hidIdleMs,
       foregroundGrant: () => foregroundGranted(engine),
     };
-    const learned = learnedFor(readLearned(config), goal);
+    const answered = learnedFor(readLearned(config), goal);
+    const learned = answered?.recipe;
     /** The goal done before by the same words: its steps run again with no model, from its app. */
     const replay = async (recipe: MacTask): Promise<ReplayResult> => {
       // A learned task starts where the model's run started: with its app open.
@@ -135,20 +147,29 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       learned,
     );
     if (front) await run(["open", "-b", front], { timeoutMs: 10_000 });
-    if (g.ok && g.recipe) {
-      // A recipe the gate asked for a value about is saved under that ask (mac-learn.ts learnedKey), not the plain words:
-      // the words that lacked it never replay it, only the answer that names the value does.
-      const missing = g.missing?.map((x) => x.field) ?? [];
-      const recipe = missing.length ? { ...g.recipe, missing } : g.recipe;
-      writeFileSync(
-        learnedPath(config),
-        JSON.stringify({ ...readLearned(config), [learnedKey(goal, missing)]: recipe }, null, 2),
-      );
-    }
+    if (g.ok && g.recipe) saveRecipe(config, goal, g, answered);
     return { ...g, replayed: Boolean(g.played) };
   } finally {
     await engine.close();
   }
+};
+
+/** Keeps this success as a recipe: under the ask's group key when the run answered one, else its own words. */
+export const saveRecipe = (
+  config: DoriConfig,
+  goal: string,
+  g: GoalResult,
+  answered: RecipeGroup | undefined,
+): void => {
+  if (!g.ok || !g.recipe) return;
+  const ask =
+    answered ??
+    (g.missing?.length ? { recipe: g.recipe, asked: goal, missing: g.missing.map((x) => x.field) } : undefined);
+  const recipe = ask ? { ...g.recipe, asked: ask.asked, missing: ask.missing } : g.recipe;
+  writeFileSync(
+    learnedPath(config),
+    JSON.stringify({ ...readLearned(config), [keyForSave(goal, ask)]: recipe }, null, 2),
+  );
 };
 
 export const goalReport = (goal: string, g: GoalResult & { replayed: boolean }): string => {

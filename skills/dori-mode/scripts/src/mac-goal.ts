@@ -62,7 +62,7 @@ export type GoalResult = {
   readonly intent?: Intent;
   /** When every step that worked can be replayed by name, menu or key in one app: worth keeping as a recipe. */
   readonly recipe?: MacTask;
-  /** A recipe played with no model (the gate said the goal lacks nothing). */
+  /** A recipe played with no model, before the gate (a failed replay falls through to gate and head). */
   readonly played?: { readonly recipe: MacTask; readonly result: ReplayResult };
   /** The gate's ask when the goal stopped for a value (`intent.missing`); the recipe key keeps it, so a re-ask replays. */
   readonly missing?: Intent["missing"];

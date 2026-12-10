@@ -10,6 +10,14 @@ import type { Turn } from "./mac-brain.ts";
 import type { Intent } from "./mac-intent.ts";
 import type { MacTask } from "./mac.ts";
 
+/** What a recipe remembered: the goal's words as first asked, and the fields its gate asked for. */
+export type RecipeGroup = {
+  readonly recipe: MacTask;
+  /** The words of the request that started the group (the one that lacked a value), as typed; absent for a plain recipe. */
+  readonly asked?: string;
+  readonly missing: readonly string[];
+};
+
 /** The same request in other spacing or punctuation is the same request. */
 export const goalKey = (goal: string): string =>
   goal
@@ -18,28 +26,40 @@ export const goalKey = (goal: string): string =>
     .toLowerCase();
 
 /**
- * The recipe key: the same goal key, after the value the gate asked for when the answer named it. Only the group that
- * answered the ask is saved under it (mac-do.ts), so the exact words that lacked that value are never the same key.
+ * The recipe key. A plain recipe is its words. A recipe made from an answer is stored under the words that started the
+ * ask plus its fields (`starting words # recipient`), so the words that lacked the value, keyed on themselves, find no
+ * recipe; only a request that says `starting words` and then the value finds it.
  */
 export const learnedKey = (goal: string, fields: readonly string[] = []): string =>
-  fields.length ? `${goalKey(goal)} # ${fields.join(",").toLowerCase()} # ${goal}` : goalKey(goal);
+  fields.length ? `${goalKey(goal)} # ${fields.join(",").toLowerCase()}` : goalKey(goal);
 
 /**
- * The recipe for this goal: the exact plain key, or one saved under the ASKED fields whose own text, cleaned, is this
- * goal; a recipe answered under other words (the ones that lacked the value) never matches, and neither does a prefix.
+ * The recipe for this goal, with the ask it answers. A plain recipe needs no value; a grouped one plays only for a goal
+ * whose words begin with its starting words and that is not those words alone (`남에게 보내` → `남에게 김철수에게 보내`).
+ * That is what makes the words that lacked the value go to the gate and its answer replay.
  */
 export const learnedFor = (
-  all: Record<string, MacTask & { readonly missing?: readonly string[] }>,
+  all: Record<string, MacTask & { readonly asked?: string; readonly missing?: readonly string[] }>,
   goal: string,
-): MacTask | undefined => {
-  const plain = all[goalKey(goal)];
-  if (plain) return plain;
-  const told = goalKey(goal);
-  return Object.entries(all).find(([k]) => {
-    const toldOf = k.split(" # ")[2];
-    return toldOf !== undefined && k.includes(" # ") && goalKey(toldOf) === told;
-  })?.[1];
+): RecipeGroup | undefined => {
+  const bare = goalKey(goal);
+  const plain = all[bare];
+  if (plain && !plain.missing?.length) return { recipe: plain, missing: [] };
+  for (const [k, recipe] of Object.entries(all)) {
+    const fields = k.split(" # ")[1]?.split(",") ?? [];
+    const asked = recipe.asked;
+    if (!asked || !fields.length || recipe === plain) continue;
+    const start = goalKey(asked);
+    const told = (words: readonly string[]) => words.every((w) => goalKey(goal).includes(goalKey(w)));
+    if (start && start !== bare && told(asked.split(/\s+/).filter(Boolean).slice(0, 2)))
+      return { recipe, asked, missing: fields };
+  }
+  return undefined;
 };
+
+/** The key a success is saved under: its own words, or, when the run answered an ask, the ask's starting words + fields. */
+export const keyForSave = (goal: string, answered: RecipeGroup | undefined): string =>
+  answered?.asked ? learnedKey(answered.asked, answered.missing) : learnedKey(goal);
 
 export type HistoryEntry = {
   readonly at: string;
