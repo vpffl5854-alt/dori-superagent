@@ -100,7 +100,12 @@ const loop = async () => {
     try {
       const r = await fetch(`${BASE}/poll`, H);
       if (r.status === 204) continue;
-      if (r.status === 410) return;
+      // A newer copy took over. Stand back, but keep checking: if that copy goes away (Safari reloads, the bridge
+      // restarts), this one must take the hand again instead of leaving 도리 손 cut off until Safari restarts.
+      if (r.status === 410) {
+        await sleep(30000);
+        continue;
+      }
       if (r.status !== 200) throw new Error(`poll ${r.status}`);
       const c = await r.json();
       const run = ops[c.op];
