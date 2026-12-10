@@ -1,9 +1,11 @@
 /** The service side of `dori deploy`: restart the long-running services and 맥손's tab on new code, and install packages. */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { macDir } from "./mac-jobs.ts";
-import { run } from "./run.ts";
+import { macTab, noMacTab } from "./mac-tab.ts";
+import { type Ran, run } from "./run.ts";
 
 /** One label after `kickstart -k`: restarted, left out (this Mac lacks it or the owner disabled it), or stuck. */
 export const classifyRestart = (
@@ -54,11 +56,20 @@ export type RestartIo = {
 export const macStalePath = (config: DoriConfig): string => macDir(config, "stale");
 
 const realIo = (config: DoriConfig): RestartIo => ({
-  run,
+  // The env as it is now, not Bun's start-time copy: a test's PATH/HOME stubs must reach these children, and without this
+  // a rig's stubs never applied and restartAll drove the real Mac (2026-12-10: the owner's 맥손 tab was restarted twice).
+  run: (argv, opts) => run(argv, { ...opts, env: process.env }),
   sleep: (ms) => Bun.sleep(ms),
   now: () => Date.now(),
   macWorking: () => macWorking(config),
-  macTab,
+  macTab: async () => {
+    // A test that reaches the real app has closed the owner's live 맥손 tab (2026-12-10, a probe with the real HOME).
+    // Under the test runner the app is driven only from a HOME under the temp dir; anything else fails here, loudly.
+    const home = process.env["HOME"] ?? "";
+    if (process.env["NODE_ENV"] === "test" && !home.startsWith(tmpdir()))
+      throw new Error(`refusing to drive the real herdr-app under a test (HOME=${home}); set HOME to a temp dir`);
+    await macTab();
+  },
   macStale: (stale) =>
     stale
       ? writeFileSync(macStalePath(config), new Date().toISOString())
@@ -122,76 +133,26 @@ export const restartAll = async (
   return stuck;
 };
 
-/** The Herdr app and the space/tab 맥손 lives in, the same two `bin/mac-hand` drives. */
-const HERDR_APP = join(process.env["HOME"] ?? "", ".local/bin/herdr-app");
-const MAC_SPACE = "슈퍼도리";
-const MAC_TAB = "맥손";
-const MAC_CMD = "dori-skill mac serve";
-
-/** The app's tab commands, parsed here so a failed `tab.close` is a throw rather than a silent "no tab found". */
-const tab = async (verb: "close" | "new", args: readonly string[]): Promise<void> => {
-  const r = await Bun.spawn([HERDR_APP, "do", `tab.${verb}`, ...args], { stdout: "pipe", stderr: "pipe" });
-  const out = (await new Response(r.stderr).text()) || (await new Response(r.stdout).text());
-  if ((await r.exited) !== 0) throw new Error(`herdr-app tab.${verb}: ${out.trim().slice(0, 160)}`);
-};
-
-/** The 맥손 tabs in `space`, settled ones included; throws when there is no such space. */
-const macTabs = async (space: string): Promise<{ id: string; name: string }[]> => {
-  const r = await Bun.spawn([HERDR_APP, "ls"], { stdout: "pipe", stderr: "pipe" });
-  const raw = await new Response(r.stdout).text();
-  if ((await r.exited) !== 0) throw new Error("herdr-app ls failed");
-  const spaces = (JSON.parse(raw) as { spaces?: { id: string; name: string; tabs?: { id: string; name: string }[] }[] })
-    .spaces;
-  const found = spaces?.find((s) => s.name === space || s.id === space);
-  if (!found) throw new Error(`no ${space} space`);
-  return (found.tabs ?? []).filter((t) => t.name === MAC_TAB);
-};
-
-/**
- * Stops the 맥손 tab and opens a fresh one: `tab.close` ends its terminal and what runs in it (bun `mac serve`
- * included), and only then `tab.new` puts the tab back in the space running `mac serve`. A settled tab (`tab.settle`,
- * out of sight but still serving) is found by name here too, where the space's selected tab would miss it.
- */
-const macTab = async (): Promise<void> => {
-  for (const t of await macTabs(MAC_SPACE)) await tab("close", ["--id", t.id, "--confirmed", "true"]);
-  // Closing may take a moment to leave the list; a tab left behind would make the new one the second 맥손.
-  for (let i = 0; i < 20 && (await macTabs(MAC_SPACE)).length > 0; i++) await Bun.sleep(250);
-  await tab("new", [
-    "--space",
-    MAC_SPACE,
-    "--name",
-    MAC_TAB,
-    "--folder",
-    join(process.env["HOME"] ?? "", ".dori-superagent"),
-    "--task",
-    MAC_CMD,
-  ]);
-};
-
 /**
  * 맥손's queue runs in a terminal tab (`mac serve`), not launchd. A job it is running is waited for (up to 10 minutes)
  * and never killed; a tab that cannot be brought back (com.dori.mac-hand missing or off) is not stopped at all. Either
  * way the tab is marked as still on the old code, so 맥손 머리 skips rather than passing on old code.
  */
-/** Whether this Mac has no 맥손 tab at all: a tab that exists but runs no serve is the state a restart heals. */
-const noMacTab = async (io: RestartIo): Promise<boolean> => {
-  const r = await io.run(["sh", "-c", "hc ls 2>/dev/null | grep -c '맥손' || true"], { timeoutMs: 10_000 });
-  return r.out.trim() === "0";
-};
-
 const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: string[]): Promise<void> => {
   const pattern = MAC_SERVE;
-  const up = async () => (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).code === 0;
+  // `killGroup` bounds the read itself, not just the command (2026-12-10 review of #41): a fake `pgrep` whose shell
+  // keeps stdout open made `run` wait on a pipe that never ended, and restartAll never returned. The group kill ends it.
+  const pgrep = (): Promise<Ran> => io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000, killGroup: true });
+  const up = async () => (await pgrep()).code === 0;
   // No serve is exactly the state this heals: a tab left as a bare shell after the serve died. Keep going and open the
   // tab again; only a machine with no 맥손 tab at all is nothing to do (the tab itself is the check inside macTab).
-  if (!(await up()) && (await noMacTab(io))) return io.macStale(false);
+  if (!(await up()) && (await noMacTab())) return io.macStale(false);
   const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });
   if (hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled)) return io.macStale(true);
   for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);
   if (io.macWorking()) return io.macStale(true);
   // Fresh means the old pid is gone and another one serves: an old process that outlived the stop is not a restart.
-  const pids = async () =>
-    (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).out.split("\n").filter(Boolean);
+  const pids = async () => (await pgrep()).out.split("\n").filter(Boolean);
   const old = new Set(await pids());
   // The tab itself is stopped and reopened: killing the serve alone leaves the tab's shell, and every mac-hand run then
   // sees a tab it already has and types into it, so nothing ever starts a new `mac serve`. mac-hand's kickstart stays as

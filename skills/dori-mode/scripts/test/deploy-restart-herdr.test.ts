@@ -8,18 +8,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { defaultConfig } from "../src/config.ts";
-import { macServeArgv, restartAll, tabNewArgs } from "../src/deploy-restart.ts";
+import { macStalePath, type RestartIo } from "../src/deploy-restart.ts";
+import { restartAll } from "../src/deploy-restart.ts";
+import { macServeArgv, macTab, tabNewArgs } from "../src/mac-tab.ts";
+import { run } from "../src/run.ts";
 
 const SPACE_ID = "sp1dori";
 const roots: string[] = [];
 const saved = { HOME: process.env["HOME"], PATH: process.env["PATH"] };
-
 afterEach(() => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
   for (const [k, v] of Object.entries(saved)) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
+});
+
+// restartMac's waits are real seconds on the Mac (20 x 500 ms, then 9 x 10 s). The stubs answer instantly, so the waits
+// are not what these cases test: the rig injects a sleep that returns, the same seam launchctl and the app come through.
+const rigIo = (closeTries = 20): RestartIo => ({
+  run: (argv, opts) => run(argv, { ...opts, env: process.env }),
+  sleep: async () => undefined,
+  macWorking: () => false,
+  macTab: () => macTab(async () => undefined, closeTries),
+  macStale: (stale) =>
+    stale ? writeFileSync(macStalePath(cfg), new Date().toISOString()) : rmSync(macStalePath(cfg), { force: true }),
 });
 
 /** A HOME with a stub Herdr and the launchd/pgrep tools under it; `state` says how many 맥손 tabs exist and serve. */
@@ -82,27 +95,27 @@ writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
   return { home, read, log, restorePath };
 };
 
-const cfg = defaultConfig("/tmp/dori-herdr-test");
+const cfg = defaultConfig(join(mkdtempSync(join(tmpdir(), "dori-herdr-state-")), "state"));
 
 // M1: the 852aa25 deploy left a bare-shell 맥손 tab and no serve; skipping on "no serve" dropped the stale mark and
 // never reopened the tab, so 맥손 머리 then found no tab at all. A tab present means it is reopened.
 test("a 맥손 tab with no serve is closed and reopened on the new code, and the stale mark is cleared", async () => {
   const m = fakeMac({ tabs: 1, closeRemoves: 1 });
   try {
-    expect(await restartAll(cfg, [])).toEqual([]);
+    expect(await restartAll(cfg, [], rigIo())).toEqual([]);
   } finally {
     m.restorePath();
   }
   const opened = m.read().opened;
   expect(opened).toBeDefined();
   // M2: the app is handed the space id (not the name) and the serve as argv, never a bare --task shell.
-  expect(opened?.space).toBe(SPACE_ID);
-  expect(opened?.name).toBe("맥손");
-  expect(opened?.folder).toBe(join(m.home, ".dori-superagent"));
-  expect(JSON.parse(opened?.argv ?? "null")).toEqual(
+  expect(opened?.["space"]).toBe(SPACE_ID);
+  expect(opened?.["name"]).toBe("맥손");
+  expect(opened?.["folder"]).toBe(join(m.home, ".dori-superagent"));
+  expect(JSON.parse(opened?.["argv"] ?? "null")).toEqual(
     macServeArgv(process.execPath, join(m.home, "dori-superagent")),
   );
-  expect(JSON.parse(opened?.argv ?? "null")).toEqual([
+  expect(JSON.parse(opened?.["argv"] ?? "null")).toEqual([
     process.execPath,
     join(m.home, "dori-superagent/skills/dori-mode/scripts/src/cli.ts"),
     "mac",
@@ -116,14 +129,10 @@ test("a 맥손 tab with no serve is closed and reopened on the new code, and the
 // LOW: a tab that survives its close means a second tab would be a second serve on the same queue.
 test("a 맥손 tab that does not close is a failure, and no second tab is opened", async () => {
   const m = fakeMac({ tabs: 1, closeRemoves: 0 });
-  // The close wait is a real 5s on the Mac; no clock is injected here, so it is not awaited for real.
-  const realSleep = Bun.sleep;
-  Bun.sleep = async () => undefined;
   let stuck: string[];
   try {
-    stuck = await restartAll(cfg, []);
+    stuck = await restartAll(cfg, [], rigIo(2));
   } finally {
-    Bun.sleep = realSleep;
     m.restorePath();
   }
   expect(stuck.some((s) => s.startsWith("mac serve (맥손 탭): old 맥손 tab did not close"))).toBe(true);
@@ -135,12 +144,13 @@ test("a 맥손 tab that does not close is a failure, and no second tab is opened
 test("no 맥손 tab and no serve: nothing to restart, nothing stuck", async () => {
   const m = fakeMac({ tabs: 0, closeRemoves: 0 });
   try {
-    expect(await restartAll(cfg, [])).toEqual([]);
+    expect(await restartAll(cfg, [], rigIo())).toEqual([]);
   } finally {
     m.restorePath();
   }
   expect(m.read().opened).toBeUndefined();
-  expect(m.log()).toEqual([]);
+  // The tab list is read once (to know there is no tab); nothing else is asked of the app.
+  expect(m.log()).toEqual([["ls"]]);
 });
 
 test("tab.new args carry the resolved space id and the serve as one argv array", () => {
