@@ -113,7 +113,6 @@ test("a goal that lacks a value stops at the gate with the question, before anyt
   };
   // The ask is told apart by the gate's missing, not by the wording of the reply.
   expect(fixableFailure(entry)).toBe(false);
-  expect(r.text).toContain("배운 같은 말");
 });
 
 test("a gate answer that is no plan or a model error still lets the head go on, and the history says so", async () => {

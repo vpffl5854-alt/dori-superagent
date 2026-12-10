@@ -18,35 +18,27 @@ export const goalKey = (goal: string): string =>
     .toLowerCase();
 
 /**
- * The recipe key: the words plus, when the goal stopped for a value, the fields it lacked. A goal typed without one of
- * them never matches a recipe, so it goes to the gate and is asked; the answer naming them is another key, replayed.
+ * The recipe key: the same goal key, after the value the gate asked for when the answer named it. Only the group that
+ * answered the ask is saved under it (mac-do.ts), so the exact words that lacked that value are never the same key.
  */
-export const learnedKey = (key: string, missing?: readonly string[]): string =>
-  [key, ...(missing ?? []).map((f) => f.toLowerCase()).sort()].filter(Boolean).join("|");
+export const learnedKey = (goal: string, fields: readonly string[] = []): string =>
+  fields.length ? `${goalKey(goal)} # ${fields.join(",").toLowerCase()} # ${goal}` : goalKey(goal);
 
-/** The recipe for this goal: its plain key, or one that asked for fields the words now name (pair order kept). */
+/**
+ * The recipe for this goal: the exact plain key, or one saved under the ASKED fields whose own text, cleaned, is this
+ * goal; a recipe answered under other words (the ones that lacked the value) never matches, and neither does a prefix.
+ */
 export const learnedFor = (
   all: Record<string, MacTask & { readonly missing?: readonly string[] }>,
   goal: string,
 ): MacTask | undefined => {
-  const bare = goalKey(goal);
-  if (all[bare]) return all[bare];
-  const noSpace = goal.toLowerCase().replace(/[\s.,!?~]+/g, "");
-  for (const [k, t] of Object.entries(all)) {
-    const [words, ...fields] = k.split("|");
-    const word = fields.length ? goalKey(words ?? "") : words;
-    const named =
-      !!t.missing?.length &&
-      !!words &&
-      k.includes(
-        `|${t.missing
-          .map((f) => f.toLowerCase())
-          .sort()
-          .join("|")}`,
-      );
-    if (word && noSpace !== word && noSpace.startsWith(word) && named) return t;
-  }
-  return undefined;
+  const plain = all[goalKey(goal)];
+  if (plain) return plain;
+  const told = goalKey(goal);
+  return Object.entries(all).find(([k]) => {
+    const toldOf = k.split(" # ")[2];
+    return toldOf !== undefined && k.includes(" # ") && goalKey(toldOf) === told;
+  })?.[1];
 };
 
 export type HistoryEntry = {

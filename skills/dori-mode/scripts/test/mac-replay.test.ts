@@ -58,12 +58,12 @@ test("a goal that lacks nothing is replayed with no model call at all", async ()
 });
 
 test("a recipe asked for a value is not replayed by the words that lacked it, but is by the answer naming it", () => {
-  const learned = { [learnedKey("메시지로안녕보내", ["recipient"])]: { ...recipe, missing: ["recipient"] } };
+  const asked = { ...recipe, missing: ["recipient"] };
+  const learned = { [learnedKey("메시지로 김철수에게 안녕 보내", ["recipient"])]: asked };
   expect(learnedFor(learned, "메시지로 안녕 보내")).toBeUndefined();
-  expect(learnedFor(learned, "메시지로 안녕 보내 김철수에게")).toBe(
-    learned[learnedKey("메시지로안녕보내", ["recipient"])],
-  );
-  expect(learnedFor({ [learnedKey("메시지로안녕보내")]: recipe }, "메시지로 안녕 보내")).toBe(recipe);
+  expect(learnedFor(learned, "메시지로 김철수에게 안녕 보내")).toBe(asked);
+  expect(learnedFor(learned, "메시지로 김철수에게 안녕 보내 후보")).toBeUndefined();
+  expect(learnedFor({ [learnedKey("메시지로 안녕 보내")]: recipe }, "메시지로 안녕 보내")).toBe(recipe);
 });
 
 test("a goal that lacks a value is not replayed: the gate runs, asks, and records what it lacked", async () => {

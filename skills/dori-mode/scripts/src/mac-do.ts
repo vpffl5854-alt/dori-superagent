@@ -16,7 +16,7 @@ import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.t
 import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
-import { addTip, appendHistory, goalKey, learnedFor, learnedKey, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
+import { addTip, appendHistory, learnedFor, learnedKey, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
 import { parseQuick } from "./mac-quick.ts";
 import { runQuick } from "./mac-quick-run.ts";
 import { runTask } from "./mac-run.ts";
@@ -136,12 +136,14 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
     );
     if (front) await run(["open", "-b", front], { timeoutMs: 10_000 });
     if (g.ok && g.recipe) {
-      const t = g.intent?.missing.length ? { ...g.recipe, missing: g.intent.missing.map((m) => m.field) } : g.recipe;
-      const k = learnedKey(
-        goalKey(goal),
-        g.intent?.missing.map((m) => m.field),
+      // A recipe the gate asked for a value about is saved under that ask (mac-learn.ts learnedKey), not the plain words:
+      // the words that lacked it never replay it, only the answer that names the value does.
+      const missing = g.missing?.map((x) => x.field) ?? [];
+      const recipe = missing.length ? { ...g.recipe, missing } : g.recipe;
+      writeFileSync(
+        learnedPath(config),
+        JSON.stringify({ ...readLearned(config), [learnedKey(goal, missing)]: recipe }, null, 2),
       );
-      writeFileSync(learnedPath(config), JSON.stringify({ ...readLearned(config), [k]: t }, null, 2));
     }
     return { ...g, replayed: Boolean(g.played) };
   } finally {

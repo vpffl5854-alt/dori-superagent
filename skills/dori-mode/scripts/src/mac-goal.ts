@@ -232,12 +232,9 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
     onWeb = web && tab !== undefined;
     if (act.do !== "look") sheets.acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
-    if (r.end) {
-      // An action that ended the run (a hold, a stop with the owner in front) still counts as its own for a sheet: the
-      // next turn must wait on a password sheet this run raised, not pass it off as an earlier request's.
-      if (act.do !== "look") sheets.acted = true;
-      return finish(false, r.end.text, r.end.held);
-    }
+    // The acted line above comes before this return on purpose: an action that ended the run (a hold, a stop with the
+    // owner in front) is still its own, so a sheet it raised is waited on next turn, not taken for an earlier request's.
+    if (r.end) return finish(false, r.end.text, r.end.held);
     history.push({ act: actLine(act) + look, result: r.result });
     // Only what worked is learned: a failed step in the recipe would fail every replay.
     if (r.ok && r.step && !web) steps.push({ app: act.app, step: r.step });

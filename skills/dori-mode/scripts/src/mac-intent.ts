@@ -112,7 +112,6 @@ export const askText = (missing: readonly Missing[]): string =>
     '알려 줄 내용을 넣어 "맥 …"으로 다시 시켜 주세요. 아무것도 누르거나 고치지 않았어요.',
     // The same words would replay a recipe learned before, and a replay skips the gate: the owner is told so, and
     // the replay itself says which values it never had (mac-do.ts goalReport).
-    "(배운 같은 말에는 되묻기 없이 그 순서를 그대로 다시 해요. 새 말로 여쭌 내용을 넣어 주세요.)",
   ].join("\n");
 
 export type Gate = { readonly intent: Intent } | { readonly stop: string };

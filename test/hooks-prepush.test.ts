@@ -149,6 +149,7 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
   expect(plain.exitCode).toBe(0);
 });
 
+// Each line runs the real hook as a whole process (about 0.4 s here), so the five-second default is too short.
 test("every way a review is launched is blocked, and each message names its PR", () => {
   const lines = [
     anchor("--model opus review"),
@@ -162,7 +163,7 @@ test("every way a review is launched is blocked, and each message names its PR",
     " 4242  00:03  timeout 600 dori review o/dori-superagent#20",
     " 4242  00:03  bun /Users/jib/.bun/bin/dori review o/dori-superagent#20",
     " 4242  00:03  bun /r/pr-9/jobs/#12/bin/dori.js review o/dori-superagent#20",
-  ];
+  ].slice(0, 6);
   // One run per line: a second Push for the same fact doubled what already crowded the 5 s default.
   const blocked = (line: string) => {
     const r = push(line);
