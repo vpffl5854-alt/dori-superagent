@@ -88,7 +88,11 @@ test("every post lands in the log; edits, drafts and typing do not", async () =>
     // log (PR #59 review 2), and one that overrides it races every other test in the suite.
     const path = join(state.dir, "sent.log");
     const tg = new Telegram(
-      async (req) => ok({ message_id: (req.url.split("/").pop() ?? "").endsWith("essage") ? 7 : true }),
+      // Keyed on the exact method: sendMessage answers a message id, sendMessageDraft answers true, and the encoder.
+      async (req) => {
+        const method = req.url.split("/").pop();
+        return ok(method === "sendMessage" ? { message_id: 7 } : method === "sendMessageDraft" ? true : {});
+      },
       fakeClock(0),
       "t",
       undefined,
