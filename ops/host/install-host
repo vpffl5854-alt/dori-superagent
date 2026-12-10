@@ -37,25 +37,29 @@ done
 
 home="${HOME:-}"
 [ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
-# The home the tools read is ${DORI_HOME:-$HOME/.dori}, and the config lives at DORI_CONFIG, else that home's config.json.
-# A template's __HOME__ is that home: rendering it as $HOME made every plist point where no tool looks (#29 review, HIGH).
-config="${DORI_CONFIG:-${DORI_HOME:-$HOME/.dori}/config.json}"
+# The home the host jobs read: DORI_CONFIG's directory, else DORI_HOME, else ~/.dori-superagent — the home these plists
+# already set as their WorkingDirectory and that ops/host/discord-chat-lane pins, so a default run writes the config the
+# jobs actually load (#29 review, HIGH: ~/.dori is the Bun CLI's fallback, not the host jobs').
+config="${DORI_CONFIG:-${DORI_HOME:-$HOME/.dori-superagent}/config.json}"
 store="$(dirname -- "$config")"
-# A home directory with a space or an XML metacharacter must not produce a plist launchd reads as something else.
-case "$store" in
-  *"&"* | *"<"* | *">"* | *'"'* | *"'"*)
-    echo "install-host: the home contains a character a plist cannot carry: $store" >&2
-    exit 1
-    ;;
-esac
-# A name that cannot be carried is refused above; a relative or empty one is not a home launchd can start a job in.
-case "$store" in
-  /*) ;;
-  *)
-    echo "install-host: the home is not an absolute path: $store (set HOME, DORI_HOME or DORI_CONFIG)" >&2
-    exit 1
-    ;;
-esac
+# Only characters XML text nodes cannot carry are refused: a quote or an apostrophe in a home renders fine.
+for carried in "$home" "$store"; do
+  case "$carried" in
+    *"&"* | *"<"* | *">"*)
+      echo "install-host: the home contains a character a plist cannot carry: $carried" >&2
+      exit 1
+      ;;
+  esac
+  case "$carried" in
+    /*) ;;
+    *)
+      echo "install-host: the home is not an absolute path: $carried (set HOME, DORI_HOME or DORI_CONFIG)" >&2
+      exit 1
+      ;;
+  esac
+done
+# The renderer is required; without it a template's tokens would be copied through and read as an empty file later.
+command -v sed >/dev/null 2>&1 || { echo "install-host: sed is required to render the templates" >&2; exit 1; }
 
 plists=$(cd "$HERE" && ls *.plist 2>/dev/null) || plists=""
 [ -n "$plists" ] || { echo "install-host: no plists in $HERE" >&2; exit 1; }

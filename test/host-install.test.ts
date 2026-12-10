@@ -53,12 +53,13 @@ test("every template renders the machine's home in place of __HOME__ and stays a
       expect(text).toContain(b.home);
       if (Bun.which("plutil")) expect(Bun.spawnSync(["plutil", "-lint", join(b.out, name)]).exitCode).toBe(0);
     }
-    // A plain run with no DORI_* variables: repo and logs under the real home, the config under $HOME/.dori.
+    // A plain run with no DORI_* variables: repo and logs under the real home, the config in the host jobs' own home
+    // (~/.dori-superagent), which is what these plists' WorkingDirectory and discord-chat-lane use.
     const backup = readFileSync(join(b.out, "com.dori.backup.plist"), "utf8");
     expect(backup).toContain(join(b.home, "dori-superagent/ops/backup/dori-backup"));
     expect(backup).toContain(join(b.home, ".dori-superagent/logs/backup.log"));
-    expect(backup).toContain(`<string>${join(b.home, ".dori/config.json")}</string>`);
-    expect(backup).not.toContain(".dori/dori-superagent");
+    expect(backup).toContain(`<string>${join(b.home, ".dori-superagent/config.json")}</string>`);
+    expect(backup).not.toContain(".dori/config.json");
   } finally {
     after(roots);
   }
