@@ -1,6 +1,6 @@
 import type { Clock } from "../run.ts";
 import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
-import { recordSent, sentLogPath, senderOf } from "./sent-log.ts";
+import { recordSent } from "./sent-log.ts";
 
 /** The Telegram methods that put a post in a chat; the others (edits, drafts, typing, topic upkeep) change a chat, not its record. */
 const POSTS = new Set([
@@ -33,24 +33,18 @@ const recordPost = (logPath: string | undefined, method: string, params: Record<
   if (!POSTS.has(method)) return;
   const text = params["caption"] ?? params["text"] ?? "";
   const thread = params["message_thread_id"] === undefined ? "" : ` topic=${params["message_thread_id"]}`;
-  recordSent({ chat: String(params["chat_id"] ?? "-"), text: `${method}${thread} ${String(text)}`, where: senderOf() }, logPath);
+  const body = `${method}${thread} ${String(text)}`;
+  recordSent({ chat: String(params["chat_id"] ?? "-"), text: body }, logPath);
 };
 
-/** Where a client records what it posted: its config's `logs/dorichat-sent.log` unless a caller says otherwise. */
-export type SentLogOptions = { readonly stateDir?: string; readonly logPath?: string };
-
 export class Telegram {
-  private readonly logPath: string | undefined;
-
   constructor(
     private readonly http: Http,
     private readonly clock: Clock,
     private readonly botToken: string,
     private readonly base = "https://api.telegram.org",
-    sentLog: SentLogOptions = {},
-  ) {
-    this.logPath = sentLog.logPath ?? (sentLog.stateDir ? sentLogPath(sentLog.stateDir) : undefined);
-  }
+    private readonly logPath?: string,
+  ) {}
 
   async call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
     const res = await withBackoff(

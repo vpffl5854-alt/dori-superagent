@@ -20,9 +20,8 @@ export const SENT_LOG_TEXT_MAX = 2000;
 export const sentLogPath = (stateDir: string): string => join(stateDir, "..", "logs", "dorichat-sent.log");
 
 /** What every Telegram client built from this config records into; `DORI_SENT_LOG` only redirects a test run. */
-export const sentLogFor = (config: { readonly stateDir: string }): { readonly logPath: string } => ({
-  logPath: process.env["DORI_SENT_LOG"] ?? sentLogPath(config.stateDir),
-});
+export const sentLogFor = (config: { readonly stateDir: string }): string =>
+  process.env["DORI_SENT_LOG"] ?? sentLogPath(config.stateDir);
 
 const MASK = "«가림»";
 const BOT_TOKEN = /\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g;

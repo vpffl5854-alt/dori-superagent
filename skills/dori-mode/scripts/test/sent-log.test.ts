@@ -127,9 +127,9 @@ test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever 
     process.env["DORI_HOME"] = join(state.dir, "home");
     delete process.env["DORI_SENT_LOG"];
     expect(sentLogPath("/x/.dori/state")).toBe("/x/.dori/logs/dorichat-sent.log");
-    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig).logPath).toBe("/x/.dori/logs/dorichat-sent.log");
+    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/x/.dori/logs/dorichat-sent.log");
     process.env["DORI_SENT_LOG"] = "/tmp/override.log";
-    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig).logPath).toBe("/tmp/override.log");
+    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/tmp/override.log");
   } finally {
     if (home === undefined) delete process.env["DORI_HOME"];
     else process.env["DORI_HOME"] = home;
@@ -178,10 +178,6 @@ test("every post through Telegram lands in the log, and edits, drafts and typing
 });
 
 test("a Telegram client without a state dir writes no log at all", async () => {
-  const tg = new Telegram(
-    async () => ok({ message_id: 7 }),
-    fakeClock(0),
-    "t",
-  );
+  const tg = new Telegram(async () => ok({ message_id: 7 }), fakeClock(0), "t");
   await expect(tg.send({ chatId: 1 }, "nothing to sweep")).resolves.toBe(7);
 });

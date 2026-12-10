@@ -20,18 +20,18 @@ import {
   WIKI_UA,
   wikiPage,
 } from "./shorts-wiki.ts";
-import { prepareJob, renderAndCheck, shortsPaths } from "./shorts-run.ts";
+import { prepareJob, renderAndCheck, type ShortsPaths, shortsPaths } from "./shorts-run.ts";
 import { setVisibility, uploadVideo, videoMeta } from "./shorts-youtube.ts";
 
 type Sender = { text(text: string): Promise<string>; video(file: string, caption: string): Promise<string> };
 
 /** The built-in Bot API client when DORI_TELEGRAM_TOKEN is set, else the configured commands (agent-telegrambot). */
-const sender = (cfg: ShortsConfig, stateDir: string): Sender | null => {
+const sender = (cfg: ShortsConfig, paths: ShortsPaths): Sender | null => {
   const chat = cfg.sendChat;
   if (!chat) return null;
   const token = process.env["DORI_TELEGRAM_TOKEN"];
   if (token) {
-    const tg = new Telegram(fetchHttp, realClock, token, undefined, { logPath: sentLogPath(stateDir) });
+    const tg = new Telegram(fetchHttp, realClock, token, undefined, sentLogPath(dirname(paths.logs)));
     const target: TgTarget = { chatId: chat, ...(cfg.sendThread ? { threadId: cfg.sendThread } : {}) };
     return {
       text: async (text) => String(await tg.send(target, text)),
@@ -66,7 +66,7 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
       if (topics.length === 0) die("the topics slot printed no topic");
       writeFileSync(candidates, JSON.stringify(topics));
       for (const [i, t] of topics.entries()) console.log(`TOPIC ${i + 1} ${JSON.stringify(t)}`);
-      const out = values["no-send"] === true ? null : sender(cfg, config.stateDir);
+      const out = values["no-send"] === true ? null : sender(cfg, paths);
       if (out) console.log(`TOPICS_SENT ${await out.text(topicsMessage(topics))}`);
       return;
     }
@@ -85,7 +85,7 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
       const job = jobId(topic, new Date());
       await prepareJob(run, cfg, join(paths.jobs, job), topic, opt("script"));
       console.log(`SHORTS_JOB ${job}`);
-      return await finish(cfg, paths, config.stateDir, job, values["no-send"] === true);
+      return await finish(cfg, paths, job, values["no-send"] === true);
     }
     if (sub === "wiki-topics") return void console.log((await randomTopics(fetchHttp)).join("\n"));
     if (sub === "trend-topics") {
@@ -164,8 +164,7 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
       // The upload's description credits the image: its source sits beside it.
       return void writeFileSync(source, url);
     }
-    if (sub === "render")
-      return await finish(cfg, paths, config.stateDir, positionals[1] ?? die("render needs a job id"), true);
+    if (sub === "render") return await finish(cfg, paths, positionals[1] ?? die("render needs a job id"), true);
     die("shorts needs topics, make or render");
   } catch (e) {
     if (e instanceof ShortsError) die(`SHORTS_FAILED ${e.message}`);
@@ -173,17 +172,12 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
   }
 };
 
-const finish = async (
-  cfg: ShortsConfig,
-  paths: ReturnType<typeof shortsPaths>,
-  stateDir: string,
-  job: string,
-  noSend: boolean,
-) => {
+/** Sends the rendered short, and uploads it when configured. */
+const finish = async (cfg: ShortsConfig, paths: ShortsPaths, job: string, noSend: boolean) => {
   const { video, problems } = await renderAndCheck(run, cfg, paths, job);
   if (problems.length > 0) die(`SHORTS_CHECK_FAILED ${job} ${problems.join("; ")}`, 3);
   console.log(`SHORTS_OK ${video}`);
-  const out = noSend ? null : sender(cfg, stateDir);
+  const out = noSend ? null : sender(cfg, paths);
   const dir = join(paths.jobs, job);
   const title = readFileSync(join(dir, "topic.txt"), "utf8").trim();
   if (out) console.log(`SHORTS_SENT ${await out.video(video, title)}`);
