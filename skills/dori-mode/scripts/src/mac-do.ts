@@ -16,24 +16,18 @@ import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.t
 import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
-import { addTip, appendHistory, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
+import { addTip, appendHistory, goalKey, learnedFor, learnedKey, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
 import { parseQuick } from "./mac-quick.ts";
 import { runQuick } from "./mac-quick-run.ts";
 import { runTask } from "./mac-run.ts";
 import { ask } from "./mac-think.ts";
 import { run } from "./run.ts";
 
-type Learned = Record<string, MacTask>;
+type Learned = Record<string, MacTask & { readonly missing?: readonly string[] }>;
 const loginHelpers = { activate: safariToFront, frontApp: frontBundle, click: handClick };
 const learnedPath = (config: DoriConfig): string => macDir(config, "learned.json");
 const readLearned = (config: DoriConfig): Learned =>
   existsSync(learnedPath(config)) ? (JSON.parse(readFileSync(learnedPath(config), "utf8")) as Learned) : {};
-/** The same request in other spacing or punctuation is the same request. */
-export const goalKey = (goal: string): string =>
-  goal
-    .replace(/소넷으로|sonnet으로|sonnet/gi, "")
-    .replace(/[\s.,!?~]+/g, "")
-    .toLowerCase();
 
 /** Opens an app in the background; a Korean name ("계산기") is found through Spotlight's localized names. */
 /** The name the Mac shows for an app (its display name, "TextEdit" -> "텍스트 편집기"); the name itself otherwise. */
@@ -82,7 +76,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       ownerIdleMs: hidIdleMs,
       foregroundGrant: () => foregroundGranted(engine),
     };
-    const learned = readLearned(config)[goalKey(goal)];
+    const learned = learnedFor(readLearned(config), goal);
     /** The goal done before by the same words: its steps run again with no model, from its app. */
     const replay = async (recipe: MacTask): Promise<ReplayResult> => {
       // A learned task starts where the model's run started: with its app open.
@@ -141,11 +135,14 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       learned,
     );
     if (front) await run(["open", "-b", front], { timeoutMs: 10_000 });
-    if (g.ok && g.recipe)
-      writeFileSync(
-        learnedPath(config),
-        JSON.stringify({ ...readLearned(config), [goalKey(goal)]: g.recipe }, null, 2),
+    if (g.ok && g.recipe) {
+      const t = g.intent?.missing.length ? { ...g.recipe, missing: g.intent.missing.map((m) => m.field) } : g.recipe;
+      const k = learnedKey(
+        goalKey(goal),
+        g.intent?.missing.map((m) => m.field),
       );
+      writeFileSync(learnedPath(config), JSON.stringify({ ...readLearned(config), [k]: t }, null, 2));
+    }
     return { ...g, replayed: Boolean(g.played) };
   } finally {
     await engine.close();
@@ -156,21 +153,9 @@ export const goalReport = (goal: string, g: GoalResult & { replayed: boolean }):
   const done = g.ok && !g.replayed;
   const played = g.played;
   return [
-    `${
-      g.replayed
-        ? "맥 작업 끝"
-        : g.ok
-          ? "맥 작업 끝"
-          : g.held
-            ? "맥 작업 승인 대기"
-            : g.intent?.missing.length
-              ? "맥 작업 되묻기"
-              : "맥 작업 실패"
-    }: ${goal}`,
+    `${g.ok ? "맥 작업 끝" : g.held ? "맥 작업 승인 대기" : g.intent?.missing.length ? "맥 작업 되묻기" : "맥 작업 실패"}: ${goal}`,
     g.replayed
-      ? `배운 순서대로 했어요 (모델 없이)${
-          played?.result.shown?.length ? `. 보이는 값: ${played.result.shown.slice(0, 3).join(", ")}` : ""
-        }`
+      ? `배운 순서대로 했어요 (모델 없이)${played?.result.shown?.length ? `. 보이는 값: ${played.result.shown.slice(0, 3).join(", ")}` : ""}`
       : g.text,
     ...(g.history.length ? ["한 일:", ...g.history.map((h, i) => `${i + 1}. ${h.act} → ${h.result}`)] : []),
     g.replayed ? "모델: 안 씀 (배운 순서)" : `모델: ${g.tiers.join(" → ") || "-"}`,

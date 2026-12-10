@@ -16,6 +16,7 @@ test("the gate's answer becomes a typed intent: kind, milestones, the goal's val
     milestones: ["기사가 열려 있다"],
     params: { site: "news.hada.io", n: "3" },
     missing: [{ field: "recipient", ask: "누구에게 보낼까요?" }],
+    fromModel: true,
   });
 });
 
@@ -27,6 +28,7 @@ test("an answer in the old shape (no kind, params or missing) is an app intent t
     milestones: ["계산기 화면에 42가 보인다"],
     params: {},
     missing: [],
+    fromModel: true,
   });
   expect(parsePlan('{"feasible":true,"kind":"rocket","milestones":["x"]}')?.feasible).toBe(true);
   expect(parsePlan('{"feasible":true,"kind":"rocket","milestones":["x"]}')).toMatchObject({ kind: "app" });

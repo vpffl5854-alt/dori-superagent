@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { macGoal, nextTier, parseAct, prompt, wantsSonnet } from "../src/mac-brain.ts";
-import { goalKey } from "../src/mac-do.ts";
+import { goalKey } from "../src/mac-learn.ts";
 import type { MacTask } from "../src/mac.ts";
 import type { Engine, Reply } from "../src/mac-engine.ts";
 import { type GoalDeps, runGoal } from "../src/mac-goal.ts";

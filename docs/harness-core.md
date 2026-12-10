@@ -15,7 +15,8 @@
       ├ mac-quick.ts       빠른 명령(화면·볼륨·앱 열기): 모델 없이
       └ doGoal
           ├ mac-goal.ts runGoal       ← 머리
-          │   ├ learned.json   같은 말(goalKey)이 전에 성공했으면 그 순서대로(runTask), 관문보다 먼저, 모델 없이
+          │   ├ learned.json   같은 말+되물은 값(learnedKey)이 전에 성공했으면 그 순서대로(runTask), 관문보다 먼저, 모델 없이;
+          │   │                 값이 빠진 말은 키가 달라 재생 안 됨 → 관문이 되묻고, 답을 넣은 말만 재생
           │   ├ 관문(mac-intent.ts: planPrompt → parsePlan): 할 수 있나 + 이정표 2~6개; missing 이 있으면 여기서 멈춤
           ├ 턴 반복(MAX_TURNS 25): prompt → think → parseDecision → doAct / doWeb
           │    실패 수로 딥식 → 소넷(nextTier, DEEPSEEK_FAILS 2, SONNET_FAILS 3)

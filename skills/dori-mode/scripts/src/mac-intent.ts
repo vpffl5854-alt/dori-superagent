@@ -24,13 +24,22 @@ export type Intent = {
   readonly milestones: readonly string[];
   readonly params: Readonly<Record<string, string>>;
   readonly missing: readonly Missing[];
+  /** The model answered: an old-shape answer or a model error is no plan, and does not pretend to be an app intent. */
+  readonly fromModel: boolean;
 };
 export type Plan = ({ readonly feasible: true } & Intent) | { readonly feasible: false; readonly reason: string };
 
 const MISSING_MAX = 5;
 const PARAMS_MAX = 12;
 /** An answer with no plan at all still lets the run go on, as before the intent existed: the head plans as it goes. */
-export const NO_INTENT: Intent = { kind: "app", risky: false, milestones: [], params: {}, missing: [] };
+export const NO_INTENT: Intent = {
+  kind: "app",
+  risky: false,
+  milestones: [],
+  params: {},
+  missing: [],
+  fromModel: false,
+};
 
 export const planPrompt = (goal: string, apps: readonly string[]): string =>
   [
@@ -91,6 +100,7 @@ export const parsePlan = (answer: string): Plan | undefined => {
     milestones: usable ? (ms as string[]).map((m) => m.trim()) : [],
     params: paramsOf(o["params"]),
     missing: missingOf(o["missing"]),
+    fromModel: true,
   };
 };
 

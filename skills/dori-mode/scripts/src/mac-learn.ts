@@ -8,6 +8,46 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import type { Turn } from "./mac-brain.ts";
 import type { Intent } from "./mac-intent.ts";
+import type { MacTask } from "./mac.ts";
+
+/** The same request in other spacing or punctuation is the same request. */
+export const goalKey = (goal: string): string =>
+  goal
+    .replace(/소넷으로|sonnet으로|sonnet/gi, "")
+    .replace(/[\s.,!?~]+/g, "")
+    .toLowerCase();
+
+/**
+ * The recipe key: the words plus, when the goal stopped for a value, the fields it lacked. A goal typed without one of
+ * them never matches a recipe, so it goes to the gate and is asked; the answer naming them is another key, replayed.
+ */
+export const learnedKey = (key: string, missing?: readonly string[]): string =>
+  [key, ...(missing ?? []).map((f) => f.toLowerCase()).sort()].filter(Boolean).join("|");
+
+/** The recipe for this goal: its plain key, or one that asked for fields the words now name (pair order kept). */
+export const learnedFor = (
+  all: Record<string, MacTask & { readonly missing?: readonly string[] }>,
+  goal: string,
+): MacTask | undefined => {
+  const bare = goalKey(goal);
+  if (all[bare]) return all[bare];
+  const noSpace = goal.toLowerCase().replace(/[\s.,!?~]+/g, "");
+  for (const [k, t] of Object.entries(all)) {
+    const [words, ...fields] = k.split("|");
+    const word = fields.length ? goalKey(words ?? "") : words;
+    const named =
+      !!t.missing?.length &&
+      !!words &&
+      k.includes(
+        `|${t.missing
+          .map((f) => f.toLowerCase())
+          .sort()
+          .join("|")}`,
+      );
+    if (word && noSpace !== word && noSpace.startsWith(word) && named) return t;
+  }
+  return undefined;
+};
 
 export type HistoryEntry = {
   readonly at: string;

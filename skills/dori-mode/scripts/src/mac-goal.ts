@@ -64,6 +64,8 @@ export type GoalResult = {
   readonly recipe?: MacTask;
   /** A recipe played with no model (the gate said the goal lacks nothing). */
   readonly played?: { readonly recipe: MacTask; readonly result: ReplayResult };
+  /** The gate's ask when the goal stopped for a value (`intent.missing`); the recipe key keeps it, so a re-ask replays. */
+  readonly missing?: Intent["missing"];
   readonly before?: Uint8Array<ArrayBuffer>;
   readonly after?: Uint8Array<ArrayBuffer>;
 };
@@ -103,7 +105,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
   const snapshotOf = async (id: string): Promise<string> =>
     ((await e.call("ax.snapshot", { target: id, opts: { all: true, maxNodes: 3000 } })).result as { text?: string })
       ?.text ?? "";
-  const finish = async (ok: boolean, text: string, held = false): Promise<GoalResult> => {
+  const finish = async (ok: boolean, text: string, held = false, missing?: Intent["missing"]): Promise<GoalResult> => {
     if (ok && missed && d.learnTip) await d.learnTip(missed, history).catch(() => undefined);
     const w = app ? findWindow(await windows(), app, title) : undefined;
     const after = d.photos && w ? await photo(e, w.id) : undefined;
@@ -120,6 +122,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
       held,
       ...(plan.length ? { plan } : {}),
       ...(intent ? { intent } : {}),
+      ...(missing ? { missing } : {}),
       ...(recipe ? { recipe } : {}),
       ...(before ? { before } : {}),
       ...(after ? { after } : {}),
@@ -141,7 +144,8 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
   };
 
   // A learned recipe runs with no model at all, as before the gate: the same words never spend a model call, and a
-  // DeepSeek hiccup cannot turn a known replay into a head run. A failed replay falls through to the gate and the head.
+  // DeepSeek hiccup cannot turn a known replay into a head run. The lookup (mac-do.ts learnedKey) already leaves out a
+  // goal that lacks a value the gate asked for, so this never skips the ask. A failed replay falls through to the gate.
   const played = recipe && d.replay ? await d.replay(recipe) : undefined;
   if (played?.ok && recipe)
     return { ...(await finish(true, "")), history: played.history, tiers: [], played: { recipe, result: played } };
@@ -152,7 +156,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
   if ("stop" in gate) return finish(false, gate.stop);
   intent = gate.intent;
   plan = intent.milestones;
-  if (intent.missing.length) return finish(false, askText(intent.missing));
+  if (intent.missing.length) return finish(false, askText(intent.missing), false, intent.missing);
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     if (d.stopped()) return finish(false, '도리방 "멈춰"로 멈췄어요');
     let wins = await windows();

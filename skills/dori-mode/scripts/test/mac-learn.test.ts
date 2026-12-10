@@ -76,6 +76,7 @@ test("an ask for a missing value is told apart by the gate's missing, not by the
         risky: false,
         milestones: ["보냈다"],
         params: {},
+        fromModel: false,
         missing: [{ field: "who", ask: "누구에게 보낼까요?" }],
       },
     }),
@@ -84,7 +85,10 @@ test("an ask for a missing value is told apart by the gate's missing, not by the
   appendHistory(d, entry({ text: `창이 안 보임. ${ask}` }));
   appendHistory(
     d,
-    entry({ text: "엔진 답 이상", intent: { kind: "app", risky: false, milestones: [], params: {}, missing: [] } }),
+    entry({
+      text: "엔진 답 이상",
+      intent: { kind: "app", risky: false, milestones: [], params: {}, fromModel: false, missing: [] },
+    }),
   );
   expect(
     readHistory(d, Date.now() - 60_000)
