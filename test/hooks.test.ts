@@ -175,10 +175,14 @@ describe("reviewCommand and DORI_PROMPTS_DIR", () => {
     } finally {
       log.mockRestore();
     }
-    // `{{dori}}` resolves to the bare command name, so the lead is told to run `dori start` and never a command that does
-    // not exist; the home stays out of the file and reaches the pane as DORI_HOME (2026-12-10 lead).
-    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe("custom lead.md via dori");
-    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe("custom duty.md via dori");
+    // `{{dori}}` resolves to a $HOME-relative command: this Mac has no `dori` on PATH, and the owner's absolute home
+    // path must never reach a committed prompt (2026-12-10 lead).
+    const lead = readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8");
+    expect(lead).toBe("custom lead.md via $HOME/.dori-superagent/bin/dori");
+    expect(lead).not.toContain("/Users/");
+    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe(
+      "custom duty.md via $HOME/.dori-superagent/bin/dori",
+    );
     expect(w.calls.length).toBeGreaterThan(0);
   });
 });
