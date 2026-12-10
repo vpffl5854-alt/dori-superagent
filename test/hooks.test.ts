@@ -175,9 +175,14 @@ describe("reviewCommand and DORI_PROMPTS_DIR", () => {
     } finally {
       log.mockRestore();
     }
-    // The on-disk prompt keeps `{{dori}}`: delivery fills in the harness the lead is actually running (2026-12-10).
-    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe("custom lead.md via {{dori}}");
-    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe("custom duty.md via {{dori}}");
+    // The on-disk prompt bakes the bare command name, so `dori start` resolves wherever the lead runs from, and the
+    // home is stated as one environment line instead (2026-12-10 lead).
+    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe(
+      `이 홈은 DORI_HOME=${d.store.root} 이다. \`dori\` 명령은 이 홈을 쓴다.\n\ncustom lead.md via dori`,
+    );
+    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe(
+      `이 홈은 DORI_HOME=${d.store.root} 이다. \`dori\` 명령은 이 홈을 쓴다.\n\ncustom duty.md via dori`,
+    );
     expect(w.calls.length).toBeGreaterThan(0);
   });
 });

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
-import { bakedVars, prompt, type Deps } from "./harness.ts";
+import { renderPromptFile } from "./cli-up.ts";
+import { prompt, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { askCheckpoint, capture, type MigrateOpts, type Subject } from "./migrate-capture.ts";
 import { swapAgent, swapLoop } from "./migrate-swap.ts";
@@ -59,7 +60,7 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
     kind: "role",
     from,
     cwd: process.cwd(),
-    brief: () => prompt(name, bakedVars(d)),
+    brief: () => renderPromptFile(d, name),
     logTail: [],
     spec: (group) => ({
       name: role === "lead" ? "dori" : "duty",
