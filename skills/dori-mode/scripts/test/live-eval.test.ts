@@ -170,14 +170,6 @@ test("the deploy gate leaves out 디코도리 until its bot path posts the finis
   expect(Object.keys(DEPLOY_SCENARIOS)).toEqual(["도리톡", "도리 손", "맥손 머리"]);
 });
 
-test("맥손 머리: an ask turn (repeat: failed, answer: skipped) is a skip for the deploy gate, not a failure", async () => {
-  const said = "맥 작업 되묻기: 이거 맥 ====\n이 일을 하려면 더 알려 주세요:\n1. 누구에게 보낼까요?";
-  const ask = (answer: string) => fakeDeps(() => ({}), { macJob: async () => answer }).deps;
-  expect((await macHead(ask(said), SETTINGS)).status).toBe("skip");
-  const failed = "맥 작업 실패: 이거 맥 ====\n창이 안 보여요";
-  expect((await macHead(ask(failed), SETTINGS)).status).toBe("fail");
-});
-
 test("맥손 머리: an answer guessed without opening the site fails; the Korean name counts as the answer", async () => {
   const ask = (answer: string) => fakeDeps(() => ({}), { macJob: async () => answer }).deps;
   expect((await macHead(ask("맥 작업 끝: 목표\nGeekNews\n모델: x"), SETTINGS)).detail).toContain("열지 않고");

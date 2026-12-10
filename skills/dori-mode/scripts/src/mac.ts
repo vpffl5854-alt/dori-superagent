@@ -22,8 +22,7 @@ type SmsHold = Readonly<{ since: number; from: string; ref: string }>;
 /** Words on a control whose press cannot be taken back. "지우기" (clear) is not one: it only clears a field. */
 export const DANGER =
   /결제|구매|주문|송금|이체|삭제|휴지통|보내기|전송|게시|공유|업로드|탈퇴|해지|\b(pay|buy|purchase|order|delete|remove|trash|send|post|publish|submit|share|upload)\b/i;
-/** Key chords that delete, quit or send: Return alone sends a chat message, so a recipe never presses one unasked. */
-/** Chords that delete, quit or send (a recipe never presses these unasked). */
+/** Key chords that delete, quit or send: Return alone sends a chat message in most chat apps. */
 const DANGER_KEYS = /^(cmd\+(q|delete|backspace|return|enter)|cmd\+shift\+(delete|backspace)|return|enter)$/i;
 
 /**

@@ -1,6 +1,6 @@
-/** What 맥손 keeps between tasks. The history of every spoken task (`history.jsonl`) is what the nightly fixer reads
- * for failures; it carries the gate's intent so the fixer reads a structured fact, not a phrase in the reply text.
- * The tips (`tips.json`) are per app: when a task failed on one way and then got done another way, the
+/**
+ * What 맥손 keeps between tasks. The history of every spoken task (`history.jsonl`) is what the nightly fixer reads
+ * for failures. The tips (`tips.json`) are per app: when a task failed on one way and then got done another way, the
  * model writes one line about the way that worked, and every later question about that app carries it, so the next
  * task starts with the way that works (the Discord Quick Switcher, a URL opened rather than typed).
  */
@@ -8,17 +8,6 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import type { Turn } from "./mac-brain.ts";
 import type { Intent } from "./mac-intent.ts";
-import type { MacTask } from "./mac.ts";
-
-/** The same request in other spacing or punctuation is the same request (base behaviour). */
-export const goalKey = (goal: string): string =>
-  goal
-    .replace(/소넷으로|sonnet으로|sonnet/gi, "")
-    .replace(/[\s.,!?~]+/g, "")
-    .toLowerCase();
-
-/** The recipe for these exact words, or nothing: a different sentence always goes to the gate. */
-export const learnedFor = (all: Record<string, MacTask>, goal: string): MacTask | undefined => all[goalKey(goal)];
 
 export type HistoryEntry = {
   readonly at: string;

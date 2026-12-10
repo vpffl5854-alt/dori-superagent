@@ -64,39 +64,6 @@ test("the history is read back from a time on; only real failures are for the fi
   expect(recent.filter(fixableFailure).map((e) => e.text)).toEqual(["창이 안 보임"]);
 });
 
-test("an ask for a missing value is told apart by the gate's missing, not by the words of the reply", () => {
-  const d = dir();
-  const ask = "이 일을 하려면 더 알려 주세요:\n1. 누구에게 보낼까요?";
-  appendHistory(
-    d,
-    entry({
-      text: ask,
-      intent: {
-        kind: "app",
-        risky: false,
-        milestones: ["보냈다"],
-        params: {},
-        fromModel: false,
-        missing: [{ field: "who", ask: "누구에게 보낼까요?" }],
-      },
-    }),
-  );
-  // The same words in a failure that is not an ask change nothing: the entry carries no missing, so it is fixed.
-  appendHistory(d, entry({ text: `창이 안 보임. ${ask}` }));
-  appendHistory(
-    d,
-    entry({
-      text: "엔진 답 이상",
-      intent: { kind: "app", risky: false, milestones: [], params: {}, fromModel: false, missing: [] },
-    }),
-  );
-  expect(
-    readHistory(d, Date.now() - 60_000)
-      .filter(fixableFailure)
-      .map((e) => e.text),
-  ).toEqual([`창이 안 보임. ${ask}`, "엔진 답 이상"]);
-});
-
 test("the question carries what was learned in the app", () => {
   const p = prompt("g", ["Safari"], "Safari", "", "", [], [], [], ["open pages with url, never the address bar"]);
   expect(p).toContain("Learned before in this app: open pages with url, never the address bar");

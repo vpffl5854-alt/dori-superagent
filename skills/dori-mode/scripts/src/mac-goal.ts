@@ -23,10 +23,7 @@ import type { Thought } from "./mac-think.ts";
 import { askCaptcha, type TabSeen, tabPage } from "./mac-captcha.ts";
 import { doWeb, NO_PAGE, type WebDeps, type WebResult, webCtx, webTurn, webView } from "./mac-web.ts";
 import { askText, type Intent, resolveIntent } from "./mac-intent.ts";
-import { forgetGone, waitSheet } from "./mac-password-wait.ts";
 
-/** A learned task (mac-do.ts learned.json): every step is replayed by name, menu or key in one app. */
-export type Replay = (recipe: MacTask) => Promise<ReplayResult>;
 export type GoalDeps = RunOpts &
   WebDeps & {
     readonly think: (tier: Tier, prompt: string) => Promise<Thought>;
@@ -42,15 +39,7 @@ export type GoalDeps = RunOpts &
     /** The tips learned for an app, and how one is learned after a task that failed one way and worked another. */
     readonly tips?: (app: string) => readonly string[];
     readonly learnTip?: (app: string, turns: readonly Turn[]) => Promise<void>;
-    /** The recipe learned for this goal, if any; played with no model once the gate says the goal lacks nothing. */
-    readonly replay?: Replay;
   };
-
-export type ReplayResult = Pick<GoalResult, "ok" | "history" | "before" | "after"> & {
-  readonly shown: readonly string[];
-  /** A step that needs the owner's 진행 (already submitted): the run stops there and reports 승인 대기. */
-  readonly heldFor?: string;
-};
 
 export type GoalResult = {
   readonly ok: boolean;
@@ -63,14 +52,11 @@ export type GoalResult = {
   readonly intent?: Intent;
   /** When every step that worked can be replayed by name, menu or key in one app: worth keeping as a recipe. */
   readonly recipe?: MacTask;
-  /** A recipe played with no model, before the gate (a failed replay falls through to gate and head). */
-  readonly played?: { readonly recipe: MacTask; readonly result: ReplayResult };
   readonly before?: Uint8Array<ArrayBuffer>;
   readonly after?: Uint8Array<ArrayBuffer>;
 };
 
-/** `recipe`: a task the same words did before; run with no model once the gate says the goal lacks nothing. */
-export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: MacTask): Promise<GoalResult> => {
+export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<GoalResult> => {
   let tier: Tier = wantsSonnet(goal) ? "sonnet" : "deepseek";
   const tiers: Tier[] = [tier];
   const history: Turn[] = [];
@@ -96,9 +82,11 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
   /** Whether a page of the task's tab was ever read: an answer about a website needs one (see NO_PAGE). */
   let pageRead = false;
   let before: Uint8Array<ArrayBuffer> | undefined;
-  const wait = d.waitPassword;
-  const sheets = { acted: false, stale: new Set<string>(), noted: new Set<string>() };
-  const shown = (where: string) => (where.endsWith("Agent") ? "맥 암호 창" : `${where} 암호 창`);
+  /** Whether this run has done anything but look yet: only then can a password sheet on screen be its own. */
+  let acted = false;
+  /** Password windows and app-window sheets seen before this run acted: left up by an earlier request (2026-12-03). */
+  const stale = new Set<string>();
+  const notedStale = new Set<string>();
   const menus = new Map<string, string>();
   const windows = async (): Promise<Win[]> => ((await e.call("windows")).result as Win[] | undefined) ?? [];
   const snapshotOf = async (id: string): Promise<string> =>
@@ -141,33 +129,35 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
     return "switched";
   };
 
-  // A learned recipe runs first with no model, each step judged by doAct; a held step ends here as "승인 대기".
-  const played = recipe && d.replay ? await d.replay(recipe) : undefined;
-  if (played?.heldFor && recipe)
-    return {
-      ...(await finish(false, played.heldFor, true)),
-      history: played.history,
-      tiers: [],
-      played: { recipe, result: played },
-    };
-  if (played?.ok && recipe)
-    return { ...(await finish(true, "")), history: played.history, tiers: [], played: { recipe, result: played } };
-  // The gate (mac-intent.ts): "not feasible" is asked of Sonnet once more; Sonnet's no ends it untouched.
+  // The gate: a "not feasible" from DeepSeek is asked of Sonnet once more; Sonnet's no ends the task untouched.
+  // It lives in mac-intent.ts now: the typed intent, or the request ends untouched, or it asks for what the goal lacks.
   const apps = async () => [...new Set((await windows()).map((w) => w.app))];
   const gate = await resolveIntent(goal, { think: d.think, tier: () => tier, toSonnet, apps, history });
   if ("stop" in gate) return finish(false, gate.stop);
   intent = gate.intent;
   plan = intent.milestones;
   if (intent.missing.length) return finish(false, askText(intent.missing));
+
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     if (d.stopped()) return finish(false, '도리방 "멈춰"로 멈췄어요');
     let wins = await windows();
-    const lock = wins.find((x) => isPasswordApp(x.app));
     // The owner types the password (screen sharing from the phone); the task goes on once the sheet is gone.
+    // A sheet that was already up before this run acted was left by an earlier request: it is not this task's to wait
+    // on, and waiting on it (a minute, then Escape) lost a read-only check overnight (2026-12-03).
+    const lock = wins.find((x) => isPasswordApp(x.app));
     if (lock) {
-      const a = await waitSheet(sheets, lock.id, shown(lock.app), history, wait && (() => wait(lock.app)));
-      if (!a.closed) return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
-      if (a.wait) wins = await windows();
+      if (!acted) stale.add(lock.id);
+      if (stale.has(lock.id)) {
+        if (!notedStale.has(lock.id)) {
+          notedStale.add(lock.id);
+          history.push({ act: "맥 암호 창", result: "이전 요청에서 뜬 창이라 이번 일은 기다리지 않았어요" });
+        }
+      } else {
+        if (!d.waitPassword || !(await d.waitPassword(lock.app)))
+          return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
+        history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
+        wins = await windows();
+      }
     }
     const w = app ? findWindow(wins, app, title) : undefined;
     const titles = w ? wins.filter((x) => x.app === w.app && x.title.trim()).map((x) => x.title) : [];
@@ -175,11 +165,23 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
     let snapshot = w ? await snapshotOf(w.id) : "";
     // A password sheet inside the app's own window waits for the owner the same way (지브 2026-12-03).
     if (w && sheetPassword(snapshot)) {
-      const a = await waitSheet(sheets, w.id, shown(w.app), history, wait && (() => wait(w.app, w.id)));
-      if (!a.closed) return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
-      if (a.wait) snapshot = await snapshotOf(w.id);
+      if (!acted) stale.add(w.id);
+      if (!stale.has(w.id)) {
+        if (!d.waitPassword || !(await d.waitPassword(w.app, w.id)))
+          return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
+        history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
+        snapshot = await snapshotOf(w.id);
+      } else if (!notedStale.has(w.id)) {
+        notedStale.add(w.id);
+        history.push({ act: "맥 암호 창", result: "이전 요청에서 뜬 창이라 이번 일은 기다리지 않았어요" });
+      }
     }
-    if (lock || w) forgetGone(sheets, [lock?.id ?? "", w?.id ?? ""], new Set(wins.map((x) => x.id)));
+    // A stale sheet that has gone is forgotten, so a window id the system reuses later is judged anew.
+    for (const id of [...stale])
+      if (id !== lock?.id && id !== w?.id && !wins.some((x) => x.id === id)) {
+        stale.delete(id);
+        notedStale.delete(id);
+      }
     if (w && !menus.has(w.app)) menus.set(w.app, await menuView(e, w.id).catch(() => ""));
     const seen: TabSeen = onWeb ? await tabPage(d.browser, tab, d.waitCaptcha, history) : {};
     if (seen.stop) return finish(false, seen.stop);
@@ -232,11 +234,9 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps, recipe?: Mac
       : await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
     if (web && r.tab !== undefined) tab = r.tab;
     onWeb = web && tab !== undefined;
+    if (act.do !== "look") acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
-    // The acted line above comes before this return on purpose: an action that ended the run (a hold, a stop with the
-    // owner in front) is still its own, so a sheet it raised is waited on next turn, not taken for an earlier request's.
     if (r.end) return finish(false, r.end.text, r.end.held);
-    if (act.do !== "look") sheets.acted = true;
     history.push({ act: actLine(act) + look, result: r.result });
     // Only what worked is learned: a failed step in the recipe would fail every replay.
     if (r.ok && r.step && !web) steps.push({ app: act.app, step: r.step });
