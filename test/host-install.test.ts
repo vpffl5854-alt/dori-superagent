@@ -23,8 +23,15 @@ const after = (roots: string[]) => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 };
 
-const run = (home: string, ...args: string[]) =>
-  Bun.spawnSync(["/bin/bash", script, ...args], { env: { ...process.env, HOME: home } });
+// The lane's own DORI_HOME/DORI_CONFIG must not leak in: the box home is what this test renders for.
+const boxEnv = (home: string): Record<string, string> => {
+  const env: Record<string, string> = Object.fromEntries(
+    Object.entries(process.env).filter(([k, v]) => v !== undefined && k !== "DORI_HOME" && k !== "DORI_CONFIG"),
+  ) as Record<string, string>;
+  env["HOME"] = home;
+  return env;
+};
+const run = (home: string, ...args: string[]) => Bun.spawnSync(["/bin/bash", script, ...args], { env: boxEnv(home) });
 
 const templateNames = (): string[] =>
   readdirSync(plists)
@@ -41,9 +48,44 @@ test("every template renders the machine's home in place of __HOME__ and stays a
     for (const name of written) {
       const text = readFileSync(join(b.out, name), "utf8");
       expect(text).not.toContain("__HOME__");
-      expect(text).toContain(b.home);
+      // The home every tool reads: DORI_HOME, else $HOME/.dori, not $HOME itself (#29 review, HIGH).
+      expect(text).toContain(join(b.home, ".dori"));
       if (Bun.which("plutil")) expect(Bun.spawnSync(["plutil", "-lint", join(b.out, name)]).exitCode).toBe(0);
     }
+  } finally {
+    after(roots);
+  }
+});
+
+test("--check names an uninstalled plist as missing, not as a pass", () => {
+  // A job launchd will never start is what --check exists to catch: no file is not "nothing is stale" (2026-12-10 review).
+  const b = box();
+  try {
+    expect(run(b.home).exitCode).toBe(0);
+    const absent = templateNames().at(0) ?? "";
+    rmSync(join(b.agents, absent));
+    const r = run(b.home, "--check");
+    expect([r.exitCode, r.stdout.toString().includes(`PLIST_MISSING ${absent}`)]).toEqual([1, true]);
+  } finally {
+    after(roots);
+  }
+});
+
+test("a failed write leaves every installed copy as it was, not half of them replaced", () => {
+  // The copies are staged beside TARGET and moved in only after all of them landed (2026-12-10 review).
+  const b = box();
+  const fake = join(b.home, "bin");
+  mkdirSync(fake, { recursive: true });
+  // A cp that always fails stands in for a full disk or a permission error.
+  writeFileSync(join(fake, "cp"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(fake, "cp"), 0o755);
+  try {
+    const before = readdirSync(b.agents).sort();
+    const r = Bun.spawnSync(["/bin/bash", script, ...[]], {
+      env: { ...boxEnv(b.home), PATH: `${fake}:${process.env["PATH"] ?? ""}` },
+    });
+    expect(r.exitCode).not.toBe(0);
+    expect(readdirSync(b.agents).sort()).toEqual(before);
   } finally {
     after(roots);
   }
@@ -72,7 +114,7 @@ test("a template that still holds the token after rendering is refused, never in
   chmodSync(join(fake, "sed"), 0o755);
   try {
     const r = Bun.spawnSync(["/bin/bash", script, "--dir", b.out], {
-      env: { ...process.env, HOME: b.home, PATH: `${fake}:${process.env["PATH"] ?? ""}` },
+      env: { ...boxEnv(b.home), PATH: `${fake}:${process.env["PATH"] ?? ""}` },
     });
     expect(r.exitCode).toBe(1);
     expect(r.stderr.toString()).toContain("still holds __HOME__ after rendering");
