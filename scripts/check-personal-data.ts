@@ -15,6 +15,9 @@
  * `PERSONAL_DATA <file>:<line> <rule>` line per hit — never the matched text, which is the secret — and exits 1, or
  * `PERSONAL_DATA_OK <n> files` and exits 0. `DORI_PERSONAL_HANDLES` (comma separated) adds exact handles to the
  * `handle` rule for an owner whose usernames carry no discriminator.
+ *
+ * The gate is shape-only by design: the owner name itself is never written here, so a reintroduced literal is caught
+ * by shape (`<name>_<4+ digits>`) or by `DORI_PERSONAL_HANDLES` in CI, never by a value baked into this file.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

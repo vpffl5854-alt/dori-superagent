@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 
 import { scanRepo, scanText } from "./check-personal-data.ts";
 
@@ -53,6 +55,15 @@ test("binary files and files over the size cap are left alone", () => {
   const files = ["scripts/check-personal-data.test.ts"];
   expect(scanRepo(root, files).files).toBe(1);
   expect(scanRepo(root, ["docs/architecture.png"]).files).toBe(0);
+  // The cap is a real branch, not just a comment: a 1 MiB + 1 file is skipped by size, NUL bytes by the binary test.
+  const big = join(mkdtempSync(join(tmpdir(), "dori-pii-big-")), "big.txt");
+  writeFileSync(big, Buffer.alloc(1024 * 1024 + 1, "a"));
+  try {
+    const scanned = scanRepo(dirname(big), [basename(big)]);
+    expect([scanned.files, scanned.findings]).toEqual([0, []]);
+  } finally {
+    rmSync(dirname(big), { recursive: true, force: true });
+  }
 });
 
 test("this repository is clean under the widened rules", () => {
