@@ -68,7 +68,9 @@ const snapshotOf = async (e: Engine, id: string): Promise<string> =>
     ?.text ?? "";
 
 /** The 🔐 waits this module started and has not seen end; kept so a second scan cannot offer a twin for one window. */
-const pending = new Set<Promise<void>>();
+const pending = new Set<Promise<unknown>>();
+/** Windows holding a live 🔐 wait, so the next scan cannot offer a twin for one sheet (2026-12-10 review). */
+const waiting = new Set<string>();
 
 /** New prompts on screen go to 도리방 once each. */
 export const scanConsent = async (
@@ -105,12 +107,20 @@ export const scanConsent = async (
       console.log(`MAC_CONSENT_PASSWORD ${id} ${w.app}`);
       sent++;
       if (isPasswordApp(w.app)) {
+        // One 🔐 per window, not per scan: the sheet's text grows after the first press (it may say the field is not
+        // selected), so a key made from that text would differ every ten seconds and offer a twin 🔐 each time, and each
+        // extra waiter presses Escape on the owner's own sheet when it times out (2026-12-10 review).
+        const windowKey = `password:${w.id}`;
+        // The claim follows the live wait: a scan that runs while the 🔐 is still up (the sheet's text grew after the first
+        // press, so its key changed) must not offer a twin, and the claim is released the moment that wait settles - a
+        // wait that already returned is a sheet the owner answered or dismissed, and the next scan may offer again.
+        if (waiting.has(windowKey)) continue;
+        waiting.add(windowKey);
         // The 🔐 wait runs to its own end (up to a minute) without holding the scan: 맥손's loop dequeues work every
-        // ten seconds, and a prompt on screen must not stall it (2026-12-10 review). `true` means the sheet is gone, so
-        // the record retires then; `false` means it is still up after its timeout, and the same record keeps the next
-        // scan from offering a twin 🔐 for that window.
-        const again = wait(w.app, w.id).then((answered) => {
-          if (answered) rmSync(macDir(config, "consent", `${id}.json`), { force: true });
+        // ten seconds, and a prompt on screen must not stall it. Only the claim is released when the wait settles: the
+        // record stays, because it is how the owner's decision comes back for that sheet.
+        const again = wait(w.app, w.id).finally(() => {
+          waiting.delete(windowKey);
         });
         pending.add(again);
         void again.finally(() => pending.delete(again));

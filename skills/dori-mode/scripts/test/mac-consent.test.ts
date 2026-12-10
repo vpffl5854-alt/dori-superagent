@@ -108,9 +108,18 @@ test("a password prompt gets the 🔐 path once, never an allow button", async (
   const screen = { text: SHEET, open: true, app: "SecurityAgent" };
   const { e, pressed } = engine(screen);
   const waited: string[] = [];
-  const wait = async (app: string, sheet: string) => (waited.push(`${app}:${sheet}`), false);
+  // A wait still running while the next scan comes round (the sheet's text grows after the first press, so its key
+  // changes every scan): the window stays claimed, and no twin 🔐 is offered (2026-12-10 review).
+  let settle: (answered: boolean) => void = () => {};
+  const wait = (app: string, sheet: string) => {
+    waited.push(`${app}:${sheet}`);
+    return new Promise<boolean>((resolve) => {
+      settle = resolve;
+    });
+  };
   expect(await scanConsent(e, c, wait)).toBe(1);
   expect(await scanConsent(e, c, wait)).toBe(0);
+  settle(false);
   expect(waited).toEqual(["SecurityAgent:569"]);
   const id = (readdirSync(macDir(c, "consent")).find((f) => f.endsWith(".json")) ?? "").replace(/\.json$/, "");
   expect(recordDecision(c, id, 0)).toBe(true);
