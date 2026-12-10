@@ -67,7 +67,9 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
       role,
       container: "tab",
       cwd: process.cwd(),
-      env: role === "lead" ? {} : { DORI_HOME: d.store.root },
+      // Every role, lead included, carries the home its prompt was rendered for: `dori` inside the pane otherwise falls
+      // back to ~/.dori and looks for receipts and roles in a home nothing writes (#29 review).
+      env: { DORI_HOME: d.store.root },
       ...(group === undefined ? {} : { group }),
     }),
     command: (brief) => `${d.agentCmd} --append-system-prompt ${shq(brief)}`,
