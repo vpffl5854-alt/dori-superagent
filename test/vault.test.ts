@@ -44,6 +44,11 @@ test("a value goes only on security -i's stdin, never on argv; the 2 KB key fits
   writeSecret(security, "multi", "line one\nline two");
   expect(stored["dori-multi"]).toBe("line one\nline two");
   expect(security.lines[2]).toContain(`-X ${Buffer.from("line one\nline two").toString("hex")}`);
+  // bash's double quotes still expand $var and a backtick, so a JSON-looking secret must come back exactly as it went in
+  // (2026-12-10 review).
+  const dollar = JSON.stringify({ a: "$HOME", b: "$PATH", c: "`id`" });
+  writeSecret(security, "dollar", dollar);
+  expect(stored["dori-dollar"]).toBe(dollar);
   expect(security.calls).toEqual([]);
   expect(hasSecret(security, "cheapllm-key")).toBe(true);
   expect(hasSecret(security, "nope")).toBe(false);

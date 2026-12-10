@@ -200,9 +200,10 @@ const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /**
  * `security -i` reads a line into a 4 KB buffer and runs whatever is past it as a new command (2026-12-07: a 2 KB key
- * as hex failed with `unknown command "5657..."`; measured 2026-12-08: a 4070-byte line stores, 8470 does not).
+ * as hex failed with `unknown command "5657..."`). The cut sits at 4096 bytes of line text: measured 2026-12-08, and
+ * test/vault-fake.ts models the same number. The guard below refuses at that byte count, so nothing it accepts is cut.
  */
-export const SECURITY_LINE_MAX = 4000;
+export const SECURITY_LINE_MAX = 4096;
 const PRINTABLE = /^[\x20-\x7e]*$/;
 
 /**
@@ -212,7 +213,7 @@ const PRINTABLE = /^[\x20-\x7e]*$/;
  */
 export const storeLine = (service: string, value: string): string => {
   const data = PRINTABLE.test(value)
-    ? `-w "${value.replace(/[\\"]/g, "\\$&")}"`
+    ? `-w "${value.replace(/[\\"$`]/g, "\\$&")}"`
     : `-X ${Buffer.from(value, "utf8").toString("hex")}`;
   return `add-generic-password -U -a ${ACCOUNT} -s ${service} -T ${SECURITY_BIN} ${data}\n`;
 };
@@ -225,8 +226,12 @@ export const writeSecret = (security: Security, name: string, value: string): vo
   const service = `${SERVICE_PREFIX}${name}`;
   const line = storeLine(service, value);
   // Too long for the line: refused rather than put on a command line, where any process of this user reads it (ps).
-  if (line.length > SECURITY_LINE_MAX)
-    throw new Error(`${service} is too long for security -i (${line.length} > ${SECURITY_LINE_MAX}), not stored`);
+  const bytes = Buffer.byteLength(line, "utf8");
+  if (bytes > SECURITY_LINE_MAX)
+    throw new Error(
+      `${service} is too long for security -i (${bytes} > ${SECURITY_LINE_MAX} bytes), not stored: a value this long has` +
+        ` to be deleted from the keychain (${service}) before migrate can finish`,
+    );
   const r = security.script(line);
   if (r.code !== 0) throw new Error(`security could not store ${service}: ${r.err.trim().slice(0, 160)}`);
 };
