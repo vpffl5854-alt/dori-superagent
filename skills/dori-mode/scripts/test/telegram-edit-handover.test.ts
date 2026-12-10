@@ -9,8 +9,12 @@
  *
  * The riskiest shape is a message and its edit in the same `getUpdates` batch: the edit arrives before the message has
  * been handed over, so no pending entry exists to recognise it by. It is still dropped, because the edit is gated on
- * `kind` before anything that touches the pending list; that test pins the gate, so moving it above the print or folding
- * the print into an async hand-over turns it red.
+ * `kind` before anything that touches the pending list; that test pins the gate, so letting the batch's edit through
+ * before the original is handed over (the gate moved, or a wait before the print) turns it red.
+ *
+ * Counting hand-overs would not see it: the pane's format says a hand-over arrives in, never which text it carries. The
+ * test's edit is a different thought, so the edit's text is not in the original's body — that is what a hand-over of the
+ * edit is caught by.
  */
 import { expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -122,19 +126,23 @@ test("a message and its edit in one batch hand over the original once and print 
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
     const delivered: string[] = [];
-    const { http } = recorder([original(703, 302, "빌드 다시 돌려봐"), edited(704, 302, "빌드 다시 돌려봐 (고침)")]);
+    const { http } = recorder([
+      original(703, 302, "빌드 다시 돌려봐"),
+      edited(704, 302, "빌드 다시 돌려봐 — node 22 말고 20 으로"),
+    ]);
     const lines = await printedLines(oneShot(stateDir, http, sessionLog, delivered));
 
-    // The original only: a second hand-over of the edit would ask the pane twice for one thought.
+    // The original only: a second hand-over of the edit would ask the pane twice for one thought. The edit is another
+    // thought, so its text in the body is that second hand-over, whatever the count says.
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toContain("빌드 다시 돌려봐");
-    expect(delivered[0]).not.toContain("고침");
+    expect(delivered[0]).not.toContain("node 22");
     // And the edit is not lost silently: it is the one place its text is recorded.
     const edits = lines.filter((l) => l.startsWith("INBOUND edit:"));
     expect(edits).toHaveLength(1);
     expect(edits[0]).toContain(`INBOUND edit:topic ${CHAT} ${TOPIC}`);
     expect(edits[0]).toContain("mid=302");
-    expect(edits[0]).toContain("고침");
+    expect(edits[0]).toContain("node 22 말고 20 으로");
   }));
 
 test("an edit of a message already answered is printed and never handed over", () =>
