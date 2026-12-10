@@ -1,6 +1,6 @@
 import type { Clock } from "../run.ts";
 import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
-import { recordSent, senderOf } from "./sent-log.ts";
+import { recordSent, sentLogPath, senderOf } from "./sent-log.ts";
 
 /** The Telegram methods that put a post in a chat; the others (edits, drafts, typing, topic upkeep) change a chat, not its record. */
 const POSTS = new Set([
@@ -29,20 +29,28 @@ export type InlineKeyboard = {
 };
 
 /** One line per post: the chat it went to, then the method and the body or caption it carried. */
-const recordPost = (method: string, params: Record<string, unknown>): void => {
+const recordPost = (logPath: string | undefined, method: string, params: Record<string, unknown>): void => {
   if (!POSTS.has(method)) return;
   const text = params["caption"] ?? params["text"] ?? "";
   const thread = params["message_thread_id"] === undefined ? "" : ` topic=${params["message_thread_id"]}`;
-  recordSent({ chat: String(params["chat_id"] ?? "-"), text: `${method}${thread} ${String(text)}`, where: senderOf() });
+  recordSent({ chat: String(params["chat_id"] ?? "-"), text: `${method}${thread} ${String(text)}`, where: senderOf() }, logPath);
 };
 
+/** Where a client records what it posted: its config's `logs/dorichat-sent.log` unless a caller says otherwise. */
+export type SentLogOptions = { readonly stateDir?: string; readonly logPath?: string };
+
 export class Telegram {
+  private readonly logPath: string | undefined;
+
   constructor(
     private readonly http: Http,
     private readonly clock: Clock,
     private readonly botToken: string,
     private readonly base = "https://api.telegram.org",
-  ) {}
+    sentLog: SentLogOptions = {},
+  ) {
+    this.logPath = sentLog.logPath ?? (sentLog.stateDir ? sentLogPath(sentLog.stateDir) : undefined);
+  }
 
   async call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
     const res = await withBackoff(
@@ -65,7 +73,7 @@ export class Telegram {
     };
     if (!body.ok)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, body.error_code ?? res.status);
-    recordPost(method, params);
+    recordPost(this.logPath, method, params);
     return body.result as T;
   }
 
@@ -168,7 +176,7 @@ export class Telegram {
     };
     if (!body.ok || !body.result)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, res.status);
-    recordPost(method, { ...fields, caption });
+    recordPost(this.logPath, method, { ...fields, caption });
     return body.result.message_id;
   }
 

@@ -1,2 +1,2 @@
 [test]
-preload = ["../../../test/vault-off-preload.ts", "./test/sent-log-preload.ts"]
+preload = ["../../../test/vault-off-preload.ts"]

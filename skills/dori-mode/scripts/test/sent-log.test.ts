@@ -1,9 +1,17 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { DoriConfig } from "../src/config.ts";
 import type { HttpResponse } from "../src/messenger/http.ts";
-import { logField, maskSecrets, recordSent, SENT_LOG_MAX_BYTES, sentLogPath } from "../src/messenger/sent-log.ts";
+import {
+  logField,
+  maskSecrets,
+  recordSent,
+  SENT_LOG_MAX_BYTES,
+  sentLogFor,
+  sentLogPath,
+} from "../src/messenger/sent-log.ts";
 import { Telegram } from "../src/messenger/telegram.ts";
 import { fakeClock, withState } from "./fakes.ts";
 
@@ -65,13 +73,68 @@ test("a file at 5 MB is moved to .1 before the new line, and the fresh file is 0
   }
 });
 
+test("a file at 5 MB that cannot be renamed keeps every line: the append is the fallback", () => {
+  const state = withState();
+  try {
+    const lock = join(state.dir, "locked");
+    mkdirSync(lock);
+    const path = join(lock, "dorichat-sent.log");
+    writeFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
+    // A directory where `.1` would go makes the rename fail, as a read-only or busy path would.
+    mkdirSync(`${path}.1`);
+    chmodSync(lock, 0o755);
+    recordSent({ chat: 1, text: "still appended" }, path);
+    const content = readFileSync(path, "utf8");
+    expect(content.startsWith("x".repeat(SENT_LOG_MAX_BYTES))).toBe(true);
+    expect(content.endsWith("\tstill appended\n")).toBe(true);
+  } finally {
+    state.done();
+  }
+});
+
+test("a rotation that already happened does not lose the line of the sender that follows it", () => {
+  const state = withState();
+  try {
+    const path = join(state.dir, "dorichat-sent.log");
+    writeFileSync(path, "x".repeat(SENT_LOG_MAX_BYTES));
+    recordSent({ chat: 1, text: "first" }, path);
+    recordSent({ chat: 1, text: "second" }, path);
+    recordSent({ chat: 1, text: "third" }, path);
+    expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(3);
+    expect(readFileSync(`${path}.1`, "utf8")).toHaveLength(SENT_LOG_MAX_BYTES);
+  } finally {
+    state.done();
+  }
+});
+
 test("a log that cannot be written does not fail the send it records", () => {
   const state = withState();
   try {
     const blockingFile = join(state.dir, "not-a-dir");
     writeFileSync(blockingFile, "");
     expect(() => recordSent({ chat: 1, text: "x" }, join(blockingFile, "dorichat-sent.log"))).not.toThrow();
+    expect(() => recordSent({ chat: 1, text: "x" }, undefined)).not.toThrow();
   } finally {
+    state.done();
+  }
+});
+
+test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever DORI_HOME is", () => {
+  const state = withState();
+  const home = process.env["DORI_HOME"];
+  const override = process.env["DORI_SENT_LOG"];
+  try {
+    process.env["DORI_HOME"] = join(state.dir, "home");
+    delete process.env["DORI_SENT_LOG"];
+    expect(sentLogPath("/x/.dori/state")).toBe("/x/.dori/logs/dorichat-sent.log");
+    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig).logPath).toBe("/x/.dori/logs/dorichat-sent.log");
+    process.env["DORI_SENT_LOG"] = "/tmp/override.log";
+    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig).logPath).toBe("/tmp/override.log");
+  } finally {
+    if (home === undefined) delete process.env["DORI_HOME"];
+    else process.env["DORI_HOME"] = home;
+    if (override === undefined) delete process.env["DORI_SENT_LOG"];
+    else process.env["DORI_SENT_LOG"] = override;
     state.done();
   }
 });
@@ -80,8 +143,8 @@ test("every post through Telegram lands in the log, and edits, drafts and typing
   const state = withState();
   const previous = process.env["DORI_SENT_LOG"];
   try {
-    const path = join(state.dir, "dorichat-sent.log");
-    process.env["DORI_SENT_LOG"] = path;
+    delete process.env["DORI_SENT_LOG"];
+    const stateDir = join(state.dir, "state");
     const tg = new Telegram(
       async (req) => {
         const method = req.url.split("/").pop() ?? "";
@@ -89,13 +152,15 @@ test("every post through Telegram lands in the log, and edits, drafts and typing
       },
       fakeClock(0),
       "t",
+      undefined,
+      sentLogFor({ stateDir } as DoriConfig),
     );
     await tg.send({ chatId: 42, threadId: 9 }, "alert: 맥손 serve", true);
     await tg.edit({ chatId: 42 }, 7, "edited body");
     await tg.draft({ chatId: 42 }, 1, "draft body");
     await tg.typing({ chatId: 42 });
     await tg.sendPhoto({ chatId: 43 }, new Uint8Array([1, 2, 3]), "a.png", "photo caption");
-    const lines = readFileSync(path, "utf8").trim().split("\n");
+    const lines = readFileSync(sentLogPath(stateDir), "utf8").trim().split("\n");
     expect(lines).toHaveLength(2);
     expect(fields(lines[0] ?? "").slice(1, 3)).toEqual(["42", expect.stringContaining("sent-log.test.ts")]);
     expect(fields(lines[0] ?? "")[3]).toBe("sendMessage topic=9 alert: 맥손 serve");
@@ -112,8 +177,11 @@ test("every post through Telegram lands in the log, and edits, drafts and typing
   }
 });
 
-test("the default path is $DORI_HOME/logs/dorichat-sent.log and an explicit DORI_SENT_LOG wins", () => {
-  expect(sentLogPath({ DORI_HOME: "/h" }, "/home/me")).toBe("/h/logs/dorichat-sent.log");
-  expect(sentLogPath({}, "/home/me")).toBe("/home/me/.dori-superagent/logs/dorichat-sent.log");
-  expect(sentLogPath({ DORI_HOME: "/h", DORI_SENT_LOG: "/x.log" }, "/home/me")).toBe("/x.log");
+test("a Telegram client without a state dir writes no log at all", async () => {
+  const tg = new Telegram(
+    async () => ok({ message_id: 7 }),
+    fakeClock(0),
+    "t",
+  );
+  await expect(tg.send({ chatId: 1 }, "nothing to sweep")).resolves.toBe(7);
 });

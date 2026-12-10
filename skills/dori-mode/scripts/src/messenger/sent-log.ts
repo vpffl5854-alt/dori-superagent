@@ -5,17 +5,24 @@
  *
  * The record outlives no message: the line is written after the send succeeded, and nothing here may throw into the
  * caller. Token-shaped values are masked, the file is 0600, and at 5 MB it becomes `.1`.
+ *
+ * The path comes from the caller's config (`dirname(stateDir)/logs`, the folder every other dori log uses), never from
+ * `DORI_HOME`: lanes can run under different homes but share one state dir, and only the state dir decides where
+ * `logs/` is. `DORI_SENT_LOG` stays as the one override, for a test run to keep its synthetic chats out of the record.
  */
-import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const SENT_LOG_MAX_BYTES = 5 * 1024 * 1024;
 export const SENT_LOG_TEXT_MAX = 2000;
 
-/** `$DORI_HOME/logs/dorichat-sent.log`, resolved absolute so every sender appends to the same file. */
-export const sentLogPath = (env: NodeJS.ProcessEnv = process.env, home = homedir()): string =>
-  env["DORI_SENT_LOG"] ?? join(env["DORI_HOME"] ?? join(home, ".dori-superagent"), "logs", "dorichat-sent.log");
+/** `dirname(stateDir)/logs/dorichat-sent.log`, next to `slack-inbound.log` and the other dori logs. */
+export const sentLogPath = (stateDir: string): string => join(stateDir, "..", "logs", "dorichat-sent.log");
+
+/** What every Telegram client built from this config records into; `DORI_SENT_LOG` only redirects a test run. */
+export const sentLogFor = (config: { readonly stateDir: string }): { readonly logPath: string } => ({
+  logPath: process.env["DORI_SENT_LOG"] ?? sentLogPath(config.stateDir),
+});
 
 const MASK = "«가림»";
 const BOT_TOKEN = /\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g;
@@ -48,14 +55,37 @@ export const senderOf = (stack: string | undefined = new Error().stack): string 
 };
 
 /**
+ * Moves a full file to `.1` and leaves a fresh 0600 file in its place. All or nothing: when the rename or the rewrite
+ * fails, the full file is put back and the caller keeps appending to it. Two senders that both saw the same full file
+ * find `path` gone after the first rotation and skip their own — the second only appends.
+ */
+const rotate = (path: string): void => {
+  try {
+    renameSync(path, `${path}.1`);
+  } catch {
+    return;
+  }
+  try {
+    writeFileSync(path, "", { mode: 0o600, flag: "wx" });
+  } catch {
+    if (existsSync(path)) return;
+    try {
+      renameSync(`${path}.1`, path);
+    } catch {}
+  }
+};
+
+/**
  * Appends one line per send (one per part of a split answer). The rotation keeps the previous file as `.1` so a
- * reader never has to care about sizes; both stay 0600.
+ * reader never has to care about sizes; both stay 0600. `path` is `undefined` when the caller has no state dir, and
+ * then nothing is written.
  */
 export const recordSent = (
   input: { readonly chat: number | string; readonly text: string; readonly where?: string },
-  path = sentLogPath(),
+  path: string | undefined,
   now = new Date(),
 ): void => {
+  if (!path) return;
   try {
     const line = [
       now.toISOString(),
@@ -64,10 +94,7 @@ export const recordSent = (
       logField(input.text, SENT_LOG_TEXT_MAX),
     ].join("\t");
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) >= SENT_LOG_MAX_BYTES) {
-      renameSync(path, `${path}.1`);
-      writeFileSync(path, "", { mode: 0o600 });
-    }
+    if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) >= SENT_LOG_MAX_BYTES) rotate(path);
     appendFileSync(path, `${line}\n`, { encoding: "utf8", mode: 0o600 });
     chmodSync(path, 0o600);
   } catch {

@@ -14,6 +14,7 @@ import { forPane } from "./messenger/channel.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
 import { keyOf, startReplyLoop } from "./messenger/reply-loop.ts";
 import { note, pendingPath, pruneDeadPending, readPending, readPendingStrict } from "./messenger/room-state.ts";
+import { sentLogFor } from "./messenger/sent-log.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { telegramChannel } from "./messenger/telegram-channel.ts";
 import { envInt, fileTgInboundStore, type TgInbound, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
@@ -109,6 +110,8 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
     deps.http ?? fetchHttp,
     clock,
     env["DORI_TELEGRAM_TOKEN"] ?? dieOf("DORI_TELEGRAM_TOKEN is not set"),
+    undefined,
+    sentLogFor(config),
   );
   const store = fileTgInboundStore(`${config.stateDir}/telegram-offset`);
   const rts = deps.rts ?? runtimesOf({ run: deps.run, clock, config });
