@@ -14,16 +14,16 @@
   └ mac-do.ts doAndReport
       ├ mac-quick.ts       빠른 명령(화면·볼륨·앱 열기): 모델 없이
       └ doGoal
-          ├ learned.json   같은 말(goalKey)이 전에 성공했으면 그 순서대로(runTask), 모델 없이
-          └ mac-goal.ts runGoal       ← 머리
-              ├ 관문: planPrompt → parsePlan (할 수 있나 + 이정표 2~6개)
-              ├ 턴 반복(MAX_TURNS 25): prompt → think → parseDecision → doAct / doWeb
-              │    실패 수로 딥식 → 소넷(nextTier, DEEPSEEK_FAILS 2, SONNET_FAILS 3)
-              ├ mac-acts.ts   앱 손(엔진 AX 누르기·메뉴·단축키·입력)
-              ├ mac-web.ts    사파리 손(도리 손 확장 ↔ browser-bridge.ts 127.0.0.1:47613)
-              ├ mac-login.ts  로그인 순간만 사파리 앞으로, 저장 암호 고르기
-              ├ mac-captcha.ts / mac-password.ts / mac-code.ts  캡차·맥 암호·인증번호는 지브에게
-              └ hold → mac-jobs.ts submit  위험 단계(결제·삭제·보내기·게시)는 도리방 [진행]/[버리기]
+          ├ mac-goal.ts runGoal       ← 머리
+          │   ├ 관문: planPrompt → parsePlan (할 수 있나 + 이정표 2~6개); missing 이 있으면 여기서 멈춤
+          │   └ learned.json   같은 말(goalKey)이 전에 성공했으면 그 순서대로(runTask), 관문이 되묻기 없이 넘긴 뒤에만, 모델 없이
+          ├ 턴 반복(MAX_TURNS 25): prompt → think → parseDecision → doAct / doWeb
+          │    실패 수로 딥식 → 소넷(nextTier, DEEPSEEK_FAILS 2, SONNET_FAILS 3)
+          ├ mac-acts.ts   앱 손(엔진 AX 누르기·메뉴·단축키·입력)
+          ├ mac-web.ts    사파리 손(도리 손 확장 ↔ browser-bridge.ts 127.0.0.1:47613)
+          ├ mac-login.ts  로그인 순간만 사파리 앞으로, 저장 암호 고르기
+          ├ mac-captcha.ts / mac-password.ts / mac-code.ts  캡차·맥 암호·인증번호는 지브에게
+          └ hold → mac-jobs.ts submit  위험 단계(결제·삭제·보내기·게시)는 도리방 [진행]/[버리기]
 mac-jobs.ts   큐(state/mac/queue), 승인 대기(pending), 멈춤 스위치(stop)
 mac-learn.ts  history.jsonl(밤 점검 재료), tips.json(앱마다 배운 요령 6개)
 cli-mac.ts    mac recipe save|run|list (recipes.json, 손으로 적은 순서)

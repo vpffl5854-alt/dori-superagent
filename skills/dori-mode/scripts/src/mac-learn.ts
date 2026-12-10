@@ -1,12 +1,13 @@
-/**
- * What 맥손 keeps between tasks. The history of every spoken task (`history.jsonl`) is what the nightly fixer reads
- * for failures. The tips (`tips.json`) are per app: when a task failed on one way and then got done another way, the
+/** What 맥손 keeps between tasks. The history of every spoken task (`history.jsonl`) is what the nightly fixer reads
+ * for failures; it carries the gate's intent so the fixer reads a structured fact, not a phrase in the reply text.
+ * The tips (`tips.json`) are per app: when a task failed on one way and then got done another way, the
  * model writes one line about the way that worked, and every later question about that app carries it, so the next
  * task starts with the way that works (the Discord Quick Switcher, a URL opened rather than typed).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Turn } from "./mac-brain.ts";
+import type { Intent } from "./mac-intent.ts";
 
 export type HistoryEntry = {
   readonly at: string;
@@ -16,6 +17,8 @@ export type HistoryEntry = {
   readonly held: boolean;
   readonly text: string;
   readonly turns: readonly Turn[];
+  /** The gate's intent, when it got that far; `intent.missing` set means the request stopped to ask the owner. */
+  readonly intent?: Intent;
 };
 
 export const appendHistory = (dir: string, e: HistoryEntry): void => {
@@ -48,7 +51,8 @@ export const fixableFailure = (e: HistoryEntry): boolean =>
   !e.held &&
   // A regression-check job (`dori eval`/`deploy`) is a probe of this Mac's state, not a task that went wrong.
   !e.goal.startsWith(EVAL_GOAL_MARK) &&
-  !/멈춰|쓰는 중|할 수 없는 일|잠겨 있거나|꺼져 있어요|내가 쓰지 않은 글|더 알려 주세요/.test(e.text);
+  !e.intent?.missing.length &&
+  !/멈춰|쓰는 중|할 수 없는 일|잠겨 있거나|꺼져 있어요|내가 쓰지 않은 글/.test(e.text);
 
 /** How the live check's 맥손 goals begin (live-eval-scenarios.ts), so the nightly fixer leaves them out. */
 export const EVAL_GOAL_MARK = "[회귀 시험]";

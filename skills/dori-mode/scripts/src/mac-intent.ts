@@ -97,6 +97,9 @@ export const askText = (missing: readonly Missing[]): string =>
     "이 일을 하려면 더 알려 주세요:",
     ...missing.map((m, i) => `${i + 1}. ${m.ask}`),
     '알려 줄 내용을 넣어 "맥 …"으로 다시 시켜 주세요. 아직 아무것도 건드리지 않았어요.',
+    // The same words would replay a recipe learned before, and a replay skips the gate: the owner is told so, and
+    // the replay itself says which values it never had (mac-do.ts goalReport).
+    "(배운 같은 말에는 되묻기 없이 그 순서를 그대로 다시 해요. 새 말로 여쭌 내용을 넣어 주세요.)",
   ].join("\n");
 
 export type Gate = { readonly intent: Intent } | { readonly stop: string };
@@ -115,6 +118,13 @@ export const resolveIntent = async (
   for (;;) {
     const thought = await g.think(g.tier(), planPrompt(goal, await g.apps()));
     const p = "text" in thought ? parsePlan(thought.text) : undefined;
+    // No usable answer (a model error or an empty answer) goes on as before, but the history says so: a failure
+    // further on is not blamed on the head alone.
+    if ("text" in thought ? !p : true)
+      g.history.push({
+        act: "관문 답 없음",
+        result: "text" in thought ? "JSON 한 개로 답하지 않음" : thought.error,
+      });
     if (p?.feasible !== false) {
       const { feasible: _, ...intent } = p ?? { feasible: true, ...NO_INTENT };
       // A model that missed the danger a word of the goal names is overruled: the flag only ever goes up.
