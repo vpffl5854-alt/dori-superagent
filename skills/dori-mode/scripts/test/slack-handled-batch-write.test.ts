@@ -19,7 +19,7 @@ import { ThreadLedger } from "../src/messenger/thread-ledger.ts";
 import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
 
 const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
-const CWD = "/Users/jib/.dori-superagent";
+const CWD = "/Users/example/.dori-superagent";
 const LEAD = "t99";
 const CHANNEL = "C1";
 const OWNER = "U0OWNER01";

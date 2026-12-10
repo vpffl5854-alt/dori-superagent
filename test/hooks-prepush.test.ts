@@ -104,7 +104,7 @@ const push = (line: string, extra: Record<string, string> = {}) => run(stubPath(
 const bareRun = (line: string) => run(`${psStub(line)}:${fakeBun("")}:${shell}`).exitCode;
 
 test("a review launched through any dori entry point is blocked, and each message names its PR", () => {
-  const any = [review("bun ./bin/dori.js"), review("bun /Users/jib/dori-superagent/src/cli.ts"), review("dori")];
+  const any = [review("bun ./bin/dori.js"), review("bun /Users/example/dori-superagent/src/cli.ts"), review("dori")];
   const blocked = (line: string) => {
     const r = push(line);
     return [line, r.exitCode, r.stderr.toString().includes("#20")];
@@ -161,7 +161,7 @@ test("every way a review is launched is blocked, and each message names its PR",
     " 4242  00:03  bun run /r/src/cli.ts review o/dori-superagent#20",
     " 4242  00:03  bunx dori review o/dori-superagent#20",
     " 4242  00:03  timeout 600 dori review o/dori-superagent#20",
-    " 4242  00:03  bun /Users/jib/.bun/bin/dori review o/dori-superagent#20",
+    " 4242  00:03  bun /Users/example/.bun/bin/dori review o/dori-superagent#20",
     " 4242  00:03  bun /r/pr-9/jobs/#12/bin/dori.js review o/dori-superagent#20",
   ];
   // One run per line: a second Push for the same fact doubled what already crowded the 5 s default.
