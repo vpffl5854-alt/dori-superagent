@@ -1,14 +1,14 @@
 /** dori mac …: 슈퍼도리 컴퓨터 유즈 on OmO's desktop engine (see mac-jobs.ts for where a task runs). */
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 import { kstDay } from "./decisions.ts";
+import { dorichatBot } from "./dorichat-bot.ts";
 import { findWindow, type MacTask, parseSteps, SELFTEST, type Win } from "./mac.ts";
 import { enginePath, openEngine } from "./mac-engine.ts";
 import { applyConsent, scanConsent } from "./mac-consent.ts";
 import { doAndReport } from "./mac-do.ts";
-import { askPassword } from "./mac-password.ts";
-import { power, powerOk, sudoWith } from "./mac-power.ts";
+import { isPowerJob, type PowerJob, power, powerDeps, powerOk, powerSay } from "./mac-power.ts";
 import {
   decidePending,
   dequeue,
@@ -88,6 +88,15 @@ export const selftest = async (config: DoriConfig, withReport: boolean): Promise
 };
 
 /** The 맥손 tab: works the queue, and runs the self-test once a day. */
+/** A queued power-off in the 맥손 tab: only what did not go out is told (a real one takes the Mac down). */
+const reportPower = async (config: DoriConfig, job: PowerJob): Promise<void> => {
+  const out = await power(job.power, powerDeps(config));
+  console.log(`MAC_POWER_JOB ${job.id} ${out}`);
+  const say = powerSay(out);
+  const bot = job.send ? dorichatBot(config) : undefined;
+  if (say && bot?.cfg.chatId) await bot.tg.send({ chatId: bot.cfg.chatId }, say);
+};
+
 const serve = async (config: DoriConfig): Promise<never> => {
   if (!inHerdr()) die("mac serve runs in a Herdr terminal (the 맥손 tab)");
   console.log("MAC_SERVE_READY");
@@ -114,9 +123,11 @@ const serve = async (config: DoriConfig): Promise<never> => {
         // A marker while a job runs, so a deploy restarting this tab waits for it instead of killing it midway.
         writeFileSync(macDir(config, "working"), `${process.pid} ${job.id}`);
         try {
-          await ("goal" in job
-            ? doAndReport(config, job.id, job.goal, job.send, job.reply)
-            : runAndReport(config, job));
+          await (isPowerJob(job)
+            ? reportPower(config, job)
+            : "goal" in job
+              ? doAndReport(config, job.id, job.goal, job.send, job.reply)
+              : runAndReport(config, job));
         } finally {
           rmSync(macDir(config, "working"), { force: true });
         }
@@ -148,13 +159,12 @@ const mac: Command = async ({ positionals, opt, values, config }) => {
     });
   if (sub === "press") return printSubmitted(await submit(config, taskFrom(opt), send));
   if (sub === "power") {
-    const out = await power(a, {
-      run,
-      sudo: sudoWith,
-      askPassword: (why) => askPassword(config, why),
-      stopped: () => isStopped(config),
-      record: (line) => appendFileSync(macDir(config, "power.log"), `${line}\n`),
-    });
+    if (values["queue"] === true && ["sleep", "restart", "shutdown"].includes(a ?? "")) {
+      const id = newId();
+      enqueue(config, { id, goal: `mac power ${a}`, send, power: a } as PowerJob);
+      return void console.log(`MAC_QUEUED ${id} power ${a}`);
+    }
+    const out = await power(a, powerDeps(config));
     console.log(out);
     if (!powerOk(out)) process.exitCode = 1;
     return;

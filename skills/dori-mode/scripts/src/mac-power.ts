@@ -5,7 +5,11 @@
  * (2026-12-09 these "needed sudo" only because tccd was broken after the SecurityAgent kill; System Events is the
  * normal path.)
  */
-import type { Runner } from "./run.ts";
+import { appendFileSync } from "node:fs";
+import type { DoriConfig } from "./config.ts";
+import { isStopped, macDir } from "./mac-jobs.ts";
+import { askPassword } from "./mac-password-ask.ts";
+import { run, type Runner } from "./run.ts";
 
 export type PowerDeps = {
   readonly run: Runner;
@@ -21,7 +25,12 @@ const WORD = { restart: "재부팅", shutdown: "종료" } as const;
 
 export const power = async (action: string | undefined, d: PowerDeps): Promise<string> => {
   const out = await step(action, d);
-  if (!out.startsWith("usage")) d.record(`${new Date().toISOString()} ${out}`);
+  // A receipt that cannot be written (full disk) must not turn a power-off that went out into a failure.
+  if (!out.startsWith("usage")) {
+    try {
+      d.record(`${new Date().toISOString()} ${out}`);
+    } catch {}
+  }
   return out;
 };
 
@@ -47,7 +56,7 @@ const step = async (action: string | undefined, d: PowerDeps): Promise<string> =
   if (d.stopped()) return stopped;
   if (!pw) return `${tag}_NO_PASSWORD`;
   const r = await d.sudo(pw, argv);
-  return r.code === 0 ? `${tag}_NOW sudo` : `${tag}_SUDO_FAILED rc=${r.code} ${r.err.trim().slice(0, 120)}`;
+  return r.code === 0 ? `${tag}_NOW sudo` : `${tag}_SUDO_FAILED rc=${r.code}`; // sudo's own words stay out of the log
 };
 
 /** Only a power-off that went out exits 0; no password, sudo refused, 멈춰, a failure or usage exit 1 (#62 review). */
@@ -63,3 +72,28 @@ export const sudoWith = async (pw: string, argv: readonly string[]): Promise<{ c
   const [code, err] = await Promise.all([p.exited, new Response(p.stderr).text()]);
   return { code, err };
 };
+
+/** The real deps: 도리방's 🔐, `sudo -S`, the owner's 멈춰 and `<stateDir>/mac/power.log`. */
+export const powerDeps = (config: DoriConfig): PowerDeps => ({
+  run,
+  sudo: sudoWith,
+  askPassword: (why) => askPassword(config, why),
+  stopped: () => isStopped(config),
+  record: (line) => appendFileSync(macDir(config, "power.log"), `${line}\n`),
+});
+
+/**
+ * From 도리방 the lead queues the power-off for the 맥손 tab (`mac power X --queue`) and answers at once, so a 🔐 wait
+ * never holds the lead's turn (#62 review, 지브 2026-12-10). The job rides the plain job shape with `power` set.
+ */
+export type PowerJob = { readonly id: string; readonly goal: string; readonly send: boolean; readonly power: string };
+export const isPowerJob = (job: object): job is PowerJob => typeof (job as { power?: unknown }).power === "string";
+/** What 도리방 hears when the queued power-off did not go out (one that did takes the Mac down with it). */
+export const powerSay = (out: string): string | undefined =>
+  powerOk(out)
+    ? undefined
+    : /_STOPPED/.test(out)
+      ? "멈춰서 맥을 안 껐어요"
+      : /_NO_PASSWORD/.test(out)
+        ? "암호가 안 와서 맥을 안 껐어요"
+        : `맥을 못 껐어요 (${out.slice(0, 120)})`;

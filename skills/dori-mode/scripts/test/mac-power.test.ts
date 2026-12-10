@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type PowerDeps, power, powerOk } from "../src/mac-power.ts";
+import { isPowerJob, type PowerDeps, power, powerOk, powerSay } from "../src/mac-power.ts";
 
 const deps = (codes: Record<string, number>, pw?: string, stopAfter = Infinity) => {
   const calls: string[] = [];
@@ -100,5 +100,31 @@ describe("mac power", () => {
       "usage: dori-skill mac power sleep|restart|shutdown",
     ])
       expect(powerOk(bad)).toBe(false);
+  });
+
+  test("a receipt that cannot be written does not undo a power-off that went out", async () => {
+    const t = deps({});
+    const d = {
+      ...t.d,
+      record: () => {
+        throw new Error("disk full");
+      },
+    };
+    expect(await power("shutdown", d)).toBe("MAC_SHUTDOWN_NOW system-events");
+  });
+
+  test("sudo's own words stay out of the result line", async () => {
+    const t = deps({ "System Events": 1, "sudo -n": 1 }, "pw1");
+    const d = { ...t.d, sudo: async () => ({ code: 1, err: "Sorry, try again. pw-ish text" }) };
+    expect(await power("restart", d)).toBe("MAC_RESTART_SUDO_FAILED rc=1");
+  });
+
+  test("a queued job is told apart, and 도리방 hears only what did not go out", () => {
+    expect(isPowerJob({ id: "1", goal: "mac power shutdown", send: true, power: "shutdown" })).toBe(true);
+    expect(isPowerJob({ id: "1", goal: "계산기 열어", send: true })).toBe(false);
+    expect(powerSay("MAC_SHUTDOWN_NOW system-events")).toBeUndefined();
+    expect(powerSay("MAC_SHUTDOWN_STOPPED")).toBe("멈춰서 맥을 안 껐어요");
+    expect(powerSay("MAC_RESTART_NO_PASSWORD")).toBe("암호가 안 와서 맥을 안 껐어요");
+    expect(powerSay("MAC_SLEEP_FAILED rc=1")).toContain("못 껐어요");
   });
 });

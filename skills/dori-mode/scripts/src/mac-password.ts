@@ -66,7 +66,7 @@ export const parseSealed = (data: string | undefined): { id: string; c: string }
     return undefined;
   }
 };
-const inbox = (config: DoriConfig, id: string): string => {
+export const inbox = (config: DoriConfig, id: string): string => {
   mkdirSync(macDir(config, "password"), { recursive: true, mode: 0o700 });
   return macDir(config, "password", id);
 };
@@ -118,7 +118,7 @@ export const sheetAsks = (snapshot: string): string =>
     .map((m) => m[1])
     .slice(0, 2)
     .join(" ");
-type Tell = (text: string, markup?: unknown) => Promise<void>;
+export type Tell = (text: string, markup?: unknown) => Promise<void>;
 export const tellDorichat =
   (config: DoriConfig): Tell =>
   async (text, reply_markup) => {
@@ -128,7 +128,7 @@ export const tellDorichat =
   };
 
 /** One 🔐 request: its id, a nonce, and the button. The button hides after one use, so "try again" sends it again. */
-const request = async (config: DoriConfig) => {
+export const request = async (config: DoriConfig) => {
   const id = newId()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
@@ -214,37 +214,4 @@ export const waitPassword = async (
       : `${mins}분 안에 암호가 안 와서 맥 암호 창을 닫고(허용 안 함) 맥손이 멈췄어요`,
   );
   return false;
-};
-
-/**
- * A bare 🔐 request with no sheet (지브 2026-12-10), for a command that wants the password itself (`sudo shutdown`).
- * Same page and checks; the caller pipes the password straight into the command and drops it. undefined on timeout.
- */
-export const askPassword = async (
-  config: DoriConfig,
-  why: string,
-  say: Tell = tellDorichat(config),
-  ms = macConfig(config).powerPasswordWaitMs ?? 180_000,
-): Promise<string | undefined> => {
-  const { id, n, button } = await request(config);
-  console.log(`MAC_PASSWORD_ASK ${id}`);
-  await say(
-    `🔐 ${why}\n아래 [🔐 맥 암호 넣기]를 눌러 맥 암호를 넣어 주세요. 채팅에는 안 남아요(${Math.max(1, Math.round(ms / 60_000))}분 기다려요).`,
-    button,
-  );
-  for (const until = Date.now() + ms; Date.now() < until && !isStopped(config); ) {
-    await Bun.sleep(2_000);
-    const f = inbox(config, id);
-    if (!existsSync(f)) continue;
-    const sealed = readFileSync(f, "utf8");
-    rmSync(f, { force: true });
-    const got = await openSealed(config, sealed).catch(() => ({}) as { id?: string; n?: string; pw?: string });
-    if (got.id === id && got.n === n && got.pw) {
-      await say("암호를 받았어요", { remove_keyboard: true });
-      return got.pw;
-    }
-    console.log("MAC_PASSWORD_REFUSED not this request");
-  }
-  await say(isStopped(config) ? "멈춰서 그만뒀어요" : "암호가 안 와서 그만뒀어요", { remove_keyboard: true });
-  return undefined;
 };
