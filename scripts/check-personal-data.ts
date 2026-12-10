@@ -44,6 +44,8 @@ const PLACEHOLDER_HOMES = new Map<string, string>([
   ["x", "the shortest stand-in for a home or a CLI path: mac-tab and vault-guard fixtures"],
 ]);
 
+// No g flag on purpose: these are tested line by line, and a global regex keeps lastIndex between calls, so the
+// line after a match would start mid-line and miss a second credential (2026-12-10 review).
 const TOKENS: readonly RegExp[] = [
   /\b[0-9]{8,10}:[A-Za-z0-9_-]{30,}\b/, // telegram bot
   /\b[MN][A-Za-z0-9_-]{23,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}\b/, // discord bot
