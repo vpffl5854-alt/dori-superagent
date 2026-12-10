@@ -129,5 +129,12 @@ export const promptVars = (d: Deps): Record<string, string> => ({
   devinWorkdir: devinWorkdir(d.store.root),
 });
 
+/**
+ * The variables a prompt written to disk may bake in. Only devinWorkdir has to become concrete (a path the lead must not
+ * pick itself). The dori placeholder stays unresolved so delivery fills in the harness entry point it runs from: a
+ * prompt that baked today's DORI_HOME=... bun ... would keep pointing at the old home after dori migrate (2026-12-10).
+ */
+export const bakedVars = (d: Deps): Record<string, string> => ({ devinWorkdir: devinWorkdir(d.store.root) });
+
 /** The roles `dori role` registers by hand; `dori up` also registers the two loop sessions. */
 export const ROLES: readonly Role[] = ["lead", "duty"];

@@ -175,8 +175,9 @@ describe("reviewCommand and DORI_PROMPTS_DIR", () => {
     } finally {
       log.mockRestore();
     }
-    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe("custom lead.md via dori");
-    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe("custom duty.md via dori");
+    // The on-disk prompt keeps `{{dori}}`: delivery fills in the harness the lead is actually running (2026-12-10).
+    expect(readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8")).toBe("custom lead.md via {{dori}}");
+    expect(readFileSync(join(d.store.root, "prompts", "duty.md"), "utf8")).toBe("custom duty.md via {{dori}}");
     expect(w.calls.length).toBeGreaterThan(0);
   });
 });
