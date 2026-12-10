@@ -85,7 +85,7 @@ while :; do
       # `[수신 | $OWNER]` 와 리드 지시는 각각 한 조각으로만 맞춘다: 부분문자열이면 'OWNER' 가 'OWNER2' 에도, 빈 이름이면
       # 누구에게나 맞고, 끝의 리드도 본문 어디에나 있기만 하면 다른 사람 글까지 넘어간다(2026-12-10 review).
       case "$line" in
-        INBOUND\ *" [수신 | $OWNER] "*"리드"*) send_line "$line" ;;
+        INBOUND\ *" [수신 | $OWNER]"*"리드"*) send_line "$line" ;;
       esac
     done <<< "$chunk"
   fi
