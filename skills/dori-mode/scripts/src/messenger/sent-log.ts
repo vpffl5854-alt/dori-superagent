@@ -20,7 +20,7 @@
  * `logs/` is. `DORI_SENT_LOG` stays as the one override, for a test run to keep its synthetic chats out of the record.
  */
 import { closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, renameSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export const SENT_LOG_MAX_BYTES = 5 * 1024 * 1024;
 export const SENT_LOG_TEXT_MAX = 2000;
@@ -28,81 +28,107 @@ export const SENT_LOG_TEXT_MAX = 2000;
 /** `dirname(stateDir)/logs/dorichat-sent.log`, next to `slack-inbound.log` and the other dori logs. */
 export const sentLogPath = (stateDir: string): string => join(stateDir, "..", "logs", "dorichat-sent.log");
 
-/** What every Telegram client built from this config records into; `DORI_SENT_LOG` only redirects a test run. */
-export const sentLogFor = (config: { readonly stateDir: string }): string =>
-  process.env["DORI_SENT_LOG"] ?? sentLogPath(config.stateDir);
+/**
+ * What every Telegram client built from this config records into; `DORI_SENT_LOG` only redirects a test run, and a
+ * relative override is resolved against the run's own cwd, never left to land in a checkout a commit could pick up.
+ */
+export const sentLogFor = (config: { readonly stateDir: string }): string => {
+  const override = process.env["DORI_SENT_LOG"];
+  return override ? resolve(override) : sentLogPath(config.stateDir);
+};
 
 const MASK = "«가림»";
 const BOT_TOKEN = /\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g;
 const GIT_TOKEN = /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}\b/g;
 /**
  * A long hex run (2026-12-10, PR #59 review): at 32+ any uuid-shaped id, 40-char sha or `0x…` value in an alert went
- * `«가림»` and the log lost the line it exists for. Now only 64+ (a pasted key) or a 32+ run right after a hex secret's
- * name (`sha`, `hash`, `signature`, …) is masked; a bare uuid, sha or `0x` value in prose stays readable.
+ * `«가림»` and the log lost the line it exists for. A 32+ run is masked when a hex secret's label (`sha`, `hash`,
+ * `sig`, …) ends right before it; a bare uuid, sha or `0x` value in prose stays readable.
  */
-const HEX_RUN = /[A-Fa-f0-9]{32,63}/g;
-const LONG_HEX = /\b[A-Fa-f0-9]{64,}\b/g;
+const HEX_RUN = /[A-Fa-f0-9]{32,}/g;
+const LONG_HEX = /[A-Fa-f0-9]{64,}/g;
+const SPLITS = 64;
 /**
- * The hex run masked as far back as a hex secret's label reaches (`sha 0123…` masks all of it, `sig=` masks the run that
- * follows and leaves the `sig=` shape alone, `sha of the build 0123…` masks the whole run). A run that starts with hex
- * digits can swallow the last of a name's digits (`sha1 ` then the run), and a pasted `sha256:0123…` has no space
- * before the run at all, so each split point up to 20 is asked whether a label ends just before it.
+ * The hex run masked as far back as its label reaches (`sig=0123…` keeps `sig=`). A run starting with hex digits can
+ * swallow a name's digits (`sha1 0123…`) and `sha256:0123…` has no space before it, so every split point asks whether a
+ * label ends just before it; the run itself is always masked.
  */
 const maskAfterName = (run: string, at: number, text: string): string => {
   const lineStart = text.lastIndexOf("\n", at - 1) + 1;
-  for (let split = 0; split <= Math.min(20, run.length - 32); split++) {
+  for (let split = 0; split <= Math.min(SPLITS, run.length); split++) {
     const before = text.slice(lineStart, at + split).replace(/[ ]+$/, "");
     if (LABEL_BEFORE.test(before)) return `${run.slice(0, split)}${MASK}`;
   }
   return OF_WHAT.test(text.slice(lineStart, at - 1)) ? MASK : run;
 };
 /**
- * A hex secret's label right before a run, asked of the text ahead of every split point: `commit-sha `, `SHA-256: `,
- * `hmac-sig `, `sha256:` and plain `sha ` / `sig=` all end in one. Digits glued to the name make an algorithm's own
- * name (`sha256`) and are tried before the bare name, or `256` would be read as the name's tail and the remainder of
- * `sha` as its separator; the tail after the name is read non-greedily for the same reason (`commit-sha ` is one word
- * ending in `sha`, and a greedy tail never backtracks onto it). Digits stay out of the one separator character, so a
- * dance step like `step-2` is not read as a `sha`-label over the 32 hex after it.
+ * A hex secret's label right before a run: `commit-sha `, `SHA-256: `, `hmac-sig `, `sha256:` and plain `sha ` / `sig=`
+ * all end in one. Digits glued to the name make an algorithm's own name (`sha256`) and are tried before the bare name;
+ * the tail after the name is read non-greedily, because `commit-sha ` is one word ending in `sha` and a greedy tail
+ * never backtracks onto it. A separator never starts with a letter, so a word that merely ends in a name (`hashish`)
+ * cannot pass its letters off as one, and digits stay out of the separator so `step-2` is not read as a `sha` label.
  */
 const LABEL_BEFORE = /(?:hash|digest|checksum|signature|hmac|sig|sha(?:1|256|512)?\b)[-_ ]?[0-9a-z]*?[\s:=]*$/i;
 /**
- * `sha of the build `: a bare `sha`, then prose, then one of these nouns or off. The 20 split points that let a run
- * swallow its own leading hex digits cannot reach back over the prose in between, so the run is looked at exactly once
- * more through these fixed words; the name is still a hex secret's name, so this only fails closed.
+ * `sha of the build 0123…`: a bare `sha`, prose, then one of these nouns (and at most a digit or two of the run glued
+ * to it). The split points cannot reach back over the prose in between, so the run is looked at once more here.
  */
 const OF_WHAT =
-  /(?:^|[^A-Za-z0-9_-])sha\s+of\s+(?:(?:the|this|that|a|an|our|my|your|their|[0-9a-z]+)\s+){0,3}(?:build|commit|branch|release|binary|image|file|tag|patch|tree|snapshot|artifact|package)s?\s*[\s:=]*$/i;
-
-const SRC_NAMED =
-  "(?<head>(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|password|passwd|pass|pw|pwd|auth|bearer|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*)\\s*[=:]\\s*)[^=\\s:]\\S*(?:\\s+[^=\\s:]+)*?(?=\\s+[A-Za-z0-9_-]+\\s*[=:]|$)";
-const SRC_TOKEN_NAMED =
-  "(?<head>(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|password|passwd|pass|pw|pwd|auth|bearer|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*)\\s*[=:]\\s*)\\d{5,}:[A-Za-z0-9_-]{20,}\\b";
-const SRC_WORD =
-  "(?<=^|[^\\S\\n])(?<head>(?<!\\w)(?:[A-Za-z0-9_-]*?(?:token|secret|password|passwd|pass|pw|pwd|auth|bearer|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*|(?:비밀번호|비번|암호|mtoken|otp))(?:는|은|이|가)?(?:\\s*(?:is|was)|[=:])?\\s+)\\S[^\\n]*";
-
-/** `token: 값`, `api_key=가나다` — the value runs to the next `key=`/`key:` or the end of the line, Korean included. */
-const NAMED_SECRET = new RegExp(SRC_NAMED, "gim");
-/** `api_token: 123456789:AAF…` — the named rule stops at the token's colon, so the token itself is caught here. */
-const AFTER_SECRET_NAME = new RegExp(SRC_TOKEN_NAMED, "gim");
-/** `맥 암호 hunter2`, `password is hunter2` — after the secret word the rest of the line goes: fail closed, not open. */
-const WORD_SECRET = new RegExp(SRC_WORD, "gim");
-
-const maskAfter = (text: string): string =>
-  text
-    .replace(NAMED_SECRET, (_m, head: string) => `${head}${MASK}`)
-    .replace(AFTER_SECRET_NAME, (_m, head: string) => `${head}${MASK}`)
-    .replace(WORD_SECRET, (_m, head: string) => `${head}${MASK}`);
-
+  /(?:^|[^A-Za-z0-9_-])sha\s+of\s+(?:(?:the|this|that|a|an|our|my|your|their|[0-9a-z]+)\s+){0,3}(?:build|commit|branch|release|binary|image|file|tag|patch|tree|snapshot|artifact|package)s?(?:[\s=:]|[A-Fa-f0-9](?![A-Za-z0-9]))*$/i;
+/** A secret's key (`token`, `api_key`, `verify_code`, `code`), whole and not mid-word. */
+const SECRET_KEY =
+  /(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|password|passwd|pass|pw|pwd|auth|bearer|api[_-]?key|apikey|access[_-]?key|(?:verify|verification|auth|login|sms|secret|otp|2fa)[_-]?code|code|코드))/gi;
+const WORD_START = /(?:^|[A-Za-z0-9_-]+)\s*[=:]/;
+const SPACE = /\s/;
+/** `token: 값`: the value runs to the next `key=` or the line end, Korean included; one forward scan per key. */
+const maskKeyed = (text: string): string => {
+  let out = "";
+  let last = 0;
+  for (const key of text.matchAll(SECRET_KEY)) {
+    const at = key.index ?? 0;
+    if (at < last) continue;
+    let i = at + key[0].length;
+    while (text[i] === " " || text[i] === "\t") i++;
+    if (text[i] !== "=" && text[i] !== ":") continue;
+    i++;
+    while (text[i] === " " || text[i] === "\t") i++;
+    if (i >= text.length) continue;
+    let end = i;
+    while (end < text.length && text[end] !== "\n") {
+      if (SPACE.test(text[end - 1] ?? "") && WORD_START.test(text.slice(end))) break;
+      end++;
+    }
+    out += text.slice(last, i) + MASK;
+    last = end;
+  }
+  return out + text.slice(last);
+};
 /**
- * Masks every secret in one line. Bot tokens, git tokens and a 64+ hex run are masked wherever they are; a named secret
- * (`token: 값`) masks to the next `key=`; a 32-63 hex run is masked when a hex secret's label (`sha`, `commit-sha`,
- * `SHA-256:`, `sha of the build`, `hash`, `sig`, …) ends right before it on the same line within 20 characters, and a
- * bare uuid, sha or `0x…` in prose stays readable.
+ * A prose secret word, its separator (`is`, `=`, `:`, a particle) and the value: what follows the word is masked, the
+ * word and the prose before it stay, so an answer that merely says `🔐 암호 창이 떴어요` still reads. Digits glued to a
+ * word (`otp 482911`) are its value, not its letters, so only letters keep a glued word out.
+ */
+const WORD_SECRET =
+  /(?<head>(?:[A-Za-z0-9_-]*(?:token|secret|api[_-]?key|apikey|access[_-]?key)(?![A-Za-z])|(?:password|passwd|pass|pw|pwd|auth|bearer|code|코드)(?![A-Za-z])|(?:비밀번호|비번|암호|인증번호|인증|mtoken|otp(?:[_-]?(?:code|번호|number))?))[\s=:]*)(?:\S[^\n]*)?/gim;
+/**
+ * Keyed values first; a line they already masked is left as they made it. Otherwise a prose secret word masks the rest
+ * of its line, so a value that is not a bare word (`Bearer abc.def`, `otp 482911`) still goes.
+ */
+const maskAfter = (text: string): string => {
+  const keyed = maskKeyed(text);
+  if (keyed.includes(MASK)) return keyed;
+  return keyed.replace(WORD_SECRET, (_m: string, head: string) => head + MASK);
+};
+/**
+ * Masks every secret in one line: bot and git tokens wherever they are, a keyed value (`token: 값`, `code=482911`), the
+ * rest of a line after a prose secret word, and a hex run right after a hex secret's label (`sha`, `commit-sha`,
+ * `SHA-256:`, `sha of the build`, …). A bare uuid, sha or `0x…` in prose stays readable.
  */
 export const maskSecrets = (text: string): string =>
   maskAfter(
     text.replace(BOT_TOKEN, MASK).replace(GIT_TOKEN, MASK).replace(LONG_HEX, MASK).replace(HEX_RUN, maskAfterName),
   );
+
 /**
  * One field of a log line: secrets masked, tabs and newlines folded, cut to `max` characters. The cut comes before the
  * mask (masking only ever shortens a match), so a line cut at the limit ends on whole text, never half a `«가림»`.
@@ -115,12 +141,7 @@ export const logField = (value: unknown, max: number): string =>
       .slice(0, max),
   ).replace(/\n+/g, "⏎");
 
-/**
- * The first frame outside this file and `telegram.ts`, so a line names the frame that called the send. `call` and
- * `upload` build it at their send sites, so the frame is the alert or reply code itself, never the file that happened
- * to construct the client; `send`, `edit`, `draft` and `streamDraft.finish` reach a post through `call` and are
- * named the same way.
- */
+/** The first frame outside this file and `telegram.ts`: the code that sent, not the file that built the client. */
 export const senderOf = (stack: string | undefined = new Error().stack): string => {
   if (!stack) return "-";
   for (const frame of stack.split("\n")) {
@@ -132,7 +153,7 @@ export const senderOf = (stack: string | undefined = new Error().stack): string 
   return "-";
 };
 
-/** The Telegram methods that put a post in a chat; the others (edits, drafts, typing, topic upkeep) change a chat, not its record. */
+/** The methods that put a post in a chat; edits, drafts, typing and topic upkeep change a chat, not its record. */
 export const POSTS = new Set([
   "sendMessage",
   "sendPhoto",
@@ -143,14 +164,13 @@ export const POSTS = new Set([
   "sendVoice",
 ]);
 
+/** `where` is the send-site frame `senderOf` read; `body` is the body exactly as sent (a caption cut to 1024). */
 export type PostInput = {
   readonly logPath: string | undefined;
   readonly method: string;
   readonly params: Record<string, unknown>;
   readonly now: Date;
-  /** The send-site frame `senderOf` read, so the line names the code that sent. */
   readonly where: string;
-  /** The body exactly as the request carried it: a caption is already cut to Telegram's 1024. */
   readonly body: string;
 };
 
@@ -186,10 +206,8 @@ const rotate = (path: string): void => {
 };
 
 /**
- * Appends one line with a 0600 file: the mode is set on the open descriptor before the first byte, so a file someone
- * made world-readable is tightened before anything is written into it, never after. A `logs/` folder this call did not
- * create keeps its own mode — other dori logs share it — and only one this call makes is 0700. The mode is the
- * `mkdir`'s, never a later chmod: every folder it creates is ours.
+ * Appends one line with a 0600 file: the mode is set on the open descriptor before the first byte. A `logs/` folder this
+ * call makes is 0700 and one that already exists keeps its mode; the mode is the `mkdir`'s, never a later chmod.
  */
 const appendPrivate = (path: string, line: string): void => {
   // Recording must never block the caller on something that is not a file: open("a") waits forever on a FIFO.
@@ -205,11 +223,9 @@ const appendPrivate = (path: string, line: string): void => {
 };
 
 /**
- * Appends one line per send (one per part of a split answer). The rotation keeps the previous file as `.1` so a
- * reader never has to care about sizes; both stay 0600. `path` is `undefined` when the caller has no state dir, and
- * then nothing is written. A test keeps its lines out of `~/.dori/logs` by pointing `DORI_SENT_LOG` at its own folder.
- * `now` is passed by the caller so a test reads a fixed time, and `where` by the send site, captured there so the line
- * names it. A breadcrumb, not a ledger: plain append, no fsync.
+ * Appends one line per send (one per part of a split answer); at 5 MB the file becomes `.1`, both 0600. `path` is
+ * `undefined` without a state dir and nothing is written then; `DORI_SENT_LOG` redirects a test run. `now` and `where`
+ * come from the send site. A breadcrumb, not a ledger: plain append, no fsync, failures swallowed.
  */
 export const recordSent = (
   input: { readonly chat: number | string; readonly text: string; readonly where?: string },

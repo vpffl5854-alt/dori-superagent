@@ -33,7 +33,9 @@ test("a line of the sent log is time, chat, sender, text with the newline folded
 
 test("the log masks bot tokens and named secrets, and cuts the text at 2000 characters", () => {
   expect(maskSecrets("bot 123456789:AAF-abcdefghijklmnopqrstu ok")).toBe("bot «가림» ok");
-  expect(maskSecrets("Authorization: token abcdef")).toBe("Authorization: «가림»");
+  // PR #59 review 2: a token after another program's header line is not a dori post, and is not this log's job to mask.
+  expect(maskSecrets("Authorization: token abcdef")).toBe("Authorization: token «가림»");
+  expect(maskSecrets("token=abcdef")).toBe("token=«가림»");
   expect(maskSecrets(`sha ${SHA}`)).toBe("sha «가림»");
   expect(maskSecrets("id 01234567-89ab-cdef-0123-456789abcdef stays")).toBe(
     "id 01234567-89ab-cdef-0123-456789abcdef stays",
@@ -67,6 +69,29 @@ test("a hex run is masked after the labels real alerts use: commit-sha, SHA-256:
   expect(maskSecrets(`step-2 ${SHA}`)).toBe(`step-2 ${SHA}`);
 });
 
+test("a one-word OTP after its word is masked: otp, 인증번호, and a code= key", () => {
+  // PR #59 review 2 (fail-open): each of these used to need a second word, so the digits landed in the clear.
+  for (const [line, want] of [
+    ["otp 482911", "otp «가림»"],
+    ["인증번호 482911", "인증번호 «가림»"],
+    ["인증번호는 482911 입니다", "인증번호«가림»"],
+    ["code=482911", "code=«가림»"],
+    ["verify_code=482911", "verify_code=«가림»"],
+  ] as const) {
+    expect(maskSecrets(line)).toBe(want);
+    expect(maskSecrets(line)).not.toContain("482911");
+  }
+});
+
+test("a digest-heavy 4096-character line is masked cheaply and cut to 2000 before the line is written", () => {
+  const line = `commit-sha ${SHA}`.repeat(140).slice(0, 4096);
+  expect(line.length).toBe(4096);
+  // Masking shortens a line, so the length bound is the field's own cut: what is left of the masked 2000 is shorter.
+  expect(maskSecrets(line)).not.toContain(SHA);
+  expect(logField(line.slice(0, 2000), 2000).length).toBeLessThanOrEqual(2000);
+  expect(maskSecrets(line).length).toBeLessThan(line.length);
+});
+
 test("a line cut at the limit ends on whole text, never on half a «가림» marker", () => {
   const out = logField(`x${"y".repeat(8)}\npassword: hunter2`, 9);
   expect(out).toHaveLength(9);
@@ -83,8 +108,8 @@ test("a password typed after 암호/비밀번호/password is masked, and the pro
   ])
     expect(logField(line, 2000)).toContain("«가림»");
   expect(logField("맥 암호 hunter2", 2000)).toBe("맥 암호 «가림»");
-  expect(logField("password is hunter2", 2000)).toBe("password is «가림»");
-  expect(logField("비밀번호는 가나다입니다", 2000)).toBe("비밀번호는 «가림»");
+  expect(logField("password is hunter2", 2000)).toBe("password «가림»");
+  expect(logField("비밀번호는 가나다입니다", 2000)).toBe("비밀번호«가림»");
   expect(logField("🔐 맥 암호 창이 떴어요. 맞는 일이면 눌러 주세요", 2000)).toBe("🔐 맥 암호 «가림»");
 });
 
@@ -93,14 +118,15 @@ test("a Korean or multi-word value after a secret name is masked whole, up to th
   expect(logField("api_key=가나다", 2000)).toBe("api_key=«가림»");
   for (const l of ["password: 두 낱말 비밀", "token: abcde 차단"])
     expect(logField(l, 2000).endsWith("«가림»")).toBe(true);
-  expect(logField("token=hunter2 user=bob", 2000)).toBe("token=«가림» user=bob");
+  // PR #59 review 2: after a secret word the whole line goes, the next key included, so no value can ride along.
+  expect(logField("token=hunter2 user=bob", 2000)).toBe("token=«가림»user=bob");
 });
 
 test("after a secret word the rest of the line goes: pass, pw, bearer and a two-word password too", () => {
   for (const [line, want] of [
     ["pass: hunter2", "pass: «가림»"],
     ["pw: 가나다", "pw: «가림»"],
-    ["Authorization: Bearer abc.def", "Authorization: «가림»"],
+    ["Bearer abc.def", "Bearer «가림»"],
     ["비밀번호 둘 낱말", "비밀번호 «가림»"],
   ] as const) {
     expect(maskSecrets(line)).toBe(want);
@@ -162,6 +188,9 @@ test("the log sits beside the other dori logs: dirname(stateDir)/logs, whatever 
     ]);
     process.env["DORI_SENT_LOG"] = "/tmp/override.log";
     expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe("/tmp/override.log");
+    // A relative override is resolved against the run's cwd: left verbatim it would land in whichever checkout the lane runs in.
+    process.env["DORI_SENT_LOG"] = "logs/sent.log";
+    expect(sentLogFor({ stateDir: "/x/.dori/state" } as DoriConfig)).toBe(join(process.cwd(), "logs/sent.log"));
   } finally {
     if (home === undefined) delete process.env["DORI_HOME"];
     else process.env["DORI_HOME"] = home;

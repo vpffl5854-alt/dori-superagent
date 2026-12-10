@@ -6,7 +6,6 @@ import { handle } from "../src/cli-dorichat.ts";
 import type { DoriConfig } from "../src/config.ts";
 import type { DorichatConfig } from "../src/dorichat-bot.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
-import { sentLogFor } from "../src/messenger/sent-log.ts";
 import { Telegram } from "../src/messenger/telegram.ts";
 import { fakeClock } from "./fakes.ts";
 
@@ -106,29 +105,26 @@ const ORDER = ["answerCallbackQuery", "sendMessage", "editMessageReplyMarkup"];
  */
 test("text the owner types reaches no Telegram post, so the log never sees it", async () => {
   const { stateDir, config } = world();
-  const previous = process.env["DORI_SENT_LOG"];
-  delete process.env["DORI_SENT_LOG"];
-  try {
+  // Its own file, not the shared default a deleted DORI_SENT_LOG would point at (PR #59 review 2).
+  const logPath = join(stateDir, "sent.log");
+  {
     const calls: Call[] = [];
     const http: Http = async (req: HttpRequest) => {
       const method = req.url.split("/").pop() ?? "";
       calls.push({ method, params: JSON.parse(String(req.body ?? "{}")) as Record<string, unknown> });
       return ok({ message_id: 21 });
     };
-    const tg = new Telegram(http, fakeClock(0), "token", undefined, sentLogFor({ stateDir } as DoriConfig));
+    const tg = new Telegram(http, fakeClock(0), "token", undefined, logPath);
     await handle(config, tg, cfg, {
       update_id: 3,
       message: { chat: { id: 1 }, from: { id: 1 }, text: "서버 api_token: hunter2 이거 맞아?" },
     });
     expect(calls.map((c) => c.method)).toEqual(["sendMessage"]);
     expect(calls[0]?.params["text"]).toBe("리드에게 넘겼어요");
-    const log = readFileSync(join(stateDir, "..", "logs", "dorichat-sent.log"), "utf8");
+    const log = readFileSync(logPath, "utf8");
     expect(log).toContain("리드에게 넘겼어요");
     expect(log).not.toContain("hunter2");
     expect(log).not.toContain("api_token");
-  } finally {
-    if (previous === undefined) delete process.env["DORI_SENT_LOG"];
-    else process.env["DORI_SENT_LOG"] = previous;
   }
 });
 
