@@ -133,22 +133,21 @@ restore() {
   done
 }
 # Any exit from here on restores what was already replaced, not only an explicit failure path: a failed `cp` bails out
-# through this trap with `written` still empty, and without this the files already moved in would stay new (2026-12-10).
+# through this trap with nothing backed up yet, and without this the files already moved in would stay new (2026-12-10).
+# The restore iterates what is in backup/, not what was moved: a file swapped in with no earlier copy to back up has nothing
+# to go back to, and that is the first-install case.
 trap 'restore; rm -rf "$work" "$stage"' EXIT
 for name in $plists; do
   cp "$work/$name" "$stage/$name" || { echo "install-host: could not stage $name" >&2; exit 1; }
 done
-written=""
 for name in $plists; do
   # The old copy is kept first: if a later swap fails, every file already replaced goes back to what it was.
   if [ -f "$TARGET/$name" ]; then cp "$TARGET/$name" "$backup/$name" || { echo "install-host: could not back up $name" >&2; exit 1; }; fi
-  written="$written $name"
   if ! mv "$stage/$name" "$TARGET/$name"; then
-    # This name is in `written` before the move, so the trap's restore puts it back too (a half-written target included).
+    # The backup for this name was taken just above, so the trap's restore puts it back too (a half-written target included).
     echo "install-host: could not write $TARGET/$name; the installed jobs are as they were" >&2
     exit 1
   fi
-  written="$written $name"
   echo "PLIST_WROTE $TARGET/$name"
 done
 # Every copy landed: the backups are no longer needed and the EXIT trap has nothing to restore.
