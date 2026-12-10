@@ -7,10 +7,14 @@ import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
 
-function renderPrompt(d: Deps, name: string): string {
+/**
+ * Renders one prompt for disk: the home stated once as environment text, then the prompt with `{{dori}}` baked as the
+ * bare command name (2026-12-10 lead). Every writer of a prompt file goes through here so none of them drifts.
+ */
+export function renderPromptFile(d: Deps, name: string): string {
   const dir = join(d.store.root, "prompts");
   mkdirSync(dir, { recursive: true });
-  const src = prompt(name, bakedVars(d));
+  const src = `이 홈은 DORI_HOME=${d.store.root} 이다. \`dori\` 명령은 이 홈을 쓴다.\n\n${prompt(name, bakedVars(d))}`;
   const out = join(dir, name);
   writeFileSync(out, src);
   return out;
@@ -24,7 +28,7 @@ function renderPrompt(d: Deps, name: string): string {
 export async function up(d: Deps, cwd: string): Promise<void> {
   const rt = d.runtimes.default;
   const env = { DORI_HOME: d.store.root };
-  const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPrompt(d, name))}`;
+  const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPromptFile(d, name))}`;
   // herdr ignores the group of a workspace-root session and reports the new workspace as the lead ref's group.
   const lead = await openSession(
     rt,

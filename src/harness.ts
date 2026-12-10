@@ -123,18 +123,15 @@ export const devinWorkdir = (storeRoot: string): string => {
   return dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
 };
 
-/** Every `{{...}}` a rendered prompt may carry, in one place so no call site forgets one and leaves `{{devinWorkdir}}` raw. */
-export const promptVars = (d: Deps): Record<string, string> => ({
-  dori: d.doriCmd,
+/**
+ * The variables a prompt written to disk may bake in. `dori` bakes as the bare command name, never this home's
+ * `DORI_HOME=... bun ...` string: a prompt that pinned today's home would keep pointing at it after `dori migrate`, and
+ * delivery has no step that fills `{{dori}}` in (2026-12-10 lead). `renderPrompt` writes the home as environment text.
+ */
+export const bakedVars = (d: Deps): Record<string, string> => ({
+  dori: process.env["DORI_PROMPT_CMD"] ?? "dori",
   devinWorkdir: devinWorkdir(d.store.root),
 });
-
-/**
- * The variables a prompt written to disk may bake in. Only devinWorkdir has to become concrete (a path the lead must not
- * pick itself). The dori placeholder stays unresolved so delivery fills in the harness entry point it runs from: a
- * prompt that baked today's DORI_HOME=... bun ... would keep pointing at the old home after dori migrate (2026-12-10).
- */
-export const bakedVars = (d: Deps): Record<string, string> => ({ devinWorkdir: devinWorkdir(d.store.root) });
 
 /** The roles `dori role` registers by hand; `dori up` also registers the two loop sessions. */
 export const ROLES: readonly Role[] = ["lead", "duty"];
