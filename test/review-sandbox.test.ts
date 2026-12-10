@@ -34,6 +34,8 @@ describe("dori review sandbox", () => {
 
     // The built-in reviewer is the one child that drops the engine env; a hook (next test) is not (2026-12-10 review).
     const reviewerOptions = w.execOptions.find((e) => e.cmd === "omo")?.options as { reviewer?: boolean } | undefined;
+    // Found first: a missing entry would make the flag check below vacuously pass.
+    expect(reviewerOptions).toBeDefined();
     expect(reviewerOptions?.reviewer).toBe(true);
     const argv = seen!.argv;
     expect(argv[argv.indexOf("--tools") + 1]).toBe("read,grep,find,ls");
@@ -64,6 +66,7 @@ describe("dori review sandbox", () => {
     const hookOptions = w.execOptions.find((e) => e.cmd === "my-reviewer")?.options as
       | { reviewer?: boolean }
       | undefined;
+    expect(hookOptions).toBeDefined();
     expect(hookOptions?.reviewer).toBeUndefined();
   });
 

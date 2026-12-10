@@ -64,6 +64,17 @@ test("the waiting line is approved work, a press not yet marked approved, and an
   expect(approvedItems(home, stateDir).sort()).toEqual(["fix-a", "fix-c", "gone-item"]);
 });
 
+test("the approved names are ordered by the name the owner reads, not by id", () => {
+  // ids and titles disagree in order here: by id it would be alpha, zeta — the line must read fix-a, hunt-bun-1.
+  const { home, stateDir } = world({
+    zeta: { status: "approved", title: "fix-a" },
+    alpha: { status: "approved", title: "hunt-bun-1: oven-sh/bun#1" },
+  });
+  expect(approvedItems(home, stateDir)).toEqual(["fix-a", "hunt-bun-1: oven-sh/bun#1"]);
+  // Deterministic across two runs of the same world too.
+  expect(approvedItems(home, stateDir)).toEqual(approvedItems(home, stateDir));
+});
+
 test("the briefing names only undecided questions and says the approved ones in one line", async () => {
   const { home, stateDir } = world(
     {
@@ -103,5 +114,5 @@ test("the briefing names only undecided questions and says the approved ones in 
   const text = printed.join("\n");
   expect(text).toContain("[승인 기다리는 것] 1건\n- #2: postgres or sqlite?");
   // Contract: the line is ordered by backlog id, so two runs always read the same (approvedItems sorts by id).
-  expect(text).toContain("[승인됨, 시작 대기] 3개 — fix-a, old, hunt-bun-1: oven-sh/bun#1");
+  expect(text).toContain("[승인됨, 시작 대기] 3개 — fix-a, hunt-bun-1: oven-sh/bun#1, old");
 });
