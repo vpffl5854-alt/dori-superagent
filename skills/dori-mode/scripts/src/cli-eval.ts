@@ -39,7 +39,9 @@ const RESTART = [
 ];
 
 /** The 맥손 job's reply hook: it is handed `… [--photo F] "<text>"`, and the last argument (the answer) lands in `out`. */
-export const replyInto = (out: string): string[] => ["/bin/bash", "-c", 'printf "%s" "${@: -1}" > "$0"', out];
+// The script is bash's own: ${@: -1} is the last positional argument, which no template string may hold unescaped —
+// the plain string is what the linter refuses and what the base's check failed on (#47).
+export const replyInto = (out: string): string[] => ["/bin/bash", "-c", `printf "%s" "\${@: -1}" > "$0"`, out];
 const stateIn = (config: DoriConfig) => {
   const dir = join(config.stateDir, "eval");
   mkdirSync(dir, { recursive: true });

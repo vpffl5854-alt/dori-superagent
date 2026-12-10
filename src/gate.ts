@@ -55,7 +55,12 @@ export async function review(
     const [cmd, ...argv] = hook
       ? substitute(hook, { ...vars, text })
       : [d.agentCmd, "-p", "--no-session", "--tools", REVIEWER_TOOLS, ...(model ? ["--model", model] : []), text];
-    const res = await d.exec(cmd ?? d.agentCmd, argv, sandbox ? { cwd: sandbox } : undefined);
+    // The reviewer alone drops Bun's marker and the parent engine's trust handshake; a hook is the operator's own
+    // command and keeps its environment (2026-12-10 review: the drop was global).
+    const res = await d.exec(cmd ?? d.agentCmd, argv, {
+      ...(sandbox ? { cwd: sandbox } : {}),
+      ...(hook ? {} : { reviewer: true }),
+    });
     const scan = scanVerdicts(res.stdout);
     if (res.code !== 0 || scan.kind !== "verdict") {
       const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.noverdict.txt`;
