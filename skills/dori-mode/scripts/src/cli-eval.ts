@@ -39,8 +39,11 @@ const RESTART = [
 ];
 
 /** The 맥손 job's reply hook: it is handed `… [--photo F] "<text>"`, and the last argument (the answer) lands in `out`. */
+<<<<<<< HEAD
 // The script is bash's own: ${@: -1} is the last positional argument, which no template string may hold unescaped —
 // the plain string is what the linter refuses and what the base's check failed on (#47).
+=======
+>>>>>>> 4f149d4 (fix(deploy): 재시작 성공은 새로 연 탭의 serve 만, 건너뛴 검사는 stale 유지, 페이지 env 는 허용 목록 (#41 리뷰))
 export const replyInto = (out: string): string[] => ["/bin/bash", "-c", `printf "%s" "\${@: -1}" > "$0"`, out];
 const stateIn = (config: DoriConfig) => {
   const dir = join(config.stateDir, "eval");

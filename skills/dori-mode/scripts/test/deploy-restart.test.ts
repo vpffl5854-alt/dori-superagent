@@ -132,7 +132,9 @@ test("a 맥손 tab that does not come back is stuck, with the app's reason", asy
   // the app's own words are what the stuck line carries. Reopening is attempted first: a tab this closes is needed to
   // start the serve the fallback would otherwise bring (upstream #50).
   const m = mac({ labels: {}, tab: "up", reopen: "fail", survives: true });
-  expect(await restartAll(cfg, [], m.io)).toEqual(["mac serve (맥손 탭: 옛 serve 가 안 꺼짐): herdr-app tab.new: no 슈퍼도리 space"]);
+  expect(await restartAll(cfg, [], m.io)).toEqual([
+    "mac serve (맥손 탭: 옛 serve 가 안 꺼짐): herdr-app tab.new: no 슈퍼도리 space",
+  ]);
   expect(m.ran.some((a) => a[0] === "launchctl" && a[1] === "kickstart")).toBe(true);
 });
 
@@ -140,7 +142,9 @@ test("an old serve that outlives the stop is named alongside the reopen that fai
   // The app's reason would be lost in a bare "opt serve" line, so restartMac's own diagnosis (old serve alive / no new
   // serve) comes first and the reason follows it.
   const m = mac({ labels: {}, tab: "up", survives: true, reopen: "fail", comesBack: false });
-  expect(await restartAll(cfg, [], m.io)).toEqual(["mac serve (맥손 탭: 옛 serve 가 안 꺼짐): herdr-app tab.new: no 슈퍼도리 space"]);
+  expect(await restartAll(cfg, [], m.io)).toEqual([
+    "mac serve (맥손 탭: 옛 serve 가 안 꺼짐): herdr-app tab.new: no 슈퍼도리 space",
+  ]);
   expect(m.stale()).toBe(true);
 });
 
@@ -168,7 +172,9 @@ test("a 맥손 tab that needs a new tab (back only after 150s) still comes back:
 test("a 맥손 tab that never comes back is given up after 4 minutes of wall-clock time, even if launchctl itself is slow to answer", async () => {
   // The reopen fails and the old serve outlives the stop, so mac-hand's kickstarts are the fallback this test measures.
   const m = mac({ labels: {}, tab: "up", reopen: "fail", survives: true, kickMs: 20_000 });
-  expect(await restartAll(cfg, [], m.io)).toEqual(["mac serve (맥손 탭: 옛 serve 가 안 꺼짐): herdr-app tab.new: no 슈퍼도리 space"]);
+  expect(await restartAll(cfg, [], m.io)).toEqual([
+    "mac serve (맥손 탭: 옛 serve 가 안 꺼짐): herdr-app tab.new: no 슈퍼도리 space",
+  ]);
   const gaps = m.kicks.slice(1).map((t, i) => t - (m.kicks[i] ?? 0));
   // Dropping the closed tab and kicking again is mac-hand's road, so at most one kickstart per 30 s of wall-clock time.
   expect(gaps.every((g) => g >= 30_000)).toBe(true);

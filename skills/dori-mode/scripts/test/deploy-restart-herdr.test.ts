@@ -156,10 +156,24 @@ test("with the app unreachable the 맥손 check is skipped and said, not counted
   const io = { ...rigIo(), macTabs: () => macTabs(MAC_SPACE), macTab: () => macTab(async () => undefined, 2) };
   try {
     expect(await restartAll(cfg, [], io, [], skipped)).toEqual([]);
+    // Skipped, not passed: the stale mark stays, so 맥손 머리 does not run on code the restart never proved (2026-12-10).
+    expect(existsSync(join(cfg.stateDir, "mac", "stale"))).toBe(true);
   } finally {
     m.restorePath();
   }
   expect(skipped.length).toBe(1);
+});
+
+test("the page the serve is typed into gets only SHELL variables, never the deploy's secrets", () => {
+  const plan = serveArgs("t15", {
+    HOME: "/h",
+    PATH: "/bin",
+    DORI_SLACK_TOKEN: "x",
+    DORI_VAULT: "y",
+    HC_TERMINAL_ID: "t1",
+  });
+  if ("refused" in plan) throw new Error(plan.refused);
+  expect(Object.keys(plan.env).sort()).toEqual(["HOME", "PATH"]);
 });
 
 // The serve start's argv and environment are built as data, so the review's two rules are asserted without a real

@@ -83,7 +83,10 @@ const macTerminal = async (spaceId: string): Promise<string | undefined> => {
 };
 
 /** A terminal address the app reports: `t<digits>`, nothing else. Anything else is not typed into a shell. */
-const TERMINAL_ID = new RegExp("^t[0-9]+$");
+const TERMINAL_ID = /^t[0-9]+$/;
+
+/** The shell the serve is typed into needs only these to start `dori-skill mac serve`; every other variable stays home. */
+const PAGE_ENV = new Set(["HOME", "PATH", "SHELL", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "XDG_RUNTIME_DIR"]);
 
 /** The `hc send` argv and environment a serve start uses: the address is checked, the text follows `--` literally. */
 export const serveArgs = (
@@ -95,13 +98,16 @@ export const serveArgs = (
   const passed: Record<string, string | undefined> = { ...env };
   delete passed["HC_TERMINAL_ID"];
   delete passed["HC_SCOPE"];
+  // The page only needs to find its tools and its home: passing the deploy's whole environment put every token it holds
+  // (DORI_SLACK_TOKEN, the vault variables, ...) into a long-lived interactive shell (2026-12-10 review).
+  for (const key of Object.keys(passed)) {
+    if (!PAGE_ENV.has(key)) delete passed[key];
+  }
   return {
     argv: [join(env["HOME"] ?? "", ".local/bin/hc"), "send", "--", terminal, MAC_CMD],
     env: Object.fromEntries(Object.entries(passed).filter(([, v]) => v !== undefined)) as Record<string, string>,
   };
 };
-
-/** `hc send` of the serve into the tab's terminal, as `ops/host/mac-hand` does: a shell page alone never serves. */
 const startServe = async (terminal: string, folder: string): Promise<void> => {
   const plan = serveArgs(terminal);
   if ("refused" in plan) throw new Error(plan.refused);
