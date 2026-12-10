@@ -16,6 +16,24 @@ SHELLS = {
     "sh", "ash", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh",
     "pwsh", "powershell", "busybox",
 }
+# A shell's own options only, read from the left: `-l`/`-i`/`-` take the next word as their value (bash: "the
+# argument after -l is the login shell's name"), and an option without a value is `--noprofile`, `--norc`, `--no-profile`
+# or any other plain `--option`. `bash launch.sh` is `launch.sh` where a bare bash has only its own flags, so it is
+# running that script; an unknown `--option` is refused rather than guessed at, since the caller runs every 5 minutes.
+FLAGS_WITH_VALUE = {"-l", "-i", "-"}
+NO_VALUE = {"--noprofile", "--norc", "--no-profile", "--no-rc"}
+
+def idle_args(rest):
+    words = list(rest)
+    while words:
+        head = words.pop(0)
+        if head in FLAGS_WITH_VALUE:
+            words = words[1:]  # its value; bash never reads another option name from it
+        elif head in NO_VALUE or (head.startswith("--") and len(head) > 2):
+            continue
+        else:
+            return False
+    return True
 home, omo = sys.argv[1], sys.argv[2]
 cfg = json.load(open(os.path.join(home, "config.json")))
 chat = set(cfg.get("chatLanes", []))
@@ -45,17 +63,16 @@ for path in sorted(glob.glob(os.path.join(home, "lanes", "*.json"))):
     # one mis-send became five "resume" prompts typed into a Devin pane (2026-12-07). So the shell must also be idle:
     # argv is exactly the shell, and that shell is not already running the session's omo.
     argv = fg.get("argv") or []
-    # A bare interactive shell: argv[0] and, at most, login flags (`-l`, `-i`, `--login`). Anything else in argv is a
-    # command it is running — `bash launch.sh`, `sh -c "… devin …"` — and `hc send` would type into that program.
+    # A bare interactive shell: argv[0] and, at most, login or interactive flags (`-l`, `-i`, `-`, `--login`,
+    # `--noprofile`). Anything else in argv is a command it is running — `bash launch.sh` puts a script where the
+    # only argument of a bare `bash` would be — and `hc send` would type into that program. Only the three options
+    # that end at the prompt are followed by a word of their own; every other `--option` is refused rather than
+    # guessed at (an unknown option is not proof of an idle shell, and the caller runs every 5 minutes).
     # The name is normalized the way src/runtime/foreground.ts does (`-zsh` is a login zsh) and the shell list is that
     # file's SHELLS: a pane revived as `-bash` or `dash` must not be skipped forever.
     rest = [str(a) for a in argv[1:]]
     name = os.path.basename(str(fg.get("name") or "")).lstrip("-").lower()
-    idle_shell = (
-        name in SHELLS
-        and all(a.startswith("-") for a in rest)
-        and not any("omo" in a or "devin" in a for a in rest)
-    )
+    idle_shell = name in SHELLS and not any("omo" in a or "devin" in a for a in rest) and idle_args(rest)
     if not idle_shell:
         print(f"LANE_REVIVE_SKIP {key} {ref['id']}: foreground is {fg.get('name') or 'unknown'}, not an idle shell"); continue
     f = session_file(key, lane.get("cwd", ""))
