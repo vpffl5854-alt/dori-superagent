@@ -135,6 +135,9 @@ test("every refused prefix is refused by the parser", () => {
     const line = ownerIdRefusal(prefix);
     expect(line).toContain("DORI_SLACK_OWNER_ID");
     expect(line).not.toContain(raw);
+    // The directive survives the 300-char cut: it leads the sentence, so a longer hint can never push it out.
+    expect(line.length).toBeLessThanOrEqual(300);
+    expect(line).toContain("refuses to start");
   }
 });
 

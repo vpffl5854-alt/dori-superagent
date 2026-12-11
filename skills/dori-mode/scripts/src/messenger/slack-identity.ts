@@ -58,7 +58,7 @@ const OWNER_ID_HINT = "U… id, or W… on Enterprise Grid";
  * it cannot be mistaken for a receiver that is simply quiet.
  */
 export const ownerIdRefusal = (prefix: string): string =>
-  `DORI_SLACK_OWNER_ID starts with ${prefix}: that is not a member id. Set it to your own ${OWNER_ID_HINT} — ${prefix}… ids never match a message from a person, so the receiver refuses to start`.slice(
+  `DORI_SLACK_OWNER_ID starts with ${prefix}: that is not a member id — the receiver refuses to start. Set it to your own ${OWNER_ID_HINT}; ${prefix}… ids never match a message from a person`.slice(
     0,
     300,
   );
