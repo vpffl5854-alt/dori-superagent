@@ -148,3 +148,48 @@ test("a fault the scanner already reported as an issue is not picked again by th
   // The reported fault has the higher count, so without the filter it would be the night's pick.
   expect(pickCandidate(c, {}, Date.parse("2026-12-05T02:30:00Z"))?.sig).toBe("Error: boom");
 });
+
+test("a reported fault comes back as a candidate once its issue is closed", () => {
+  const since = Date.parse("2026-12-04T00:00:00Z");
+  const seen = {
+    "Error: boom": {
+      count: 3,
+      lastAt: "2026-12-04T12:00:00Z",
+      file: "a.err.log",
+      sample: "Error: boom",
+      issue: "https://github.com/o/r/issues/16",
+    },
+  };
+  // Open issue: still excluded, same as before.
+  expect(incidentCandidates(seen, since, () => true)).toEqual([]);
+  // Closed issue: the fault is a candidate again — a wont-fix close or a recurrence is not silenced forever.
+  const back = incidentCandidates(seen, since, () => false);
+  expect(back.map((x) => x.sig)).toEqual(["Error: boom"]);
+});
+
+test("a failed issue-state lookup keeps the fault out and says so", async () => {
+  const { openIssueUrls } = await import("../src/cli-fixer.ts");
+  const seen = {
+    a: { issue: "https://github.com/o/r/issues/16", lastAt: "2026-12-04T12:00:00Z" },
+    b: { issue: "https://github.com/o/r/issues/17", lastAt: "2026-12-04T12:00:00Z" },
+    c: { lastAt: "2026-12-04T12:00:00Z" },
+  };
+  const logs: string[] = [];
+  const said = console.log;
+  console.log = (line?: unknown) => void logs.push(String(line));
+  try {
+    const open = await openIssueUrls(seen, async (argv) => {
+      const url = argv[3] ?? "";
+      if (url.endsWith("/16")) return { code: 0, out: '{"state":"CLOSED"}', err: "" };
+      if (url.endsWith("/17")) return { code: 0, out: '{"state":"OPEN"}', err: "" };
+      return { code: 1, out: "", err: "gh: command not found" };
+    });
+    // 16 closed -> not in the open set; 17 open -> in it; no-issue entry never queried.
+    expect([...open]).toEqual(["https://github.com/o/r/issues/17"]);
+    expect(logs).toEqual([]);
+  } finally {
+    console.log = said;
+  }
+  const failing = await openIssueUrls(seen, async () => ({ code: 1, out: "", err: "gh: down" }));
+  expect(failing.has("https://github.com/o/r/issues/16")).toBe(true);
+});

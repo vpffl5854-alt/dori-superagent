@@ -54,14 +54,19 @@ export const mentionedNumbers = (comments: readonly { body?: string }[], own: st
 export type SeenFault = { count?: number; lastAt?: string; file?: string; sample?: string; issue?: string };
 
 /**
- * What the incident scanner saw in the last day, one candidate per fault. A fault the scanner already reported as an
- * issue is left out: that report also opened its own lane through the backlog, so a second lane here only repeats the
- * same work (2026-12-05, fix-self-20261204 opened beside incident-83abd865 for one fault, PR #17). The scanner itself
- * never reports a signature twice while its issue stands, so the fixer follows the same rule.
+ * What the incident scanner saw in the last day, one candidate per fault. A fault whose reported issue still stands is
+ * left out: that report also opened its own lane through the backlog, so a second lane here only repeats the same work
+ * (2026-12-05, fix-self-20261204 opened beside incident-83abd865 for one fault, PR #17). The scanner itself never
+ * reports a signature twice while its issue stands, so the fixer follows the same rule. `issueOpen` says whether the
+ * recorded issue is still open; it defaults to "yes" so a caller that cannot check keeps every reported fault out.
  */
-export const incidentCandidates = (seen: Readonly<Record<string, SeenFault>>, since: number): Candidate[] =>
+export const incidentCandidates = (
+  seen: Readonly<Record<string, SeenFault>>,
+  since: number,
+  issueOpen: (issue: string) => boolean = () => true,
+): Candidate[] =>
   Object.entries(seen)
-    .filter(([, v]) => !v.issue && Date.parse(v.lastAt ?? "") >= since)
+    .filter(([, v]) => (!v.issue || !issueOpen(v.issue)) && Date.parse(v.lastAt ?? "") >= since)
     .map(([sig, v]) => ({
       sig,
       source: `log ${v.file ?? "?"}`,

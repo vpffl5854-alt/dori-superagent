@@ -27,10 +27,49 @@ import { run } from "./run.ts";
 
 const DAY = 86_400_000;
 
+/**
+ * The issue URLs that still stand open. A lookup that fails keeps its URL in the set: the fault stays out, the same
+ * side the old permanent exclusion took, and the miss is logged instead of silent.
+ */
+export const openIssueUrls = async (
+  seen: Readonly<Record<string, SeenFault>>,
+  exec: typeof run = run,
+): Promise<ReadonlySet<string>> => {
+  const urls = [
+    ...new Set(
+      Object.values(seen)
+        .map((v) => v.issue)
+        .filter((u): u is string => typeof u === "string" && u !== ""),
+    ),
+  ];
+  const open = new Set<string>();
+  await Promise.all(
+    urls.map(async (url) => {
+      const r = await exec(["gh", "issue", "view", url, "--json", "state"], { timeoutMs: 30_000 });
+      let stands = true;
+      if (r.code === 0) {
+        try {
+          stands = !String((JSON.parse(r.out) as { state?: string }).state ?? "")
+            .toUpperCase()
+            .startsWith("CLOSED");
+        } catch {
+          stands = true;
+        }
+      } else {
+        console.log(`FIXER_ISSUE_STATE_UNKNOWN ${url} ${(r.err || r.out).trim().slice(0, 120)}`);
+      }
+      if (stands) open.add(url);
+    }),
+  );
+  return open;
+};
+
 /** Faults of the last day: what the incident scanner saw, and the 맥손 tasks that failed for a reason in the code. */
-const candidates = (config: DoriConfig, since: number): Candidate[] => {
+const candidates = async (config: DoriConfig, since: number): Promise<Candidate[]> => {
   const seen = readJson<{ seen?: Record<string, SeenFault> }>(join(config.stateDir, "incidents.json"));
-  const out = incidentCandidates(seen?.seen ?? {}, since);
+  const faults = seen?.seen ?? {};
+  const open = await openIssueUrls(faults);
+  const out = incidentCandidates(faults, since, (issue) => open.has(issue));
   const mac = new Map<string, Candidate>();
   for (const e of readHistory(join(config.stateDir, "mac"), since).filter(fixableFailure)) {
     const sig = `mac: ${sigOf(e.text)}`;
@@ -113,7 +152,7 @@ const night: Command = async ({ values, config }) => {
   const now = new Date();
   const dry = values["dry-run"] === true;
   const doriCmd = harnessOf(config).join(" ");
-  const pick = pickCandidate(candidates(config, now.getTime() - DAY), tried, now.getTime());
+  const pick = pickCandidate(await candidates(config, now.getTime() - DAY), tried, now.getTime());
   let key: string;
   let brief: string;
   let cwd: string;
