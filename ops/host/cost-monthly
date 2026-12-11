@@ -11,7 +11,8 @@ month=$(basename "$file" .md); month=${month#cost-}
 config_path() {
   if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; return; fi
   if [ -n "${DORI_HOME:-}" ]; then printf '%s' "$DORI_HOME/config.json"; return; fi
-  printf '%s' "$HOME/.dori-superagent/config.json"
+  if [ -r "$HOME/.dori-superagent/config.json" ]; then printf '%s' "$HOME/.dori-superagent/config.json"; return; fi
+  printf '%s' "$HOME/.dori/config.json"
 }
 owner=${DORI_TELEGRAM_CHAT_ID:-}
 if [ -z "$owner" ]; then

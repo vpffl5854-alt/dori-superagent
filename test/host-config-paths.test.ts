@@ -32,9 +32,10 @@ const resolve = (script: string, home: string): string => {
     }
     return run(`${lines.join("\n")}\nconfig_path\n`);
   }
-  const line = text.split("\n").find((l) => l.startsWith('config="'));
-  if (line === undefined) return "";
-  return run(`home="$HOME"\n${line}\nprintf '%s' "$config"\n`);
+  const start = text.indexOf('if [ -n "${DORI_CONFIG:-}" ]; then config=');
+  if (start < 0) return "";
+  const block = text.slice(start, text.indexOf("\n", text.indexOf("else config=", start)));
+  return run(`home="$HOME"\n${block}\nprintf '%s' "$config"\n`);
 };
 
 describe("the host jobs agree on which config they read", () => {

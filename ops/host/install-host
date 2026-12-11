@@ -39,9 +39,12 @@ done
 
 home="${HOME:-}"
 [ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
-# The store the jobs read: DORI_CONFIG, else DORI_HOME, else ~/.dori-superagent/config.json, the home the installed jobs
-# run in. The bridge and cost-monthly use the same order, so every job reads the file the receiver loads (#29 review).
-config="${DORI_CONFIG:-${DORI_HOME:-$home/.dori-superagent}/config.json}"
+# The store the jobs read, in the same order as the bridge and cost-monthly: DORI_CONFIG, DORI_HOME, then
+# ~/.dori-superagent/config.json when readable, else ~/.dori/config.json (#29 review).
+if [ -n "${DORI_CONFIG:-}" ]; then config="$DORI_CONFIG"
+elif [ -n "${DORI_HOME:-}" ]; then config="$DORI_HOME/config.json"
+elif [ -r "$home/.dori-superagent/config.json" ]; then config="$home/.dori-superagent/config.json"
+else config="$home/.dori/config.json"; fi
 store="$(dirname -- "$config")"
 export DORI_CONFIG="$config"
 # One check for both values, because both are substituted into the plists by `sed`: only an absolute path of plain
