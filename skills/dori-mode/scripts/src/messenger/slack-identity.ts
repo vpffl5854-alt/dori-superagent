@@ -37,8 +37,8 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
  * posts before the owner compare, so an owner set to it receives nothing. That is the bot filter's contract, not this
  * check's; the docs say so out loud.
  *
- * The prefix decides (`slackObjectIdShape`): a digit is not required, because Slack issues ids such as `TFOR…` that carry
- * none, and a shorter one would leave those on the quiet warn path that this check exists to replace.
+ * The refusal is decided by the prefix alone (`slackObjectIdShape`): a digit is not required, because real ids such as
+ * `TFOR…` carry none, and Slack's ids are uppercase letters and digits. Requiring one left those on the quiet warn path.
  */
 const ownerIdShape = /^[UW][A-Z0-9]+$/;
 const slackObjectIdShape = /^[A-Z][A-Z0-9]*$/;
