@@ -24,7 +24,7 @@ export type Node = {
 };
 
 export const AX_ACTIONS = ["AXPress", "AXOpen", "AXConfirm"] as const;
-const AX_ERROR = /AXError\((-?\d+)\)/;
+export const AX_ERROR = /AXError\((-?\d+)\)/;
 const SEVERAL_WINDOWS = /several windows|is one of \d+ windows/i;
 const READINGS = 3;
 const NOTHING = { code: -1, message: "nothing to press" };
@@ -70,62 +70,80 @@ export const childrenOf = async (e: Engine, ref: string): Promise<Node[]> => {
   return r.error || !Array.isArray(r.result) ? [] : (r.result as Node[]);
 };
 
-export const nameIn = async (e: Engine, node: Node): Promise<string | undefined> => {
+/** The control's words: its own title, value or description, or the first named child's (Finder names a row in its cell). */
+export const nameIn = async (e: Engine, node: Node, depth = 0): Promise<string | undefined> => {
   const own = [node.title, node.value, node.description].map((s) => (s ?? "").trim()).find(Boolean);
   if (own) return own;
+  if (depth > 2) return undefined;
   for (const child of await childrenOf(e, node.ref)) {
-    const named = await nameIn(e, child);
+    const named = await nameIn(e, child, depth + 1);
     if (named) return named;
   }
   return undefined;
 };
 
-/** The steps 맥손 may try on a control: what it advertises, without AXPick. */
-export const pressable = (node: Node): string[] =>
-  (node.actions ?? []).filter(
-    (a): a is (typeof AX_ACTIONS)[number] => (AX_ACTIONS as readonly string[]).includes(a) && a !== "AXPick",
-  );
+const LADDER = (a: readonly string[]): string[] => AX_ACTIONS.filter((x) => a.includes(x));
 
-/** Whether a ref is an input: one role query, or the reading itself when the engine answers no role. */
-export const seenInput = (e: Engine, windowId: string, ref: string): Promise<boolean> =>
-  (async () => {
-    const roles = ["textfield", "textarea", "combobox", "searchfield"];
-    const all = await Promise.all(roles.map((role) => e.call("ax.query", { target: windowId, query: { role } })));
-    const answered = all.some((q) => !q.error && Array.isArray(q.result) && (q.result as Node[]).length > 0);
-    if (answered)
-      return all
-        .flatMap((q) => (q.error || !Array.isArray(q.result) ? [] : (q.result as Node[]).map((n) => n.ref)))
-        .includes(ref);
-    const snap = await textSnapshot(e, windowId);
-    return new RegExp(`^\\s*- (?:textfield|textarea|searchfield|combobox)\\b[^\\n]*\\[ref=${ref}\\]`, "m").test(snap);
-  })();
+/** Whether a node's role is an input: a Return (AXConfirm) there would send what the field holds. */
+export const INPUT_ROLE =
+  /^(textfield|textarea|searchfield|combobox|text ?area|secure ?text ?field|axtextfield|axtextarea|axsearchfield|axcombobox)$/i;
+
+/** The steps 맥손 may try on a control: what it advertises, in the ladder's order, without AXPick. */
+export const pressable = (node: Node): string[] => LADDER(node.actions ?? []);
+
+/** Whether a ref is an input: its node's role, else the snapshot, else one role query. */
+export const seenInput = async (e: Engine, windowId: string, ref: string, node?: Node): Promise<boolean> => {
+  if (node && INPUT_ROLE.test(node.role)) return true;
+  const read = async (): Promise<string> => textSnapshot(e, windowId);
+  const byRole = await roles(e, windowId);
+  if (byRole) return byRole.includes(ref);
+  return new RegExp(`^\\s*- (?:textfield|textarea|searchfield|combobox)\\b[^\\n]*\\[ref=${ref}\\]`, "m").test(
+    await read(),
+  );
+};
+
+/** The input refs in one role query round, or undefined when the engine answers none of them. */
+const roles = async (e: Engine, windowId: string): Promise<string[] | undefined> => {
+  const names = ["textfield", "textarea", "combobox", "searchfield"];
+  const all = await Promise.all(names.map((role) => e.call("ax.query", { target: windowId, query: { role } })));
+  const answered = all.some((q) => !q.error && Array.isArray(q.result) && (q.result as Node[]).length > 0);
+  return answered
+    ? all.flatMap((q) => (q.error || !Array.isArray(q.result) ? [] : (q.result as Node[]).map((n) => n.ref)))
+    : undefined;
+};
 
 /** A control by ref, or by its name in a fresh reading when the window no longer knows the ref. */
 const refOf = async (e: Engine, windowId: string, ref: string, name?: string): Promise<string | undefined> => {
-  if ((await nodeOf(e, ref)) || !name || !windowId) return ref;
+  if (!name || !windowId) return ref;
   return findRef(await textSnapshot(e, windowId), name);
 };
 
+/** The words of a ref the engine answers for: its own, or its first named descendant (a row names itself in a cell). */
+export const wordsOf = async (e: Engine, ref: string): Promise<string | undefined> => {
+  const node = await nodeOf(e, ref);
+  return node ? nameIn(e, node) : undefined;
+};
+
+/**
+ * Presses a control's ref with the ladder: the control's own AX actions in the ladder's order (AXPress, AXOpen,
+ * AXConfirm), the next one only after -25206 or a -25204 the engine calls safe, AXConfirm never on an input. A ref the
+ * window no longer knows, or a press that landed on nothing, reads the window again (again()) and finds the control by
+ * name, up to two more readings. A control the engine answers for with nothing on the ladder still gets AXPress.
+ */
 export const pressRef = async (
   e: Engine,
   windowId: string,
   ref: string,
   settle: () => Promise<void>,
-  again?: (start: () => Promise<string>, name?: string) => Promise<string | undefined>,
-  action?: string,
+  again?: (read: () => Promise<string>, name?: string) => Promise<string | undefined>,
   name?: string,
 ): Promise<Replay> => {
   const tried = new Set<string>();
-  // A so-far unknown ref with a name: the fresh reading comes first, below.
-  let at: string = action ? ref : ((await refOf(e, windowId, ref, name)) ?? ref);
-  let known = Boolean(await nodeOf(e, at));
+  let at: string = (await refOf(e, windowId, ref, name)) ?? ref;
+  let node = await nodeOf(e, at);
   for (let readings = 1; readings <= READINGS; readings++) {
-    const node = await nodeOf(e, at);
-    // A ref the window never knew is pressed once by that ref alone; its answer decides. Otherwise the control's
-    // advertised actions are tried in order.
-    const ways = action ? [action] : known && node?.actions?.length ? pressable(node) : ["AXPress"];
-    for (const next of ways) {
-      if (next === "AXConfirm" && (await seenInput(e, windowId, at))) continue;
+    for (const next of node ? (pressable(node).length ? pressable(node) : ["AXPress"]) : ["AXPress"]) {
+      if (next === "AXConfirm" && (await seenInput(e, windowId, at, node))) continue;
       const r = await e.call("ax.perform", { ref: at, action: next });
       tried.add(next);
       if (!r.error) {
@@ -136,11 +154,10 @@ export const pressRef = async (
       if (owned(r) || guardUnchanged(r, next) || !(unsupported(r) || notDone(r)))
         return { reply: r, action: next, tried: [...tried] };
     }
-    if (action) break;
     const found = await again?.(() => textSnapshot(e, windowId), name);
     if (!found || found === at) break;
     at = found;
-    known = Boolean(await nodeOf(e, at));
+    node = await nodeOf(e, at);
   }
   return { reply: { error: NOTHING }, action: [...tried].at(-1) ?? "AXPress", tried: [...tried] };
 };

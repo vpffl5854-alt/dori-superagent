@@ -1,5 +1,5 @@
 import type { Engine, Reply } from "./mac-engine.ts";
-import { owned, pressRef, SETTLE_MS, unsupported } from "./mac-ax.ts";
+import { AX_ERROR, owned, pressRef, SETTLE_MS, unsupported } from "./mac-ax.ts";
 import { findRef, findWindow, type MacTask, parseStep, shownValues, showsValue, type Win } from "./mac.ts";
 import {
   closesWindow,
@@ -13,9 +13,9 @@ import {
 
 /**
  * One Mac task on the engine: find the app's window, wait while the owner is using that app (its window is the
- * front one), photo before, press each step by its accessibility name (AXPress first, then AXOpen, AXConfirm and
- * AXPick, the control found again by name in a fresh reading - mac-ax.ts), check the expected value, photo after.
- * The stop switch is read before every step.
+ * front one), photo before, press each step by its accessibility name (the control's own AX actions, in the ladder's
+ * order: AXPress, AXOpen, AXConfirm - mac-ax.ts), check the expected value, photo after. The stop switch is read
+ * before every step.
  */
 export type RunOpts = {
   readonly stopped: () => boolean;
@@ -124,7 +124,7 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
       if (st.kind === "menu") r = await e.call("menus.select", { windowId: w.id, path: st.path });
       else if (st.kind === "key") r = await e.call("keyChord", { target: w.id, keys: st.keys });
       else {
-        const pressed = await pressRef(e, w.id, ref ?? "", settle(o), byName, undefined, name);
+        const pressed = await pressRef(e, w.id, ref ?? "", settle(o), byName, name);
         tried = pressed.tried;
         r = pressed.reply;
       }
@@ -160,13 +160,11 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
       if (needsFront(r)) return done(false, `"${step}" 못 했어요: ${FRONT_NEEDED_NOTE}`, [], w.id);
       // A press that no advertised action of the control could carry is not a wait for the owner: the next try is the
       // same. A -25206 of the last action also lands here.
-      if (st.kind === "press" && !unsupported(r) && !owned(r))
-        return done(
-          false,
-          `"${step}" 못 했어요: AX 누르기가 안 먹어요(시도: ${tried.join(", ")}): ${refused(r)}`,
-          [],
-          w.id,
-        );
+      if (st.kind === "press" && !unsupported(r) && !owned(r)) {
+        const ax = tried.length > 0 && AX_ERROR.test(r.error?.message ?? "");
+        const why = ax ? `AX 누르기가 안 먹어요(시도: ${tried.join(", ")}): ${refused(r)}` : refused(r);
+        return done(false, `"${step}" 못 했어요: ${why}`, [], w.id);
+      }
       if (!heldForOwner(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);
       waited++;
       await o.sleep(o.waitMs);
