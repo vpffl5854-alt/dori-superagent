@@ -10,7 +10,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LOAD_MS = 4000;
 
 const tabOf = async (args) => {
-  if (args && args.tabId) return browser.tabs.get(args.tabId);
+  if (args?.tabId) return browser.tabs.get(args.tabId);
   const [t] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!t) throw new Error("no active tab");
   return t;
@@ -38,7 +38,7 @@ const ask = (tabId, msg) =>
     }),
   ]);
 const fromPage = (r) => {
-  if (r && r.pageError) throw new Error(r.pageError);
+  if (r?.pageError) throw new Error(r.pageError);
   return r;
 };
 // A site 도리 손 may not touch gets no page script, and putting one in waits on Safari's permission banner forever
@@ -112,13 +112,13 @@ const loop = async () => {
       const out = run
         ? await run(c.args || {}).then(
             (data) => ({ ok: true, data }),
-            (e) => ({ ok: false, error: String((e && e.message) || e) }),
+            (e) => ({ ok: false, error: String(e?.message || e) }),
           )
         : { ok: false, error: `unknown op ${c.op}` };
       await fetch(`${BASE}/result`, { ...H, method: "POST", body: JSON.stringify({ id: c.id, ...out }) });
     } catch (e) {
       // Tell the bridge why, so a failure here is visible on the Mac (GET: works even when a POST would not).
-      fetch(`${BASE}/log?e=${encodeURIComponent(String((e && e.message) || e)).slice(0, 300)}`, H).catch(() => {});
+      fetch(`${BASE}/log?e=${encodeURIComponent(String(e?.message || e)).slice(0, 300)}`, H).catch(() => {});
       await sleep(3000);
     }
   }
