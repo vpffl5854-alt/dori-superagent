@@ -146,10 +146,7 @@ const evalCmd: Command = async ({ opt, values, config }) => {
 /** A boolean flag is on for `--background` and for the paired value parseArgs leaves in strict:false mode. */
 export const flagOn = (v: string | boolean | (string | boolean)[] | undefined): boolean => v === true || v === "true";
 
-/**
- * `deploy`'s own options from the parsed flags. `util.parseArgs` in strict:false mode hands a boolean flag over as the
- * string "true", so every flag goes through `flagOn`; `=== true` read `--force` as off (2026-12-10 review, HIGH).
- */
+/** `deploy`'s flags: strict:false parseArgs hands a boolean over as "true", so `=== true` read `--force` as off (review, HIGH). */
 export const deployOptions = (
   values: Readonly<Record<string, string | boolean | (string | boolean)[] | undefined>>,
   c: DeployConfig,
