@@ -115,10 +115,12 @@ test("a swap that fails after two files restores the first two", () => {
   const fake = join(b.home, "bin");
   mkdirSync(fake, { recursive: true });
   const counter = join(b.home, "swap-count");
-  // Only forward swaps count: restore's own moves come from backup/ and must always succeed.
+  // Only forward swaps count: restore's own moves come from backup/ and must always succeed. The initial install above
+  // left every installed copy equal to its render, so a fake that counted restore's moves too would still pass with the
+  // restore deleted - this test went green that way once (2026-12-11 review), and the case counts moves by source.
   writeFileSync(
     join(fake, "mv"),
-    `#!/bin/sh\ncase "$1" in */.dori-plists.*/backup/*) ;; */.dori-plists.*/*) n=$(( $(cat '${counter}' 2>/dev/null || echo 0) + 1 )); echo $n >'${counter}'; [ "$n" -lt 3 ] || exit 1;; esac\nexec /bin/mv "$@"\n`,
+    `#!/bin/sh\ncase "$1" in */.dori-plists.*/backup/*) exec /bin/mv "$@";; */.dori-plists.*/*) n=$(( $(cat '${counter}' 2>/dev/null || echo 0) + 1 )); echo $n >'${counter}'; [ "$n" -lt 3 ] || exit 1;; esac\nexec /bin/mv "$@"\n`,
   );
   chmodSync(join(fake, "mv"), 0o755);
   try {
