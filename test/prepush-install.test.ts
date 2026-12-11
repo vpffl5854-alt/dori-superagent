@@ -1,16 +1,7 @@
 import { expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   checkout,
@@ -21,7 +12,6 @@ import {
   install,
   probe,
   real,
-  realGit,
   roots,
   shimOf,
 } from "./prepush-install-rig.ts";
@@ -216,7 +206,7 @@ test("the body is handed git's arguments (the pushed remote first) whatever stdi
   // git runs a hook as pre-push <remote> <url>; a shim that shifts the first argument on a TTY takes the remote away.
   const seen = join(mkdtempSync(join(tmpdir(), "dori-shim-args-")), "args.txt");
   roots.push(dirname(seen));
-  const body = '#!/bin/bash\nprintf \'%s|%s\\n\' "$1" "$2" >\'' + seen + "'\n";
+  const body = `#!/bin/bash\nprintf '%s|%s\\n' "$1" "$2" >'${seen}'\n`;
   const repo = checkout({ write: { "ops/hooks/pre-push": body } });
   install(repo);
   const r = Bun.spawnSync(["/bin/bash", hookPath(repo), "origin", "https://example.invalid/r.git"], {
