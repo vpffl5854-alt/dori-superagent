@@ -20,16 +20,7 @@ const CWD = "/tmp/dori-test-workspace";
 
 /** Prefixes the gate must refuse, one sample id each. The parser test and the receiver test both read this list, so a prefix
  * added to one side cannot silently skip the other. */
-const REFUSED_PREFIXES = [
-  ["A0AB12CD3", "A"],
-  ["B0AB12CD3", "B"],
-  ["C0AB12CD3", "C"],
-  ["D0AB12CD3", "D"],
-  ["E0AB12CD3", "E"],
-  ["G0AB12CD3", "G"],
-  ["S0AB12CD3", "S"],
-  ["T0AB12CD3", "T"],
-] as const;
+const REFUSED_PREFIXES = ["A", "B", "C", "D", "E", "G", "S", "T"].map((p) => [`${p}0AB12CD3`, p] as const);
 
 const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "slack-owner-id-"));
@@ -95,18 +86,12 @@ test("whitespace from a copied .env line is trimmed, not treated as a bad id", (
   expect(said).toEqual([]);
 });
 
-test("a bot-account id (B…) is refused at startup: bot posts are filtered before the owner compare", () => {
-  const { result, said } = capture("B0AB12CD3");
-  expect(result).toEqual({ kind: "not-user-id", prefix: "B" });
-  expect(said).toEqual([]);
-});
-
 test("an id Slack issued without a digit (USLACKBOT) parses as the owner and says out loud that it receives nothing", () => {
   const { result, said } = capture("USLACKBOT");
   expect(result).toEqual({ kind: "owner", ownerId: "USLACKBOT" });
   // Accepted, but bot posts are filtered before the owner comparison: starting quietly is the silent no-answer state.
   expect(said).toHaveLength(1);
-  expect(said[0]).toContain("bot account");
+  expect(said[0]).toContain("USLACKBOT");
   expect(said[0]).toContain("receives nothing");
 });
 
@@ -114,6 +99,48 @@ test("a Grid member id without a digit (WSLACKBOT) is the owner, silently", () =
   const { result, said } = capture("WSLACKBOT");
   expect(result).toEqual({ kind: "owner", ownerId: "WSLACKBOT" });
   expect(said).toEqual([]);
+});
+
+test("a non-member id without a digit (TFOR1ABCD) is refused: the prefix decides, not a digit", () => {
+  for (const raw of ["TFOR1ABCD", "AFOR1", "CFOR1X"]) {
+    const { result, said } = capture(raw);
+    expect({ raw, result }).toEqual({ raw, result: { kind: "not-user-id", prefix: raw.charAt(0) } });
+    expect(said).toEqual([]);
+  }
+});
+
+test("a short word under a refused prefix is refused too: the prefix alone decides", () => {
+  for (const raw of ["DEV", "TEAM", "SUPPORT"]) {
+    const { result, said } = capture(raw);
+    expect({ raw, result }).toEqual({ raw, result: { kind: "not-user-id", prefix: raw.charAt(0) } });
+    expect(said).toEqual([]);
+  }
+});
+
+test("the refusal line keeps its instruction, and its whole first sentence, inside the 300-char WARN bound", () => {
+  // It is printed like every other WARN line; a cut here lands on the part that tells the operator what to do.
+  for (const prefix of ["A", "B", "C", "D", "E", "G", "S", "T"]) {
+    const line = ownerIdRefusal(prefix);
+    expect(line.length).toBeLessThanOrEqual(300);
+    expect(
+      line.startsWith(`Refuses to start: DORI_SLACK_OWNER_ID starts with ${prefix}, which is not a member id`),
+    ).toBe(true);
+    expect(line).toContain("set it to your own U… id, or W… on Enterprise Grid");
+    // The cut, when one happens, lands in the explanation: the sentence that names the cause is whole.
+    const shown = line.slice(line.indexOf(". A ") + 2);
+    expect({ prefix, whole: shown }).toEqual({
+      prefix,
+      whole: `A ${prefix}… id never matches a message from a person, so the receiver would answer nothing`,
+    });
+  }
+});
+
+test("the bot-account warning echoes only the known constant", () => {
+  const [line = ""] = capture("USLACKBOT").said;
+  expect(line).toContain("USLACKBOT");
+  // The line is built from the constant, so it says "use your own id" rather than depending on the echo being harmless.
+  const match = /^WARN DORI_SLACK_OWNER_ID names (\S+):/.exec(line);
+  expect(match?.[1]).toBe("USLACKBOT");
 });
 
 test("a pasted placeholder is not an owner id: it takes the warn-and-run path, never a silent start", () => {
@@ -213,7 +240,8 @@ test("a malformed id refuses every message, and the value is not echoed", () => 
 });
 
 test("an uppercased word is a malformed id (warn and run), not an id of another kind", () => {
-  for (const raw of ["OWNER", "TODO"]) {
+  // The refused prefixes are left out on purpose: an id under one of them (`TODO` → `T…`) is refused by the prefix rule now.
+  for (const raw of ["OWNER", "Z0AB12CD3"]) {
     const { result, said } = capture(raw);
     expect(result).toEqual({ kind: "refuse", why: "malformed" });
     expect(said).toHaveLength(1);

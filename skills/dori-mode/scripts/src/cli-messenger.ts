@@ -186,6 +186,9 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
     return await runTelegramInbound({ config, clock: realClock, run, env: process.env, die }, minutes);
   if (key === "discord") return await discordInbound(config);
   if (key !== "slack") die("inbound supports slack, telegram or discord");
+  // Read the gate before the token: an id that can never be the owner ends the run on its own line, and asking for the token
+  // first would answer a different problem ("DORI_SLACK_TOKEN is not set") than the one the operator has.
+  const ownerGate = ownerFrom(process.env["DORI_SLACK_OWNER_ID"]);
   return await runSlackInbound(
     {
       config,
@@ -194,7 +197,7 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
       run,
       ledger: new ThreadLedger(`${config.stateDir}/slack-threads.json`),
       log: slackInboundLog(config),
-      ownerGate: ownerFrom(process.env["DORI_SLACK_OWNER_ID"]),
+      ownerGate,
       env: process.env,
       die,
     },

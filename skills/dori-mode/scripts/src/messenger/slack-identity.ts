@@ -37,16 +37,24 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
  * posts before the owner compare, so an owner set to it receives nothing. That is the bot filter's contract, not this
  * check's; the docs say so out loud.
  *
- * The digit in `slackObjectIdShape` decides the *new* refusals only: it keeps an uppercased word (`OWNER`) on the older
- * warn-and-run path instead of a startup refusal it does not deserve.
+ * The prefix decides (`slackObjectIdShape`): a digit is not required, because Slack issues ids such as `TFOR…` that carry
+ * none, and a shorter one would leave those on the quiet warn path that this check exists to replace.
  */
 const ownerIdShape = /^[UW][A-Z0-9]+$/;
-const slackObjectIdShape = /^[A-Z][A-Z0-9]*\d[A-Z0-9]*$/;
+const slackObjectIdShape = /^[A-Z][A-Z0-9]*$/;
 const neverSenderPrefixes: ReadonlySet<string> = new Set(["A", "B", "C", "D", "E", "G", "S", "T"]);
 
 /** Slack's own bot account. Its id matches the owner shape, but every post it writes carries `bot_id` and is dropped before
  * the owner comparison, so an owner set to it would receive nothing — worth recognising by name rather than starting quiet. */
 const KNOWN_BOT_ACCOUNT_IDS: ReadonlySet<string> = new Set(["USLACKBOT"]);
+
+/**
+ * The bot-account warning line. It names the id only when that id is one of the constants above — never the value the
+ * operator typed — so the warning can say "use your own id" loudly without the "the value is never echoed" rule depending
+ * on which branch happens to reach it. Uppercased, because Slack ids are case-insensitive.
+ */
+const botAccountWarning = (id: string): string =>
+  `WARN DORI_SLACK_OWNER_ID names ${KNOWN_BOT_ACCOUNT_IDS.has(id.toUpperCase()) ? id.toUpperCase() : "a known bot account"}: its posts are filtered before the owner comparison, so it receives nothing — use your own ${OWNER_ID_HINT}`;
 
 /** The ids a good `DORI_SLACK_OWNER_ID` looks like, named once so the warnings and the refusal cannot disagree. */
 const OWNER_ID_HINT = "U… id, or W… on Enterprise Grid";
@@ -56,9 +64,12 @@ const OWNER_ID_HINT = "U… id, or W… on Enterprise Grid";
  * sender — app, bot, channel, DM, group DM, user group, workspace, enterprise — so the gate would hold back every message and
  * the room would stop answering with no visible cause. Refusing to start is louder than a warning that can scroll past, and
  * it cannot be mistaken for a receiver that is simply quiet.
+ *
+ * The instruction comes first and the explanation after it, so the 300-char bound (the same one every WARN line takes) can
+ * only ever cut the explanation; the prefix, which is the value's first character, is the one thing quoted back.
  */
 export const ownerIdRefusal = (prefix: string): string =>
-  `DORI_SLACK_OWNER_ID starts with ${prefix}: that is not a member id. Set it to your own ${OWNER_ID_HINT} — ${prefix}… ids never match a message from a person, so the receiver refuses to start`.slice(
+  `Refuses to start: DORI_SLACK_OWNER_ID starts with ${prefix}, which is not a member id — set it to your own ${OWNER_ID_HINT}. A ${prefix}… id never matches a message from a person, so the receiver would answer nothing`.slice(
     0,
     300,
   );
@@ -89,12 +100,7 @@ export const ownerFrom = (raw: string | undefined): OwnerGate => {
   // The original rule (`^[UW][A-Z0-9]+$`): any member id, with or without a digit; a placeholder falls through to the warning.
   if (ownerIdShape.test(id) && KNOWN_BOT_ACCOUNT_IDS.has(id.toUpperCase())) {
     // Accepted as an id, but it can never receive: say so instead of starting a receiver that answers nobody.
-    console.log(
-      `WARN DORI_SLACK_OWNER_ID names a bot account (${id}): its posts are filtered before the owner comparison, so it receives nothing — use your own ${OWNER_ID_HINT}`.slice(
-        0,
-        300,
-      ),
-    );
+    console.log(botAccountWarning(id).slice(0, 300));
     return { kind: "owner", ownerId: id };
   }
   if (ownerIdShape.test(id)) return { kind: "owner", ownerId: id };
