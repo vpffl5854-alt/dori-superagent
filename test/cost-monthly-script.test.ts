@@ -56,6 +56,28 @@ test("DORI_CONFIG is final: a config without an owner drops the report instead o
   expect(r.code).toBe(1);
 });
 
+test("DORI_CONFIG naming a missing file drops the report instead of falling back", () => {
+  const home = mkdtempSync(join(tmpdir(), "cost-monthly-cfg-missing-"));
+  roots.push(home);
+  const r = run({
+    configs: { "~/.dori-superagent/config.json": "superagent-owner" },
+    env: { DORI_CONFIG: join(home, "nowhere.json") },
+  });
+  expect(r.out).toContain("no telegram recipient");
+  expect(r.code).toBe(1);
+});
+
+test("with DORI_HOME set and no owner there, the host's ~/.dori-superagent config is still read", () => {
+  const home = mkdtempSync(join(tmpdir(), "cost-monthly-dh-fallthrough-"));
+  const store = mkdtempSync(join(tmpdir(), "cost-monthly-dh-store-"));
+  roots.push(home, store);
+  const r = run({
+    configs: { "~/.dori-superagent/config.json": "superagent-owner" },
+    env: { DORI_CONFIG: undefined, DORI_HOME: store },
+  });
+  expect(r.out).toContain("upload superagent-owner");
+});
+
 test("DORI_CONFIG wins over every other config", () => {
   const home = mkdtempSync(join(tmpdir(), "cost-monthly-cfg-"));
   roots.push(home);
