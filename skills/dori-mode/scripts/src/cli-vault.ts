@@ -10,7 +10,7 @@ import {
   vaultDir,
   writeSecret,
 } from "../../../../src/vault.ts";
-import { vaultFiles, vaultNames } from "../../../../src/vault-list.ts";
+import { vaultMoves, vaultFiles, vaultNames } from "../../../../src/vault-list.ts";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 
@@ -102,7 +102,7 @@ export const migratePlan = (
   inKeychain: (name: string) => string | undefined,
   dryRun = false,
 ): Plan[] =>
-  vaultFiles(dir).map((name): Plan => {
+  vaultMoves(dir).map((name): Plan => {
     const path = join(dir, name);
     const readers = outside[name] ?? [];
     if (keep.includes(name)) return { name, path, action: "keep", readers };
@@ -130,11 +130,11 @@ export const moves = (p: Plan): boolean => p.action === "store" || p.action === 
  * the file to `.bak-vault`. A file that changed since the plan is left in place, and one whose mode was repaired and did
  * not become private again is not moved at all.
  */
-export const migrateOne = (security: Security, p: Plan): string => {
+export const migrateOne = (security: Security, p: Plan, plannedDry = false): string => {
   const value = p.value ?? "";
-  const now = readSecretFileTightened(p.path);
-  if (now === undefined) return die(`${p.path} is not readable now; left in place, run migrate again`);
-  if (now.value.trim() !== value) return die(`${p.path} changed since the plan; left in place, run migrate again`);
+  const now = readSecretFileTightened(p.path, !p.repaired && !plannedDry);
+  if (now === undefined || now.value.trim() !== value)
+    return die(`${p.path} changed since the plan; left in place, run migrate again`);
   if (p.action === "store") writeSecret(security, p.name, value);
   if (keychainVault(security, "darwin").get(`dori-${p.name}`) !== value)
     return die(`dori-${p.name} did not read back as stored; ${p.path} left in place`);

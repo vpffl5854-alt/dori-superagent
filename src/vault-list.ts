@@ -51,7 +51,7 @@ export const keychainItems = (dump: string): Array<[string, string]> => {
 };
 
 /** A file of a secrets directory that `migrate` may move: a regular file, not a backup or a half-written temp. A link is
- * listed too, so migrate names it as refused (the read check rejects it) rather than leaving it out of the report. */
+ * `migratable` too, for `migrate` to name it as refused; `vault list` shows only the regular files. */
 export const migratable = (path: string): boolean => {
   const skip = [".bak-vault", ".bak", ".tmp"];
   const name = path.split("/").pop() ?? "";
@@ -59,10 +59,16 @@ export const migratable = (path: string): boolean => {
   return !skip.some((suffix) => name.endsWith(suffix)) && (st.isFile() || st.isSymbolicLink());
 };
 
-/** The names a migrate would store under `dir`: every regular file directly in it, sorted. */
-export const vaultFiles = (dir: string): string[] =>
+const namesIn = (dir: string, pick: (path: string) => boolean): string[] =>
   existsSync(dir)
     ? readdirSync(dir)
-        .filter((name) => migratable(join(dir, name)))
+        .filter((name) => pick(join(dir, name)))
         .sort()
     : [];
+
+/** The names a `vault list` shows: every regular file directly in `dir`, sorted. */
+export const vaultFiles = (dir: string): string[] =>
+  namesIn(dir, (path) => migratable(path) && !lstatSync(path).isSymbolicLink());
+
+/** The names a `migrate` plans over: every file or link directly in `dir`, sorted. */
+export const vaultMoves = (dir: string): string[] => namesIn(dir, migratable);

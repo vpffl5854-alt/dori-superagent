@@ -38,7 +38,7 @@ export const readSecretFile = (path: string): string | undefined => {
 /**
  * The same read with this user's loose mode (0644) turned to 0600 first: the chmod is `fchmod` on the descriptor that is
  * read as a plain file this user owns, so a link is never followed and another user's file never chmodded. `repaired`
- * says a chmod happened. With `write` false (a dry run) the file is left as it is.
+ * says the mode is loose, so a dry run (write false) plans what a real run does and only leaves the file as it is.
  */
 export const readSecretFileTightened = (
   path: string,
@@ -47,9 +47,8 @@ export const readSecretFileTightened = (
   const fd = openSecret(path);
   if (fd === undefined) return undefined;
   try {
-    const { st, loose } = checkDescriptor(path, fd);
-    if (loose && !write) refuseLoose(path, st.mode);
-    if (loose) fchmodSync(fd, 0o600);
+    const { loose } = checkDescriptor(path, fd);
+    if (loose && write) fchmodSync(fd, 0o600);
     return { value: readFileSync(fd, "utf8"), repaired: loose };
   } finally {
     closeSync(fd);

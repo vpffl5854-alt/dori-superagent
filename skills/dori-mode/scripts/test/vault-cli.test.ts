@@ -15,7 +15,7 @@ test("migrate --dry-run names what it would move and moves nothing; migrate stor
   const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
   expect(dry.code).toBe(0);
   expect(dry.out).toContain(`VAULT_WOULD_STORE discord-token\t${FAKE.length} chars`);
-  expect(dry.out).toMatch(/VAULT_(EMPTY empty-key\tleft in place|REFUSED empty-key\t.*chmod 600)/);
+  expect(dry.out).toContain("VAULT_EMPTY empty-key\tleft in place");
   expect(dry.out).toContain("VAULT_WOULD_STORE youtube-token.json\t7 chars");
   expect(dry.out).toContain("VAULT_DRY_RUN 2 of 3 would move");
   expect(dry.out).not.toContain(FAKE);
@@ -82,11 +82,9 @@ test("a 0644 token is turned to 0600 and moved, never left on disk for others to
   symlinkSync(join(r.secrets, "instinct-token"), join(r.secrets, "linked-token"));
 
   const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
-  expect(dry.out).toMatch(
-    /VAULT_(WOULD_STORE cheapllm-key\t15 chars\tchmod 600|REFUSED cheapllm-key\t.*mode 644.*chmod 600)/,
-  );
+  expect(dry.out).toContain("VAULT_WOULD_STORE cheapllm-key\t15 chars\tchmod 600: it was open to group or others");
   expect(dry.out).toMatch(/VAULT_REFUSED linked-token\t.*symbolic link.*left in place/);
-  expect(dry.out).toMatch(/VAULT_DRY_RUN [12] of 3 would move/);
+  expect(dry.out).toContain("VAULT_DRY_RUN 2 of 3 would move");
 
   const done = await r.vault(["migrate", "--outside", "/nonexistent"]);
   expect(done.code).toBe(0);
@@ -118,9 +116,7 @@ test("a file locked to mode 000 is named and left alone; the rest of the migrate
 
   const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
   expect(dry.code).toBe(0);
-  expect(dry.out).toMatch(
-    /VAULT_(LOCKED instinct-token\tnot readable, left in place|REFUSED instinct-token\t.*chmod 600)/,
-  );
+  expect(dry.out).toContain("VAULT_REFUSED instinct-token\tnot readable by this user; chmod 600 it; left in place");
   expect(dry.out).toContain("VAULT_DRY_RUN 1 of 2 would move");
 
   const done = await r.vault(["migrate", "--outside", "/nonexistent"]);
