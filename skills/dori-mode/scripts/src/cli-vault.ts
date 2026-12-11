@@ -1,6 +1,7 @@
 /** dori vault get|set|list|migrate: the Mac keychain as dori's one place for secrets (src/vault.ts). */
-import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
+import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { readSecretFile } from "../../../../src/secret-file.ts";
 import {
   type Security,
   keychainVault,
@@ -75,10 +76,17 @@ export type Plan = {
   readonly value?: string;
 };
 
-/** The file's trimmed text, or undefined when this user may not read it (a token locked to mode 000 on purpose). */
+/** The file's trimmed text, or undefined when there is nothing to move: a file this user may not read (locked to mode 000
+ * on purpose) or one the permission check refuses (a link, another owner, mode 0644) is left where it is. */
 const readable = (path: string): string | undefined => {
   try {
-    return readFileSync(path, "utf8").trim();
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    closeSync(fd);
+  } catch {
+    return undefined;
+  }
+  try {
+    return readSecretFile(path) ?? "";
   } catch {
     return undefined;
   }

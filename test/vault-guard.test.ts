@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -45,7 +45,7 @@ test("a name that could break the security -i line is refused before anything is
 test("a token file named by any path is that same file (the live-eval discordTokenFile setting)", () => {
   const home = mkdtempSync(join(tmpdir(), "vault-home-"));
   const far = mkdtempSync(join(tmpdir(), "vault-far-"));
-  writeFileSync(join(far, "tok"), `${FAKE}-custom\n`);
+  writeFileSync(join(far, "tok"), `${FAKE}-custom\n`, { mode: 0o600 });
   const security = fakeSecurity({ "dori-tok": "keychain-value" });
   expect(readSecretPath(join(far, "tok"), keychainVault(security, "darwin"), home)).toBe(`${FAKE}-custom`);
   expect(security.calls).toEqual([]);
@@ -111,6 +111,7 @@ test("a refusal is kept for the ttl too: a keychain that wants the screen costs 
 test("the Cue guard's candidates are the file and the keychain both; a refused keychain still leaves the file", () => {
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
   writeFileSync(join(dir, "discord-token"), "file-value");
+  chmodSync(join(dir, "discord-token"), 0o600);
   const both = keychainVault(fakeSecurity({ "dori-discord-token": "keychain-value" }), "darwin");
   expect(secretCandidates(join(dir, "discord-token"), both, dir).sort()).toEqual(["file-value", "keychain-value"]);
   const denied: Security = {
