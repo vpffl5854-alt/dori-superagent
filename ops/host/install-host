@@ -37,15 +37,50 @@ done
 
 home="${HOME:-}"
 [ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
-# The store the product itself reads: DORI_CONFIG, else DORI_HOME, else the home these jobs launch in
-# (`$HOME/.dori-superagent`), so a rendered DORI_CONFIG always points at the file both `dori` commands and the installed
-# jobs load. Defaulting to `~/.dori` sent dorichat/briefing/backup at a config that need not exist, since their plists put
-# WorkingDirectory in `~/.dori-superagent` (#29 review). An explicit DORI_CONFIG or DORI_HOME still wins.
-config="${DORI_CONFIG:-${DORI_HOME:-$home/.dori-superagent}/config.json}"
+# The store the product itself reads, in the product's order (src/store.ts:46): DORI_CONFIG, else DORI_HOME, else
+# ~/.dori/config.json. A host installed under ~/.dori-superagent is handed the file explicitly through DORI_CONFIG when the
+# owner sets it here, and never by guessing a second rung the receiver does not load (#29 review).
+config="${DORI_CONFIG:-${DORI_HOME:-$home/.dori}/config.json}"
 store="$(dirname -- "$config")"
 export DORI_CONFIG="$config"
-# Rendered plists name the config explicitly instead of leaving each job to derive it from its WorkingDirectory
-# (__HOME__/.dori-superagent), which is not the store whenever DORI_CONFIG or DORI_HOME points elsewhere (#29 review).
+# The bridge will not pass a single message on without `discordOwner` (its OWNER gate exits 1), and nothing else in the
+# product writes that key, so a fresh host would lose the lead hand-off the literal owner name used to give. This step
+# has the owner's name at hand: SUPERDORI_OWNER or discordOwner from the environment is written once into the store
+# config, and an existing value is never overwritten. With neither set the render still finishes and says how to fix it.
+owner_name="$(printf '%s' "${SUPERDORI_OWNER:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+if [ -z "$owner_name" ] && [ -r "$config" ]; then
+  owner_name="$(python3 -c 'import json,sys
+try:
+    print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())
+except Exception:
+    sys.exit(0)' "$config" 2>/dev/null)"
+fi
+if [ -n "$owner_name" ]; then
+  mkdir -p "$store" || { echo "install-host: could not create $store" >&2; exit 1; }
+  python3 -c 'import json,os,sys
+path, want = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as f:
+        data = json.load(f)
+except FileNotFoundError:
+    data = {}
+except Exception:
+    print("install-host: %s is not readable JSON, so discordOwner was not written" % path, file=sys.stderr)
+    sys.exit(0)
+if not isinstance(data, dict):
+    print("install-host: %s is not a JSON object, so discordOwner was not written" % path, file=sys.stderr)
+    sys.exit(0)
+if str(data.get("discordOwner", "") or "").strip():
+    sys.exit(0)
+data["discordOwner"] = want
+tmp = path + ".install-host.tmp"
+with open(tmp, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+os.replace(tmp, path)' "$config" "$owner_name" || { echo "install-host: could not write discordOwner in $config" >&2; exit 1; }
+else
+  echo "install-host: no discordOwner in the environment (SUPERDORI_OWNER) and none in $config: the discord bridge will refuse every message until one is set." >&2
+fi
 # One check for both values, because both are substituted into the plists by `sed`: only an absolute path of plain
 # characters may go there. `|`, `\`, `&`, quotes, whitespace and newlines all break the s||| substitution or the XML.
 case "$home$store" in
@@ -54,6 +89,17 @@ case "$home$store" in
     exit 1
     ;;
 esac
+case "$config" in
+  */config.json) ;;
+  *)
+    echo "install-host: the config must be a config.json file: $config" >&2
+    exit 1
+    ;;
+esac
+if [ "$store" = "/" ]; then
+  echo "install-host: the store cannot be the filesystem root" >&2
+  exit 1
+fi
 for carried in "$home" "$store"; do
   case "$carried" in
     /*) ;;

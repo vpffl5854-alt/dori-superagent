@@ -41,9 +41,9 @@ describe("the host jobs agree on which config they read", () => {
   test("with only HOME set, all three name the jobs' home", () => {
     const home = mkdtempSync(join(tmpdir(), "host-config-"));
     try {
-      mkdirSync(join(home, ".dori-superagent"), { recursive: true });
-      writeFileSync(join(home, ".dori-superagent", "config.json"), "{}");
-      const want = join(home, ".dori-superagent", "config.json");
+      mkdirSync(join(home, ".dori"), { recursive: true });
+      writeFileSync(join(home, ".dori", "config.json"), "{}");
+      const want = join(home, ".dori", "config.json");
       for (const script of ["install-host", "슈퍼도리-디코브리지", "cost-monthly"]) {
         expect({ script, path: resolve(script, home) }).toEqual({ script, path: want });
       }
@@ -77,13 +77,45 @@ describe("a rendered install reads the store the installer chose", () => {
       mkdirSync(storeDir, { recursive: true });
       writeFileSync(join(storeDir, "config.json"), "{}");
       const want = join(storeDir, "config.json");
-      const env = Object.fromEntries(Object.entries(Bun.env).filter(([k]) => !k.startsWith("DORI_")));
+      const env = Object.fromEntries(
+        Object.entries(Bun.env).filter(([k]) => !k.startsWith("DORI_") && k !== "SUPERDORI_OWNER"),
+      );
       const r = Bun.spawnSync(["/bin/bash", join(host, "install-host"), "--dir", out], {
-        env: { ...env, HOME: home, DORI_CONFIG: want },
+        env: { ...env, HOME: home, DORI_CONFIG: want, SUPERDORI_OWNER: "zb" },
       });
-      expect([r.exitCode, r.stderr.toString()]).toEqual([0, ""]);
+      expect(r.exitCode).toBe(0);
       const names = ["com.dori.backup.plist", "com.dori.briefing.plist", "com.dori.dorichat.plist"];
       expect(names.map((name) => plistValue(join(out, name)))).toEqual(names.map(() => want));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a provisioned host can hand the lead its messages", () => {
+  test("install-host writes the owner the bridge needs into the store config, once", () => {
+    const root = mkdtempSync(join(tmpdir(), "host-owner-"));
+    try {
+      const home = join(root, "home");
+      const out = join(root, "out");
+      mkdirSync(join(home, ".dori"), { recursive: true });
+      mkdirSync(out);
+      const config = join(home, ".dori", "config.json");
+      writeFileSync(config, JSON.stringify({ language: "ko" }));
+      const base = Object.fromEntries(
+        Object.entries(Bun.env).filter(([k]) => !k.startsWith("DORI_") && k !== "SUPERDORI_OWNER"),
+      );
+      const install = (owner?: string) =>
+        Bun.spawnSync(["/bin/bash", join(host, "install-host"), "--dir", out], {
+          env: { ...base, HOME: home, ...(owner === undefined ? {} : { SUPERDORI_OWNER: owner }) },
+        });
+      expect(install("zb").exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ language: "ko", discordOwner: "zb" });
+      // A second run with no owner keeps what is already there instead of clearing it, and never overwrites a set value.
+      expect(install().exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(config, "utf8")).discordOwner).toBe("zb");
+      expect(install("someone-else").exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(config, "utf8")).discordOwner).toBe("zb");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

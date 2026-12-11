@@ -69,13 +69,12 @@ test("every template renders the machine's home in place of __HOME__ and stays a
       expect(text).toContain(b.home);
       if (Bun.which("plutil")) expect(Bun.spawnSync(["plutil", "-lint", join(b.out, name)]).exitCode).toBe(0);
     }
-    // A plain run with no DORI_* variables: repo and logs under the real home, the config in the host jobs' own home
-    // (~/.dori-superagent), which is what these plists' WorkingDirectory and discord-chat-lane use. Every job that
-    // carries a DORI_CONFIG must name that same file, or it loads a config the host does not have (#29 review).
+    // A plain run with no DORI_* variables: repo and logs under the real home, the config where the product itself
+    // looks for it (~/.dori/config.json, src/store.ts), which every job carrying a DORI_CONFIG must name (#29 review).
     const backup = readFileSync(join(b.out, "com.dori.backup.plist"), "utf8");
     expect(backup).toContain(join(b.home, "dori-superagent/ops/backup/dori-backup"));
     expect(backup).toContain(join(b.home, ".dori-superagent/logs/backup.log"));
-    const config = join(b.home, ".dori-superagent/config.json");
+    const config = join(b.home, ".dori/config.json");
     for (const name of ["com.dori.backup.plist", "com.dori.briefing.plist", "com.dori.dorichat.plist"]) {
       const text = readFileSync(join(b.out, name), "utf8");
       if (!text.includes("DORI_CONFIG")) continue;

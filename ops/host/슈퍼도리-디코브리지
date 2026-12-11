@@ -24,21 +24,17 @@ try:
 except Exception:
     sys.exit(0)' "$(config_path)" 2>/dev/null
 }
-# This home's config, by the product's own rule (src/store.ts:46), then the home the installed jobs actually run in:
-# DORI_CONFIG, else DORI_HOME, else ~/.dori-superagent/config.json, else ~/.dori/config.json. A host that keeps its
-# records in ~/.dori-superagent (this Mac, and every host install-host provisions) has no ~/.dori/config.json, and the
-# bridge refused every message there (2026-12-10 review).
+# The product's own rule, not a second one (src/store.ts:46, skills/dori-mode/scripts/src/config.ts:123): DORI_CONFIG,
+# else DORI_HOME, else ~/.dori/config.json. An extra ~/.dori-superagent rung here read a file the receiver that decides
+# owner-ness never loads, so owner posts went to route=chat and the lead got nothing (#29 review).
 config_path() {
   if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; return; fi
   if [ -n "${DORI_HOME:-}" ]; then printf '%s' "$DORI_HOME/config.json"; return; fi
-  if [ -r "$HOME/.dori-superagent/config.json" ]; then printf '%s' "$HOME/.dori-superagent/config.json"; return; fi
   printf '%s' "$HOME/.dori/config.json"
 }
 # Surrounding whitespace (a plist env value, a trailing newline in the config) never belongs to the name.
 OWNER="$(printf '%s' "${SUPERDORI_OWNER:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 [ -n "$OWNER" ] || OWNER="$(config_owner)"
-# A name that is empty or has an inner space cannot be the owner: [수신 | ] would match anyone, and [수신 | 이름 ] would
-# match a prefix. Refuse loudly instead of passing the wrong person's posts to the lead.
 case "$OWNER" in
   *" "*)
     printf '%s\n' "디코브리지: 주인 디스코드 이름에 공백이 있어 맞출 수 없다: '$OWNER' (SUPERDORI_OWNER 또는 config.json 의 discordOwner)." >&2
@@ -54,6 +50,14 @@ if [ -z "$OWNER" ]; then
   fi
   exit 1
 fi
+# The store `dori send lead` files into is the directory of the config this script just read. It is made absolute here:
+# with a relative DORI_HOME or DORI_CONFIG the inbox would be resolved against whatever cwd this job happens to have,
+# and nothing would land in the lead's real one (2026-12-11 review).
+STORE="$(cd "$(dirname -- "$(config_path)")" 2>/dev/null && pwd -P)" || STORE=""
+if [ -z "$STORE" ]; then
+  printf '%s\n' "디코브리지: 설정 디렉터리를 절대경로로 만들 수 없어 아무 글도 넘기지 않는다: $(dirname -- "$(config_path)")" >&2
+  exit 1
+fi
 
 mkdir -p "$(dirname "$STATE")"
 [ -f "$STATE" ] || printf '0\n' > "$STATE"
@@ -64,19 +68,27 @@ mkdir -p "$(dirname "$STATE")"
 # 붙였는데, 일하는 리드의 입력창에 글이 쌓이고 Enter 가 씹혀 49분 동안 한 건도 안 들어갔다(2026-11-24 실측).
 # 결과(DELIVERED/QUEUED/HELD)는 logs/superagent-bridge.log 에 남는다. HELD 는 다시 보내지 않는다(중복 방지).
 # 리포 원본으로 돈다(duty 루프와 같은 코드). 번들 bin/dori.js 는 11-21 빌드라 그 뒤 고친 전달 코드가 없다.
-DORI=("$HOME/.bun/bin/bun" "$HOME/dori-superagent/src/cli.ts")
+# `$HOME/dori-superagent` (이 홈)가 아니라 저장소의 경로로 돈다: install-host 는 다른 홈에도 설치하므로 고정 경로는
+# 그 홈에서 없는 파일을 가리킨다(#29 review).
+DORI=("$HOME/.bun/bin/bun" "$(dirname "$(realpath "$0" 2>/dev/null || printf '%s' "$0")")/../../src/cli.ts")
 # This job's own log and state: the host home it is launched from (its plist's WorkingDirectory), not the store.
 host_home="${DORI_HOST_HOME:-$HOME/.dori-superagent}"
 BRIDGE_LOG="$host_home/logs/superagent-bridge.log"
 send_line() {
-  local line="$1" id out
-  # formatInbound is logged from column zero, so the id is the fifth word; the line is split with IFS=' ' and never
-  # by awk, whose field split follows the host locale and put the wide [수신 tag in its own field here (2026-12-11
-  # review).
-  IFS=' ' read -r -a words <<< "$line"
-  id="${words[4]}"
-  out=$(printf '%s' "$line" | DORI_HOME="$(dirname "$(config_path)")" DORI_RUNTIME=hc "${DORI[@]}" send lead 2>&1 | tail -1)
+  local line="$1" id="${2:-}" out
+  out=$(printf '%s' "$line" | DORI_HOME="$STORE" DORI_RUNTIME=hc "${DORI[@]}" send lead 2>&1 | tail -1)
   printf '[%s] %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$id" "$out" >> "$BRIDGE_LOG"
+}
+
+# 리드에는 지브가 '리드'를 넣어 시킨 글만 넣는다(decisions.md 2026-11-24). 나머지(봇 글, 잡담, '리드' 없는 지브 글)는
+# 디코도리 판(discord-chat)이 맡는다. 예전엔 route=chat 만 뺐더니 리드에 넘어간 30건 중 28건이 봇 글이었다(2026-11-26 실측).
+# 메시지 id 는 여섯째 필드다: formatInbound 는 column 0 의 `INBOUND discord <source> <channel> <guild> <id> ...` 로 쓰인다.
+deliver() {
+  case "$1" in
+    INBOUND\ *"[수신 | $OWNER]"*리드*) ;;
+    *) return ;;
+  esac
+  send_line "$1" "$(printf '%s' "$1" | awk '{print $6}')"
 }
 
 while :; do
@@ -90,19 +102,7 @@ while :; do
     chunk=$(tail -c +$((offset + 1)) "$LOG")
     printf '%s' "$size" > "$STATE"
     while IFS= read -r line; do
-      # 리드에는 지브가 '리드'를 넣어 시킨 글만 넣는다(decisions.md 2026-11-24). 나머지(봇 글, 잡담, '리드' 없는
-      # 지브 글)는 디코도리 판(discord-chat)이 맡는다. 예전엔 route=chat 만 뺐더니 리드에 넘어간 30건 중 28건이
-      # 봇 글이었다(2026-11-26 실측).
-      # `[수신 | $OWNER]` 와 리드 지시는 각각 한 조각으로만 맞춘다: 부분문자열이면 'OWNER' 가 'OWNER2' 에도, 빈 이름이면
-      # 누구에게나 맞고, 끝의 리드도 본문 어디에나 있기만 하면 다른 사람 글까지 넘어간다(2026-12-10 review).
-      case "$line" in
-        # The receiver logs `formatInbound(i) + routeTag(...)` with nothing in front (cli-messenger.ts), so the arm has to
-        # match INBOUND at column zero: an arm starting `*" INBOUND "*` required a space before it, matched no real line,
-        # and the lead received nothing at all (2026-12-11 review).
-        # The tail is bare 리드: the body reaches the log as JSON, so its quotes are escaped (\") and "리드" with quotes on
-        # both sides never appears next to itself (2026-12-10 review).
-        INBOUND\ *"[수신 | $OWNER]"*리드*) send_line "$line" ;;
-      esac
+      deliver "$line"
     done <<< "$chunk"
   fi
   sleep "$POLL"

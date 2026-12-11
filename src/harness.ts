@@ -120,7 +120,7 @@ export const devinWorkdir = (storeRoot: string): string => {
   const section = configKey(storeRoot, "devin");
   const raw = typeof section === "object" && section !== null ? Reflect.get(section, "workdir") : undefined;
   const dir = typeof raw === "string" && raw.trim() ? raw.trim() : "~/Desktop/아빠/devin";
-  return dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
+  return dir === "~" ? homedir() : dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
 };
 
 /** Every `{{...}}` a rendered prompt may carry, in one place so no call site forgets one and leaves `{{devinWorkdir}}` raw. */

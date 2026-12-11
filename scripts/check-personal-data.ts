@@ -76,6 +76,10 @@ const extraHandles = (env: string | undefined): readonly string[] =>
     .map((h) => h.trim())
     .filter(Boolean);
 
+/** An exact handle as a whole name: `room-owner` matches, `room-owner2` and `xroom-owner` do not. */
+const exactHandle = (handle: string): RegExp =>
+  new RegExp(`(?<![A-Za-z0-9._-])${handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9._-])`);
+
 /** A path segment that is a placeholder, not an account: `<name>`, `$(whoami)`, `${USER}`. */
 const isPlaceholder = (name: string): boolean => PLACEHOLDER_HOMES.has(name.toLowerCase()) || /^[<$({]/.test(name);
 
@@ -96,7 +100,8 @@ export const scanText = (
   for (const [i, line] of lines.entries()) {
     const at = { file, line: i + 1 } as const;
     if (TOKENS.some((re) => anyMatch(re, line))) out.push({ ...at, rule: "token" });
-    if (handles.some((h) => line.includes(h)) || anyMatch(HANDLE, line)) out.push({ ...at, rule: "handle" });
+    if (handles.some((h) => anyMatch(exactHandle(h), line)) || anyMatch(HANDLE, line))
+      out.push({ ...at, rule: "handle" });
     for (const pattern of [HOME, WINDOWS_HOME]) {
       pattern.lastIndex = 0;
       if (Array.from(line.matchAll(pattern)).some((m) => !isPlaceholder(m[1] ?? ""))) out.push({ ...at, rule: "home" });
