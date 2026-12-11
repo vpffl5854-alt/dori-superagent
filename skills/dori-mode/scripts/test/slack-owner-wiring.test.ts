@@ -13,7 +13,7 @@ import { withState } from "./fakes.ts";
 const cli = join(import.meta.dir, "../src/cli.ts");
 const recorder = join(import.meta.dir, "record-fetch.ts");
 
-const invokeInbound = async (stateDir: string, ownerId: string) => {
+const invokeInbound = async (stateDir: string, ownerId: string, token: string | undefined = "xoxp-not-a-real-token") => {
   const config = join(stateDir, "config.json");
   const log = join(stateDir, "fetch.jsonl");
   writeFileSync(config, JSON.stringify({ stateDir: join(stateDir, "state"), defaultCwd: stateDir, hooks: {} }));
@@ -24,10 +24,12 @@ const invokeInbound = async (stateDir: string, ownerId: string) => {
       "DORI_SLACK_COOKIE",
       "-u",
       "DORI_SLACK_TOKEN_FILE",
+      "-u",
+      "DORI_SLACK_TOKEN",
       `DORI_CONFIG=${config}`,
       `DORI_STATE_DIR=${join(stateDir, "state")}`,
       `DORI_SLACK_OWNER_ID=${ownerId}`,
-      "DORI_SLACK_TOKEN=xoxp-not-a-real-token",
+      ...(token !== undefined ? [`DORI_SLACK_TOKEN=${token}`] : []),
       `DORI_TEST_FETCH_LOG=${log}`,
       process.execPath,
       "--preload",
@@ -58,6 +60,21 @@ test("a refused owner id stops `dori inbound slack` before it calls Slack", asyn
     expect(r.code).toBe(1);
     expect(r.err).toContain(ownerIdRefusal("A"));
     expect(`${r.out}${r.err}`).not.toContain("INBOUND_READY");
+    expect(r.calls).toEqual([]);
+  } finally {
+    state.done();
+  }
+});
+
+test("with no token, a refused owner id still answers with its own line, not a missing token", async () => {
+  // The gate is read before the dependencies are built: the operator who pasted the wrong id must hear about that id, not
+  // about a token that may well be missing too.
+  const state = withState();
+  try {
+    const r = await invokeInbound(state.dir, "A0AB12CD3", undefined);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(ownerIdRefusal("A"));
+    expect(r.err).not.toContain("DORI_SLACK_TOKEN is not set");
     expect(r.calls).toEqual([]);
   } finally {
     state.done();
