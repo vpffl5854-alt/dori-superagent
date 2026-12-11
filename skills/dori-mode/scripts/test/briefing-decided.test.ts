@@ -102,5 +102,8 @@ test("the briefing names only undecided questions and says the approved ones in 
   rmSync(home, { recursive: true, force: true });
   const text = printed.join("\n");
   expect(text).toContain("[승인 기다리는 것] 1건\n- #2: postgres or sqlite?");
-  expect(text).toContain("[승인됨, 시작 대기] 3개 — hunt-bun-1: oven-sh/bun#1, fix-a, old");
+  // backlog/*.json 나열 순서는 파일시스템마다 달라서 한 줄 안의 순서는 보지 않는다.
+  const approved = text.split("\n").find((l) => l.includes("[승인됨, 시작 대기] 3개"));
+  expect(approved).toBeDefined();
+  for (const title of ["hunt-bun-1: oven-sh/bun#1", "fix-a", "old"]) expect(approved).toContain(title);
 });
