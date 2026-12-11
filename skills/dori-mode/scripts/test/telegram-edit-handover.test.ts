@@ -7,8 +7,9 @@
  * print together, so the contract "printed, never handed over" would read as satisfied while the owner's edit vanished
  * without a trace; the INBOUND line is the only place an edit is seen.
  */
+
 import { expect, spyOn, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { runTelegramInbound } from "../src/cli-telegram.ts";
@@ -17,6 +18,7 @@ import {
   CHAT,
   config,
   crashFails,
+  handOver,
   noRunner,
   offsetSaved,
   OWNER,
@@ -24,6 +26,7 @@ import {
   paneSession,
   recorder,
   telegramEnv,
+  TEST_TIMEOUT_MS,
   TOPIC,
   withState,
 } from "./telegram-fixtures.ts";
@@ -38,15 +41,6 @@ const edited = (updateId: number, messageId: number, text: string) => ({
     message_thread_id: TOPIC,
     text,
   },
-});
-
-const pendingEntry = (sessionLog: string, messageId: string, offset: number): Pending => ({
-  channel: String(CHAT),
-  messageId,
-  sessionPath: sessionLog,
-  offset,
-  author: "지브",
-  text: "빌드 다시 돌려봐",
 });
 
 /** Capture, one-shot run, restore, then the edit's own INBOUND line: the spy never outlives `run`. */
@@ -87,6 +81,56 @@ const oneShot =
     await Promise.race([offsetSaved(stateDir), finished]);
   };
 
+type Seeded = readonly unknown[];
+
+const waitFor = async (read: () => Pending[]): Promise<Pending[]> => {
+  const until = Date.now() + TEST_TIMEOUT_MS;
+  for (;;) {
+    try {
+      const items = read();
+      if (items.length > 0) return items;
+    } catch {}
+    if (Date.now() > until) throw new Error("timed out waiting for the pending entry");
+    await Bun.sleep(2);
+  }
+};
+
+const started =
+  (stateDir: string, http: ReturnType<typeof recorder>["http"], rts: ReturnType<typeof paneRuntime>) =>
+  (): { finished: Promise<void>; settle: (e?: unknown) => void } => {
+    const { finished, settle } = crashFails();
+    void runTelegramInbound(
+      {
+        config: config(stateDir),
+        http,
+        clock: { now: () => Date.now(), sleep: async (ms) => void (await Bun.sleep(Math.min(ms, 5))) },
+        run: noRunner,
+        env: telegramEnv(),
+        rts,
+        pollMs: 5,
+        die: (m: string) => {
+          throw new Error(m);
+        },
+      },
+      0,
+    ).catch(settle);
+    return { finished, settle };
+  };
+
+const pendingAt = {
+  message: (updateId: number, messageId: number, text: string): Seeded[number] => ({
+    update_id: updateId,
+    message: {
+      message_id: messageId,
+      from: { id: OWNER, is_bot: false, username: "지브" },
+      chat: { id: CHAT, type: "supergroup" },
+      is_topic_message: true,
+      message_thread_id: TOPIC,
+      text,
+    },
+  }),
+};
+
 test("an edit of a message already answered is printed and never handed over", () =>
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
@@ -99,15 +143,37 @@ test("an edit of a message already answered is printed and never handed over", (
     expect(delivered).toEqual([]);
   }));
 
-test("an edit of a message still waiting for its answer is not handed over either", () =>
+test("an edit of a message still waiting for its answer is printed, handed nothing, and the message it corrects goes out", () =>
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
-    writeFileSync(join(stateDir, "telegram-reply-pending.json"), JSON.stringify([pendingEntry(sessionLog, "300", 0)]));
+    const pendingFile = join(stateDir, "telegram-reply-pending.json");
     const delivered: string[] = [];
-    const { http } = recorder([edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로")]);
-    const line = await printedEditLine(oneShot(stateDir, http, sessionLog, delivered));
+    const { http } = recorder([
+      pendingAt.message(700, 300, "빌드 다시 돌려봐"),
+      edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로"),
+    ]);
+    const { finished } = started(stateDir, http, paneRuntime(sessionLog, delivered))();
 
-    expect(line).toContain(`INBOUND edit:topic ${CHAT} ${TOPIC}`);
-    expect(line).toContain("mid=300");
-    expect(delivered).toEqual([]);
+    const body = await handOver(delivered);
+    expect(body).toContain("빌드 다시 돌려봐");
+    const entries = await waitFor(() => JSON.parse(readFileSync(pendingFile, "utf8")) as Pending[]);
+    expect(entries).toHaveLength(1);
+    expect(delivered.filter((t) => t.includes("node 22"))).toEqual([]);
+    await Promise.race([offsetSaved(stateDir), finished]);
+  }));
+
+test("a message and its edit in one batch hand the message over once and the edit never", () =>
+  withState(async (stateDir) => {
+    const sessionLog = paneSession(join(stateDir, "sessions"));
+    const delivered: string[] = [];
+    const { http } = recorder([
+      pendingAt.message(721, 320, "빌드 다시 돌려봐"),
+      edited(722, 320, "빌드 다시 돌려봐 — node 22 말고 20 으로"),
+    ]);
+    const { finished } = started(stateDir, http, paneRuntime(sessionLog, delivered))();
+
+    const body = await handOver(delivered);
+    expect(body).toContain("빌드 다시 돌려봐");
+    expect(delivered.filter((t) => t.includes("node 22"))).toEqual([]);
+    await Promise.race([offsetSaved(stateDir), finished]);
   }));
