@@ -2,8 +2,8 @@
  * The Mac keychain as dori's one place for secrets (지브 2026-12-06). A secret is named by its file's name in a secrets
  * directory (`secrets/discord-token` -> `discord-token`) and lives in the login keychain as the generic password whose
  * service is `dori-<name>` and whose account is `dori`. Readers ask the keychain first and fall back to the file, so a
- * half-done move never leaves a token unread; `security` never gets a secret on its command line (ps, logs), only hex on
- * its stdin. Nothing here prints a value: errors name the service and the path.
+ * half-done move never leaves a token unread; `security` never gets a secret on its command line (ps, logs), only a
+ * `security -i` line on its stdin. Nothing here prints a value: errors name the service and the path.
  */
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -192,19 +192,44 @@ export const writeSecretOnce = (path: string, value: string): boolean => {
   return true;
 };
 
-/** `security add-generic-password -U` for `dori-<name>`, the value only as hex on `security -i`'s stdin. */
 const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+/**
+ * `security -i` reads a line into a 4 KB buffer and runs whatever is past it as a new command (2026-12-07: a 2 KB key
+ * as hex failed with `unknown command "5657..."`). The cut sits at 4096 bytes of line text: measured 2026-12-08, and
+ * test/vault-fake.ts models the same number. The guard below refuses at that byte count, so nothing it accepts is cut.
+ */
+export const SECURITY_LINE_MAX = 4096;
+const PRINTABLE = /^[\x20-\x7e]*$/;
+
+/**
+ * The `security -i` line that stores `value` as `service`: quoted text when every character is printable ASCII (half
+ * the length of hex, so the 2 KB key fits), else hex. -T names the reader the item trusts: every dori read goes through
+ * this same `security`, so none of them prompts.
+ */
+export const storeLine = (service: string, value: string): string => {
+  const data = PRINTABLE.test(value)
+    ? `-w "${value.replace(/[\\"$`]/g, "\\$&")}"`
+    : `-X ${Buffer.from(value, "utf8").toString("hex")}`;
+  return `add-generic-password -U -a ${ACCOUNT} -s ${service} -T ${SECURITY_BIN} ${data}\n`;
+};
+
+/** `security add-generic-password -U` for `dori-<name>`, the value only on `security -i`'s stdin, never on argv. */
 export const writeSecret = (security: Security, name: string, value: string): void => {
   // The name lands unquoted on a `security -i` line: only letters, digits, dot, dash and underscore can go there.
   if (!SECRET_NAME.test(name)) throw new Error("a secret name is 1-64 letters, digits, dot, dash or underscore");
   if (!value) throw new Error(`a secret cannot be empty (${name})`);
-  const hex = Buffer.from(value, "utf8").toString("hex");
-  // -T names the reader the item trusts: every dori read goes through this same `security`, so none of them prompts.
-  const r = security.script(
-    `add-generic-password -U -a ${ACCOUNT} -s ${SERVICE_PREFIX}${name} -T ${SECURITY_BIN} -X ${hex}\n`,
-  );
-  if (r.code !== 0) throw new Error(`security could not store ${SERVICE_PREFIX}${name}: ${r.err.trim().slice(0, 160)}`);
+  const service = `${SERVICE_PREFIX}${name}`;
+  const line = storeLine(service, value);
+  // Too long for the line: refused rather than put on a command line, where any process of this user reads it (ps).
+  const bytes = Buffer.byteLength(line, "utf8");
+  if (bytes > SECURITY_LINE_MAX)
+    throw new Error(
+      `${service} is too long for security -i (${bytes} > ${SECURITY_LINE_MAX} bytes), not stored: a value this long has` +
+        ` to be deleted from the keychain (${service}) before migrate can finish`,
+    );
+  const r = security.script(line);
+  if (r.code !== 0) throw new Error(`security could not store ${service}: ${r.err.trim().slice(0, 160)}`);
 };
 
 /** Whether `dori-<name>` is in the keychain (its value is not read). */

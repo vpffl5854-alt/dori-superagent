@@ -40,6 +40,7 @@ test("a name that could break the security -i line is refused before anything is
   const security = fakeSecurity();
   for (const bad of ["a b", "a\nb", "-x", "", "a;b"]) expect(() => writeSecret(security, bad, FAKE)).toThrow();
   expect(security.lines).toEqual([]);
+  expect(security.calls).toEqual([]);
 });
 
 test("a token file named by any path is that same file (the live-eval discordTokenFile setting)", () => {

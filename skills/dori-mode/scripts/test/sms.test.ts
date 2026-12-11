@@ -81,6 +81,24 @@ test("smsFetch: 허브 열쇠를 머리말로 보내고 since·from 을 그대�
   }
 });
 
+test("smsFetch: 평문 http 대문은 localhost 만 허용하고, 아니면 열쇠를 보내지 않는다", async () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  try {
+    const remote = smsFetch(async () => ({ key: "hub-secret", api: "http://door.example/api" }));
+    await expect(remote({ since: 1 })).rejects.toThrow("https");
+    const local = smsFetch(async () => ({ key: "hub-secret", api: "http://127.0.0.1:8787/api" }));
+    await local({ since: 1 });
+    expect(calls).toBe(1);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("인증번호 칸: 이름이 인증·verification 류이고 글자 칸인 것만 고른다(암호·검색은 아니다)", () => {
   const items = [
     { ref: "e1", kind: "input:search", label: "인증번호 검색" },
@@ -117,7 +135,12 @@ const web = (answer: (c: BrowserCmd) => BrowserResult = () => ({ ok: true })) =>
 test("code op: 보낸 이(from)를 받아 도리방 승인을 걸고, 그 자리에선 아무것도 넣지 않는다", async () => {
   expect(parseWebAct({ op: "code", from: " 네이버 " })).toEqual({ do: "web", op: "code", from: "네이버" });
   expect(parseWebAct({ op: "code" })).toEqual({ do: "web", op: "code" });
-  expect(parseWebAct({ op: "code", from: "x".repeat(41) })).toEqual({ do: "web", op: "code" });
+  // 긴 from 도 그대로 넘긴다: 파싱에서 버리면 doWeb 이 '없음'과 '너무 길다'를 구별하지 못한다.
+  expect(parseWebAct({ op: "code", from: "x".repeat(41) })).toEqual({
+    do: "web",
+    op: "code",
+    from: "x".repeat(41),
+  });
   const w = web();
   const held: MacTask[] = [];
   const ctx = webCtx(
@@ -129,19 +152,22 @@ test("code op: 보낸 이(from)를 받아 도리방 승인을 걸고, 그 자리
   const r = await doWeb({ do: "web", op: "code", from: "네이버" }, ctx);
   expect(r.ok).toBe(false);
   expect(r.end?.held).toBe(true);
-  expect(held).toEqual([
-    {
-      app: "Safari",
-      steps: ["인증번호 넣기: 인증번호"],
-      web: {
-        tabId: 7,
-        url: codePage.url,
-        label: "인증번호",
-        kind: "input:text",
-        code: { since: 1_000, from: "네이버", ref: "e1" },
-      },
-    },
-  ]);
+  expect(held).toHaveLength(1);
+  const task = held[0]!;
+  expect(task.app).toBe("Safari");
+  expect(task.steps).toEqual(["인증번호 넣기: 인증번호"]);
+  expect(task.web).toMatchObject({
+    tabId: 7,
+    url: codePage.url,
+    label: "인증번호",
+    kind: "input:text",
+  });
+  // 보류를 거는 지금부터의 문자만 받는다: codeSince(1_000)가 아니라 지금 시각으로 다시 찍힌다.
+  const since = task.web?.code?.since;
+  expect(task.web?.code?.from).toBe("네이버");
+  expect(task.web?.code?.ref).toBe("e1");
+  expect(since).toBeGreaterThan(Date.now() - 60_000);
+  expect(since).toBeLessThanOrEqual(Date.now());
   expect(approvalText("x", held[0]!, held[0]!.steps)).toContain('"네이버" 문자 속 인증번호 → "인증번호" 칸');
   expect(w.sent).toHaveLength(0);
   expect(webView(codePage, true)).toContain("a code field is here");
@@ -161,6 +187,11 @@ test("code op: 칸이 없거나, 문자 도구가 없거나, from 이 없으면 
   expect(noTool.result).toContain("문자 도구");
   const noFrom = await doWeb({ do: "web", op: "code" }, { ...base, codeSince: 1, page: codePage });
   expect(noFrom.result).toContain('"from"');
+  const longFrom = await doWeb(
+    { do: "web", op: "code", from: "x".repeat(41) },
+    { ...base, codeSince: 1, page: codePage },
+  );
+  expect(longFrom.result).toContain("40자");
   expect(held).toHaveLength(0);
   expect(w.sent).toHaveLength(0);
 });

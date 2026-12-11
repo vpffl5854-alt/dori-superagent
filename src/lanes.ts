@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { shq } from "./delivery.ts";
-import { chatLanes, prompt, type Deps } from "./harness.ts";
+import { chatLanes, prompt, promptVars, type Deps } from "./harness.ts";
 import { settled, tellLead, type SendResult } from "./inbox.ts";
 import { inboxList } from "./inbox-held.ts";
 import { PaneBusy, Refusal } from "./refusal.ts";
@@ -36,7 +36,7 @@ export async function startLane(
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
   const briefPath = d.store.briefPath(key);
-  const footer = prompt("lane-footer.md", { key, dori: d.doriCmd });
+  const footer = prompt("lane-footer.md", { key, ...promptVars(d) });
   // Re-opening a lane reuses its brief file: the old footer is cut off first, so the rules land in it once instead of
   // again on every open (14 copies of them, 2026-11-18).
   const body = readFileSync(briefFile, "utf8");

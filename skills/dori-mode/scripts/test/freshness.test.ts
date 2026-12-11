@@ -110,7 +110,7 @@ test("template shapes from #29 are not reports; the emitted report still wins", 
     'printf "[REPORT] demo-lane | milestone | %s\\n" "$msg"',
     "[REPORT] demo-lane | milestone | $message",
     "[REPORT] demo-lane | done | %s",
-    "[REPORT] demo-lane | milestone | ${message}",
+    "[REPORT] demo-lane | milestone | " + "$" + "{message}",
   ].join("\n");
   expect(anchoredReportLine(screen, "demo-lane")).toBe(emitted);
   expect(anchoredReportLine("[REPORT] demo-lane | milestone | $message", "demo-lane")).toBeNull();
@@ -143,7 +143,7 @@ test("a [REPORT] that is a whole quoted argv element is a report; prose quoting 
     '["[REPORT] demo-lane | milestone | report not last", "herdr"]',
     '["herdr", "pane", "run", "lead:p1", "[REPORT] demo-lane | milestone | $message"]',
     '["herdr", "pane", "run", "lead:p1", "[REPORT] demo-lane | milestone | %s"]',
-    '["herdr", "pane", "run", "lead:p1", "[REPORT] demo-lane | milestone | ${text}"]',
+    '["herdr", "pane", "run", "lead:p1", "[REPORT] demo-lane | milestone | " + "$" + "{text}"]',
   ])
     expect(anchoredReportLine(row, "demo-lane")).toBeNull();
   // And the argv report stays the latest one when an instruction follows it.

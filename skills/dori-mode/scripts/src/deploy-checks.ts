@@ -37,6 +37,8 @@ export const verdict = (
   c: Check,
   uncovered: string | undefined,
   leftOut: readonly string[],
+  /** Checks that did not run at all (a skipped 맥손 space, an unreachable app): named, and never a pass. */
+  skipped: readonly string[] = [],
 ): { lines: string[]; failed: boolean; unproven: boolean } => {
   const failed = c.broke !== undefined || c.stuck.length > 0 || c.results.some((r) => r.status === "fail");
   const lines = [
@@ -44,13 +46,19 @@ export const verdict = (
     ...c.stuck.map((s) => (s.startsWith("패키지") ? s : `다시 못 띄움: ${s}`)),
     ...(c.broke ? [c.broke] : []),
     ...(leftOut.length ? [`다시 안 띄움(이 맥에 없거나 꺼 둠): ${leftOut.join(", ")}`] : []),
+    ...(skipped.length ? [`확인 못 함(그대로임): ${skipped.join(", ")}`] : []),
     ...(uncovered ? [`시험이 따로 없는 곳도 바뀜(전체 시험만 통과): ${uncovered}`] : []),
   ];
   const passed = (n: string) => c.results.find((r) => r.name === n)?.status === "pass";
   // No evidence is not a pass: nothing passed at all, or the scenario of a service this change touched was skipped.
   const missed = [...c.required].filter((n) => !NOT_IN_GATE.has(n) && !passed(n));
+  // No evidence is not a pass: nothing passed at all, or the scenario of a service this change touched was skipped, or
+  // a check was skipped outright (a 맥손 space that was not there) (2026-12-10 review).
   const unproven =
-    !c.broke && !c.force && c.evaluated && (!c.results.some((r) => r.status === "pass") || missed.length > 0);
+    !c.broke &&
+    !c.force &&
+    c.evaluated &&
+    (skipped.length > 0 || !c.results.some((r) => r.status === "pass") || missed.length > 0);
   if (unproven)
     lines.push(
       missed.length

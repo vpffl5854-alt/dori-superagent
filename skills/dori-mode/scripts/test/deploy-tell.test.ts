@@ -171,7 +171,7 @@ test("the quiet record is outcome+commit with when the room last saw it, so a re
   const r = rig();
   await deliverDeployTell(r.deps, out("rolled-back", "e".repeat(40)));
   const seen = JSON.parse(r.disk() ?? "{}") as Record<string, { at: number; text: string }>;
-  const entry = seen["rolled-back " + "e".repeat(40)];
+  const entry = seen[`rolled-back ${"e".repeat(40)}`];
   expect(entry?.at).toBe(START);
   expect(entry?.text).toContain("시험 실패");
 });

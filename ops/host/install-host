@@ -1,0 +1,218 @@
+#!/bin/bash
+# Renders the launchd plists in this folder for one machine, so the repository itself never names a home directory.
+#
+# launchd does not expand `~` or `$HOME` in a plist, so the templates here carry `__HOME__` and this step writes the real
+# path in its place. It never boots, kickstarts or otherwise touches a running job: it only writes files. Every template
+# is rendered and checked first; if any of them fails, nothing is written, so a broken plist is never half-installed.
+#
+#   ops/host/install-host              render into ~/Library/LaunchAgents
+#   ops/host/install-host --dir DIR    render into DIR (a scratch folder, a backup, another machine's staging dir)
+#   ops/host/install-host --check      render nothing; verify every template renders cleanly and report which installed
+#                                      copies differ from the template. Exits 1 on a difference, so a boot check can ask.
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TARGET="$HOME/Library/LaunchAgents"
+MODE="render"
+DIR_GIVEN=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) MODE="check" ;;
+    --dir)
+      [ $# -ge 2 ] || { echo "install-host: --dir needs a folder" >&2; exit 2; }
+      TARGET="$2"
+      DIR_GIVEN=1
+      shift
+      ;;
+    -h | --help)
+      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "install-host: unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+home="${HOME:-}"
+[ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
+# The store the jobs read, in the same order as the bridge and cost-monthly: DORI_CONFIG, DORI_HOME, then
+# ~/.dori-superagent/config.json when readable, else ~/.dori/config.json (#29 review).
+if [ -n "${DORI_CONFIG:-}" ]; then config="$DORI_CONFIG"
+elif [ -n "${DORI_HOME:-}" ]; then config="$DORI_HOME/config.json"
+elif [ -r "$home/.dori-superagent/config.json" ]; then config="$home/.dori-superagent/config.json"
+else config="$home/.dori/config.json"; fi
+store="$(dirname -- "$config")"
+export DORI_CONFIG="$config"
+# One check for both values, because both are substituted into the plists by `sed`: only an absolute path of plain
+# characters may go there. `|`, `\`, `&`, quotes, whitespace and newlines all break the s||| substitution or the XML.
+case "$home" in
+  *[!A-Za-z0-9/._+-]*)
+    echo "install-host: HOME must be an absolute path of plain characters: $home" >&2
+    exit 1
+    ;;
+esac
+case "$store" in
+  /|*[!A-Za-z0-9/._+-]*)
+    echo "install-host: the store must be an absolute path of plain characters, and not /: $store" >&2
+    exit 1
+    ;;
+esac
+case "$config" in
+  */config.json) ;;
+  *)
+    echo "install-host: the config must be a config.json file: $config" >&2
+    exit 1
+    ;;
+esac
+if [ "$store" = "/" ]; then
+  echo "install-host: the store cannot be the filesystem root" >&2
+  exit 1
+fi
+for carried in "$home" "$store"; do
+  case "$carried" in
+    /*) ;;
+    *)
+      echo "install-host: the home is not an absolute path: $carried (set HOME, DORI_HOME or DORI_CONFIG)" >&2
+      exit 1
+      ;;
+  esac
+done
+# `grep -e` twice, not `grep "a\|b"`: `\|` is a GNU extension, and BSD grep (the macOS default) reads it as a literal,
+# so every template would take the copy branch and install with its tokens raw (#29 review).
+has_tokens() { grep -q -e "__HOME__" -e "__STORE__" "$1"; }
+# The renderer is required; without it a template's tokens would be copied through and read as an empty file later.
+command -v sed >/dev/null 2>&1 || { echo "install-host: sed is required to render the templates" >&2; exit 1; }
+
+plists=$(cd "$HERE" && ls *.plist 2>/dev/null) || plists=""
+[ -n "$plists" ] || { echo "install-host: no plists in $HERE" >&2; exit 1; }
+# Every loop below splits the list on newlines only: a template name with a space is one file, and with the default
+# splitting a loop would stage and swap two names that are not the template (2026-12-11 review).
+IFS=$'\n'
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/dori-plists.XXXXXX") || { echo "install-host: no scratch folder" >&2; exit 1; }
+trap 'rm -rf "$work"' EXIT
+
+# Render and check every template before touching TARGET: a template that renders empty, keeps its token, or fails the
+# plist lint leaves the installed jobs as they are instead of replacing one with something launchd cannot read.
+rendered=0
+for name in $plists; do
+  out="$work/$name"
+  # Two tokens, two meanings (2026-12-10 review): __HOME__ is the user's home, which the plists use for their repo, bin
+  # and log paths; __STORE__ is the home the tools read their config from (DORI_CONFIG's directory, else DORI_HOME,
+  # else ~/.dori-superagent). Rendering one token for both put the repo and logs under the store.
+  if has_tokens "$HERE/$name"; then
+    sed -e "s|__STORE__|$store|g" -e "s|__HOME__|$home|g" "$HERE/$name" >"$out" || {
+      echo "install-host: $name failed to render" >&2
+      exit 1
+    }
+  else
+    cp "$HERE/$name" "$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
+  fi
+  [ -s "$out" ] || { echo "install-host: $name rendered empty" >&2; exit 1; }
+  if has_tokens "$out"; then
+    echo "install-host: $name still holds __HOME__/__STORE__ after rendering" >&2
+    exit 1
+  fi
+  if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$out" >/dev/null 2>&1; then
+    echo "install-host: $name is not a valid plist" >&2
+    exit 1
+  fi
+  rendered=$((rendered + 1))
+done
+
+if [ "$MODE" = "render" ] && [ "$DIR_GIVEN" = "0" ]; then
+# The bridge will not pass a single message on without `discordOwner` (its OWNER gate exits 1), and nothing else in the
+# product writes that key, so a fresh host would lose the lead hand-off the literal owner name used to give. This step
+# has the owner's name at hand: SUPERDORI_OWNER or discordOwner from the environment is written once into the store
+# config, and an existing value is never overwritten. With neither set the render still finishes and says how to fix it.
+owner_name="$(printf '%s' "${SUPERDORI_OWNER:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+if [ -z "$owner_name" ] && [ -r "$config" ]; then
+  owner_name="$(python3 -c 'import json,sys
+try:
+    print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())
+except Exception:
+    sys.exit(0)' "$config" 2>/dev/null)"
+fi
+if [ -n "$owner_name" ]; then
+  mkdir -p "$store" || { echo "install-host: could not create $store" >&2; exit 1; }
+  python3 -c 'import json,os,sys
+path, want = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as f:
+        data = json.load(f)
+except FileNotFoundError:
+    data = {}
+except Exception:
+    print("install-host: %s is not readable JSON, so discordOwner was not written" % path, file=sys.stderr)
+    sys.exit(0)
+if not isinstance(data, dict):
+    print("install-host: %s is not a JSON object, so discordOwner was not written" % path, file=sys.stderr)
+    sys.exit(0)
+if str(data.get("discordOwner", "") or "").strip():
+    sys.exit(0)
+data["discordOwner"] = want
+tmp = path + ".install-host.tmp"
+with open(tmp, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+os.replace(tmp, path)' "$config" "$owner_name" || { echo "install-host: could not write discordOwner in $config" >&2; exit 1; }
+else
+  echo "install-host: no discordOwner in the environment (SUPERDORI_OWNER) and none in $config: the discord bridge will refuse every message until one is set." >&2
+fi
+fi
+if [ "$MODE" = "check" ]; then
+  stale=0
+  for name in $plists; do
+    if [ ! -f "$TARGET/$name" ]; then
+      # Not installed at all is not "stale": it is the job launchd will never start, and --check exists to say so.
+      echo "PLIST_MISSING $name ($TARGET/$name is not installed)"
+      stale=$((stale + 1))
+    elif ! diff -q "$work/$name" "$TARGET/$name" >/dev/null 2>&1; then
+      echo "PLIST_STALE $name ($TARGET/$name differs from the template)"
+      stale=$((stale + 1))
+    elif command -v plutil >/dev/null 2>&1 && ! plutil -lint "$TARGET/$name" >/dev/null 2>&1; then
+      # launchd refuses a plist it cannot parse exactly as it refuses a missing one, so it is reported by name.
+      echo "PLIST_INVALID $name ($TARGET/$name does not lint)"
+      stale=$((stale + 1))
+    fi
+  done
+  [ "$stale" -eq 0 ] || exit 1
+  echo "PLIST_TEMPLATES_OK $rendered templates render cleanly for __HOME__=$home __STORE__=$store"
+  exit 0
+fi
+
+# Written beside TARGET first and swapped in with a backup that is restored if any swap fails: a failure halfway
+# through (a full disk, a permission on one file) leaves the installed jobs as they were, not half replaced (2026-12-10).
+mkdir -p "$TARGET" || exit 1
+stage="$(mktemp -d "$TARGET/.dori-plists.XXXXXX")" || { echo "install-host: no scratch folder in $TARGET" >&2; exit 1; }
+backup="$stage/backup"
+mkdir -p "$backup" || exit 1
+restore() {
+  for name in $plists; do
+    if [ -f "$backup/$name" ]; then mv "$backup/$name" "$TARGET/$name" 2>/dev/null; fi
+  done
+}
+# Any exit from here on restores what was already replaced, not only an explicit failure path: a failed `cp` bails out
+# through this trap with nothing backed up yet, and without this the files already moved in would stay new (2026-12-10).
+# The restore iterates what is in backup/, not what was moved: a file swapped in with no earlier copy to back up has nothing
+# to go back to, and that is the first-install case.
+trap 'restore; rm -rf "$work" "$stage"' EXIT
+for name in $plists; do
+  cp "$work/$name" "$stage/$name" || { echo "install-host: could not stage $name" >&2; exit 1; }
+done
+for name in $plists; do
+  # The old copy is kept first: if a later swap fails, every file already replaced goes back to what it was.
+  if [ -f "$TARGET/$name" ]; then cp "$TARGET/$name" "$backup/$name" || { echo "install-host: could not back up $name" >&2; exit 1; }; fi
+  if ! mv "$stage/$name" "$TARGET/$name"; then
+    # The backup for this name was taken just above, so the trap's restore puts it back too (a half-written target included).
+    echo "install-host: could not write $TARGET/$name; the installed jobs are as they were" >&2
+    exit 1
+  fi
+  echo "PLIST_WROTE $TARGET/$name"
+done
+# Every copy landed: the backups are no longer needed and the EXIT trap has nothing to restore.
+rm -rf "$backup"

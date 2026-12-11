@@ -11,5 +11,5 @@ for (let i = 0; i < 40; i++) {
   await sleep(500);
 }
 const m = t.match(/Weekly quota\s*([\d.]+)% used[\s\S]{0,80}?(Resets in [^\n]+)/);
-console.log("RESULT " + JSON.stringify(m ? { used: m[1], reset: m[2] } : null));
+console.log(`RESULT ${JSON.stringify(m ? { used: m[1], reset: m[2] } : null)}`);
 await closeTab(p);

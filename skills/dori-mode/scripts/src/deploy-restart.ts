@@ -1,9 +1,14 @@
 /** The service side of `dori deploy`: restart the long-running services and 맥손's tab on new code, and install packages. */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { macDir } from "./mac-jobs.ts";
+import { MAC_SPACE, macTab, macTabs } from "./mac-tab.ts";
+import { MAC_SERVE, restartMac } from "./deploy-restart-mac.ts";
 import { run } from "./run.ts";
+
+export { MAC_SERVE };
 
 /** One label after `kickstart -k`: restarted, left out (this Mac lacks it or the owner disabled it), or stuck. */
 export const classifyRestart = (
@@ -28,16 +33,6 @@ export const macWorking = (config: DoriConfig): boolean => {
   }
 };
 
-/**
- * How the 맥손 tab is found, however it was launched: `dori-skill mac serve` and `dori mac serve` both exec into
- * `bun …/cli.ts mac serve` / `bun …/dori.js mac serve`. Only a bun process counts, so the `hc send <t> "… mac serve"`
- * that mac-hand runs for a moment is never taken for a serve that came back.
- */
-export const MAC_SERVE = "^([^ ]*/)?bun .* mac serve$";
-const MAC_WAIT_MS = 240_000;
-const MAC_KICK_MS = 30_000;
-const MAC_POLL_MS = 5_000;
-
 /** What restarting touches, injectable so the tests drive it without launchctl or a real 맥손 tab. */
 export type RestartIo = {
   readonly run: typeof run;
@@ -46,16 +41,49 @@ export type RestartIo = {
   readonly macWorking: () => boolean;
   /** Marks the 맥손 tab as still on the old code (or clears the mark), so 맥손 머리 skips instead of testing old code. */
   readonly macStale: (stale: boolean) => void;
+  /** Stops the 맥손 tab and opens a fresh one running `mac serve`; a throw means it could not. */
+  readonly macTab: () => Promise<void>;
+  /** The 맥손 tabs the app reports; throws when there is no such space (the real app, or a test's stub). */
+  readonly macTabs: () => Promise<{ id: string; name: string }[]>;
 };
 
 /** Where the "맥손 tab was not restarted on the new code" mark lives; `macBlocked` reads it. */
 export const macStalePath = (config: DoriConfig): string => macDir(config, "stale");
 
+/** Why the app must not be driven: under the test runner from a HOME outside the temp dir (2026-12-10: a probe with
+ * the owner's real HOME closed and reopened the live 맥손 tab). `undefined` means it may run. */
+/**
+ * Why the app must not be driven: from a test runner (`bun test`), or under the test runner from a HOME outside the temp
+ * dir - the 2026-12-10 probe with the owner's real HOME closed and reopened the live 맥손 tab. A rig that means to drive
+ * the real spawn path under `bun test` opts in with `HERDR_RIG=1`. `undefined` means it may run.
+ */
+export const refusalForTest = (
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  temp = tmpdir(),
+): string | undefined => {
+  const home = env["HOME"] ?? "";
+  if (env["HERDR_RIG"] === "1") return undefined;
+  const inTest =
+    env["NODE_ENV"] === "test" || env["BUN_TEST"] === "1" || /bun-test|bun test/.test(process.argv.join(" "));
+  if (!inTest || home.startsWith(temp)) return undefined;
+  return `refusing to drive the real herdr-app under a test (HOME=${home}); set HOME to a temp dir`;
+};
+
 const realIo = (config: DoriConfig): RestartIo => ({
-  run,
+  // The env as it is now, not Bun's start-time copy: a test's PATH/HOME stubs must reach these children, and without this
+  // a rig's stubs never applied and restartAll drove the real Mac (2026-12-10: the owner's 맥손 tab was restarted twice).
+  run: (argv, opts) => run(argv, { ...opts, env: process.env }),
   sleep: (ms) => Bun.sleep(ms),
   now: () => Date.now(),
   macWorking: () => macWorking(config),
+  macTab: async () => {
+    // A test that reaches the real app has closed the owner's live 맥손 tab (2026-12-10, a probe with the real HOME).
+    const refusal = refusalForTest();
+    if (refusal) throw new Error(refusal);
+    // The configured live checkout when there is one (the deploy's own DeployConfig field), else macTab's search.
+    await macTab(undefined, undefined, (config as { readonly liveRepo?: string }).liveRepo);
+  },
+  macTabs: () => macTabs(MAC_SPACE),
   macStale: (stale) =>
     stale
       ? writeFileSync(macStalePath(config), new Date().toISOString())
@@ -72,6 +100,8 @@ export const restartAll = async (
   io: RestartIo = realIo(config),
   /** Filled with the labels left out (missing on this Mac or turned off), so the owner sees them too. */
   leftOut: string[] = [],
+  /** `herdr-app` was unreachable: the 맥손 check was skipped (its own reason), not passed and not failed. */
+  skipMac: string[] = [],
 ): Promise<string[]> => {
   const uid = process.getuid?.() ?? 501;
   const stuck: string[] = [];
@@ -86,7 +116,10 @@ export const restartAll = async (
     if (kind === "stuck") stuck.push(label);
     if (kind === "left-out") leftOut.push(label);
   }
-  await restartMac(io, uid, disabled, stuck);
+  // A tab that cannot be reopened is a failed check, not a crash that skips the 맥손 mark and every service after it.
+  await restartMac(io, uid, disabled, stuck, skipMac).catch((e: unknown) =>
+    stuck.push(`mac serve (맥손 탭): ${e instanceof Error ? e.message : String(e)}`),
+  );
   await io.sleep(5_000);
   // Only a job launchd keeps alive must be running now; an interval job that ran and exited is fine.
   for (const label of restarted) {
@@ -121,39 +154,6 @@ export const restartAll = async (
  * and never killed; a tab that cannot be brought back (com.dori.mac-hand missing or off) is not stopped at all. Either
  * way the tab is marked as still on the old code, so 맥손 머리 skips rather than passing on old code.
  */
-const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: string[]): Promise<void> => {
-  const pattern = MAC_SERVE;
-  const up = async () => (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).code === 0;
-  if (!(await up())) return io.macStale(false);
-  const hand = await io.run(["launchctl", "print", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 10_000 });
-  if (hand.code !== 0 || /"com\.dori\.mac-hand" => (true|disabled)/.test(disabled)) return io.macStale(true);
-  for (let i = 0; i < 120 && io.macWorking(); i++) await io.sleep(5_000);
-  if (io.macWorking()) return io.macStale(true);
-  // Fresh means the old pid is gone and another one serves: an old process that outlived the stop is not a restart.
-  const pids = async () =>
-    (await io.run(["pgrep", "-f", pattern], { timeoutMs: 10_000 })).out.split("\n").filter(Boolean);
-  const old = new Set(await pids());
-  await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
-  for (let i = 0; i < 20 && (await pids()).some((p) => old.has(p)); i++) await io.sleep(500);
-  // mac-hand may first have to open Herdr or a new tab: wait up to MAC_WAIT_MS of wall-clock time (a kickstart runs the
-  // script, which can itself take a while), kickstarting again once MAC_KICK_MS has passed since the last one.
-  const start = io.now();
-  let kicked = Number.NEGATIVE_INFINITY;
-  while (io.now() - start < MAC_WAIT_MS) {
-    if (io.now() - kicked >= MAC_KICK_MS) {
-      kicked = io.now();
-      await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: MAC_KICK_MS });
-    }
-    await io.sleep(MAC_POLL_MS);
-    const now = await pids();
-    if (now.length && !now.some((p) => old.has(p))) return io.macStale(false);
-  }
-  io.macStale(true);
-  const survived = (await pids()).some((p) => old.has(p));
-  stuck.push(`mac serve (맥손 탭: ${survived ? "옛 serve 가 안 꺼짐" : "새로 안 뜸"})`);
-};
-
-/** `bun install` in the live checkout and the skill, as the upstream sync does after a merge. */
 export const installIn = async (live: string): Promise<string | undefined> => {
   for (const cwd of [live, join(live, "skills/dori-mode/scripts")]) {
     const r = await run(["bun", "install", "--frozen-lockfile"], { cwd, timeoutMs: 600_000 });

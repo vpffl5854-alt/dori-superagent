@@ -25,7 +25,7 @@ const inbound = (extra: Record<string, unknown> = {}): Inbound =>
   )!;
 
 const person = (extra: Record<string, unknown> = {}): Inbound =>
-  inbound({ author: { id: "u1", username: "sseritwo_51107", bot: false }, ...extra });
+  inbound({ author: { id: "u1", username: "room-owner", bot: false }, ...extra });
 
 const callsDori = (id = "10") => inbound({ id, mentions: [{ id: SELF_ID, username: "dori" }] });
 
@@ -64,7 +64,7 @@ test("a person's post reaches the lane, and its answer is what the room gets", (
     const before = notes.length;
     expect(await answererFor(stateDir, async () => ANSWER)(person())).toBe(true);
     expect(asked.map((i) => i.messageId)).toEqual(["10"]);
-    expect(notes.slice(before)).toEqual([`reply 10: ${ANSWER}`, `answered sseritwo_51107 in ${CHANNEL} (a person)`]);
+    expect(notes.slice(before)).toEqual([`reply 10: ${ANSWER}`, `answered room-owner in ${CHANNEL} (a person)`]);
     expect(existsSync(join(stateDir, "discord-bot-replies.json"))).toBe(false);
   }));
 

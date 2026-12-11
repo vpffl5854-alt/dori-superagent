@@ -22,8 +22,9 @@ import {
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
-import { ownerFrom } from "./messenger/slack-identity.ts";
+import { ownerFrom, ownerIdRefusal } from "./messenger/slack-identity.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
+import { sentLogFor } from "./messenger/sent-log.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { ThreadLedger } from "./messenger/thread-ledger.ts";
 import { realTimers } from "./messenger/typing.ts";
@@ -73,7 +74,7 @@ const send: Command = async ({ key, need, opt, values, config }) => {
     const threadId = id("thread", "topic");
     const target = { chatId: to, ...(threadId !== undefined ? { threadId } : {}) };
     const messageId = id("edit", "message");
-    const tg = new Telegram(fetchHttp, realClock, token("DORI_TELEGRAM_TOKEN"));
+    const tg = new Telegram(fetchHttp, realClock, token("DORI_TELEGRAM_TOKEN"), undefined, sentLogFor(config));
     if (messageId !== undefined) await tg.edit(target, messageId, text);
     else console.log(`SENT ${await tg.send(target, text)}`);
   } else if (platform === "discord") {
@@ -186,6 +187,10 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
     return await runTelegramInbound({ config, clock: realClock, run, env: process.env, die }, minutes);
   if (key === "discord") return await discordInbound(config);
   if (key !== "slack") die("inbound supports slack, telegram or discord");
+  // The owner gate is checked before the deps are built: a bad owner id must refuse before the missing-token die can
+  // answer first and hide which setting is actually wrong.
+  const ownerGate = ownerFrom(process.env["DORI_SLACK_OWNER_ID"]);
+  if (ownerGate.kind === "not-user-id") die(ownerIdRefusal(ownerGate.prefix));
   return await runSlackInbound(
     {
       config,
@@ -194,7 +199,7 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
       run,
       ledger: new ThreadLedger(`${config.stateDir}/slack-threads.json`),
       log: slackInboundLog(config),
-      ownerGate: ownerFrom(process.env["DORI_SLACK_OWNER_ID"]),
+      ownerGate,
       env: process.env,
       die,
     },

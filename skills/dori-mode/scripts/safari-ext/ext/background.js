@@ -10,7 +10,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LOAD_MS = 4000;
 
 const tabOf = async (args) => {
-  if (args && args.tabId) return browser.tabs.get(args.tabId);
+  if (args?.tabId) return browser.tabs.get(args.tabId);
   const [t] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!t) throw new Error("no active tab");
   return t;
@@ -38,7 +38,7 @@ const ask = (tabId, msg) =>
     }),
   ]);
 const fromPage = (r) => {
-  if (r && r.pageError) throw new Error(r.pageError);
+  if (r?.pageError) throw new Error(r.pageError);
   return r;
 };
 // A site 도리 손 may not touch gets no page script, and putting one in waits on Safari's permission banner forever
@@ -100,20 +100,25 @@ const loop = async () => {
     try {
       const r = await fetch(`${BASE}/poll`, H);
       if (r.status === 204) continue;
-      if (r.status === 410) return;
+      // A newer copy took over. Stand back, but keep checking: if that copy goes away (Safari reloads, the bridge
+      // restarts), this one must take the hand again instead of leaving 도리 손 cut off until Safari restarts.
+      if (r.status === 410) {
+        await sleep(30000);
+        continue;
+      }
       if (r.status !== 200) throw new Error(`poll ${r.status}`);
       const c = await r.json();
       const run = ops[c.op];
       const out = run
         ? await run(c.args || {}).then(
             (data) => ({ ok: true, data }),
-            (e) => ({ ok: false, error: String((e && e.message) || e) }),
+            (e) => ({ ok: false, error: String(e?.message || e) }),
           )
         : { ok: false, error: `unknown op ${c.op}` };
       await fetch(`${BASE}/result`, { ...H, method: "POST", body: JSON.stringify({ id: c.id, ...out }) });
     } catch (e) {
       // Tell the bridge why, so a failure here is visible on the Mac (GET: works even when a POST would not).
-      fetch(`${BASE}/log?e=${encodeURIComponent(String((e && e.message) || e)).slice(0, 300)}`, H).catch(() => {});
+      fetch(`${BASE}/log?e=${encodeURIComponent(String(e?.message || e)).slice(0, 300)}`, H).catch(() => {});
       await sleep(3000);
     }
   }

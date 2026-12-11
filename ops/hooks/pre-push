@@ -6,10 +6,13 @@
 # while any review runs NO lane pushes ("#19 재리뷰가 도는 동안에는 #18 브랜치도 push 하지 마라"). A push during that
 # window either moves the reviewed head or changes what he is looking at.
 #
-# The body lives here, in the repository, and ops/hooks/install-hooks puts it at .git/hooks/pre-push of every repository
-# it is run in: the install clone, and the liveRepo the lanes push from. The earlier copy lived only in one .git/hooks,
-# which is outside version control: a re-clone, another clone or another machine had no guard at all. That earlier copy
-# opened with the header line below, so install-hooks accepts a file that starts with it as an older guard of ours.
+# The body lives here, in the repository. It reaches .git/hooks through ops/hooks/pre-push-mirror, which install.sh and
+# ops/hooks/install-hooks put there: that shim runs this file as it stands at the pushed checkout's HEAD, so a merge or
+# a pull lands a fix without a re-install. The shim runs its copy from a directory of its own, so this file never walks
+# `dirname "$0"` to find its checkout: `git rev-parse --show-toplevel` answers that whatever the copy's depth. The
+# earlier copy lived in one .git/hooks, which is outside version control:
+# a re-clone, another clone or another machine had no guard at all, and that copy drifted 70 lines behind this one on
+# 2026-12-07. install-hooks still accepts a file that starts with the header line below as an older guard of ours.
 #
 # DORI_ALLOW_PUSH_DURING_REVIEW=1 overrides this when the operator knows the review is already spent. The override is
 # never silent: it says on stderr that it fired, so a habit of passing it stays visible instead of quietly disabling
@@ -29,7 +32,7 @@ fi
 # review names. That keeps `review --help` and prose that merely contains the word from blocking an unrelated push, and it
 # does not matter how the process was launched (`bun`, `bun run`, `bun --smol`, `bunx`, `timeout 600`, a shell wrapper) or
 # where the flags sit (`dori --model opus review o/r#1`). The shape of the command decides the rest: the CLI runs the first
-# positional, so a PR before `review` is not a review, and `--help` anywhere prints the usage instead.
+# positional, so a PR before `review` is not a review, and a bare `--help` ahead of `review` prints the usage instead.
 #
 # -ww because ps truncates long command lines to the terminal width, and a review under an absolute path is exactly
 # that long case. A ps that cannot run (a flag dialect it rejects, or no ps on PATH) leaves the guard blind. It still
@@ -59,9 +62,11 @@ ps_out=$(ps -eo pid=,etime=,args= -ww 2>/dev/null) || {
 [ -n "$ps_cache" ] && rm -f "$ps_cache" 2>/dev/null
 
 # The CLI boolean flags, in their one order, read from the block in src/cli-args.ts rather than copied here, so a flag
-# added there cannot turn into one this matcher takes a value for. Read from the checkout this hook lives in, whatever
-# the caller cwd. A missing bun leaves this empty, and the matcher then skips values positionally.
-booleans=$(cd "$(dirname "$0")/../.." && "${BUN:-bun}" -e 'import("./src/cli-args.ts").then((m) => console.log([...m.BOOLEAN_FLAGS].join(" ")))' 2>/dev/null)
+# added there cannot turn into one this matcher takes a value for. Read from the checkout this hook guards, whatever the
+# caller cwd nor where the shim copied this file to: `git rev-parse --show-toplevel` answers the checkout whose hook git
+# is running, and a `dirname "$0"` walk cannot (under the shim that is `<git dir>/.pre-push.X/hooks`, whose `../..` is
+# the git dir — 2026-12-07 review). A missing bun leaves this empty, and the matcher then skips values positionally.
+booleans=$(cd "$(git rev-parse --show-toplevel 2>/dev/null)" 2>/dev/null && "${BUN:-bun}" -e 'import("./src/cli-args.ts").then((m) => console.log([...m.BOOLEAN_FLAGS].join(" ")))' 2>/dev/null)
 # git hands a hook PATH=/usr/bin:/bin, where bun (usually ~/.bun/bin) is not; a checkout without bun reads empty. An
 # empty list is not a smaller list: with no boolean known, the matcher gives every flag a value, so `--force review`
 # looks like a flag and its value and the real review at `review` walks through. So a run that got no list says so on
@@ -85,6 +90,7 @@ running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
       # A flag before `review` takes the next token as its value unless it is one of the CLI boolean flags, so
       # `dori --model opus review o/r#1` and `dori --brief X review o/r#1` both reach the subcommand.
       j = i + 1
+      usage = 0
       while (j <= NF && $j ~ /^-/) {
         nm = $j
         sub(/^-+/, "", nm)
@@ -92,16 +98,36 @@ running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
         if (($j ~ /=/) || (nm in bool)) j += 1
         else j += 2
       }
-      if ($j != "review") continue
-      # --help stops the CLI at its usage before any review starts, wherever it sits (`--help`, or the boolean
-      # `--help=yes` the CLI splits into the flag and its value). A `--help=yes` line names its PR like any other, so
-      # only a bare --help ends here, and the line is skipped.
-      for (k = i + 1; k <= NF; k++) if ($k ~ /^-{1,2}help(=|$)/ && $k !~ /=/) next
-      at = 0
-      for (k = j + 1; k <= NF; k++) if ($k ~ /#[0-9]+$/) { at = k; break }
-      print $0
-      print at
-      exit
+      if ($j == "review") {
+        # --help exactly, two dashes, whole token: that is what the CLI reads as its usage, wherever it sits on the line
+        # (review o/r#20 --help and review --help o/r#20 both print usage and start no review). A single-dash -help is
+        # not the CLI help but a value or a positional, so it must not let a running review push through.
+        # Walked the way cli-args.ts reads them: a flag the CLI calls boolean stands alone, anything else swallows the
+        # next token as its value. So --model --help passes --help as a value and the review starts, while
+        # review o/r#1 --help is the CLI usage and no review runs (2026-12-10 review).
+        help = 0
+        k = i + 1
+        while (k <= NF) {
+          t = $k
+          # Position matters: before the verb --help=yes is a boolean the CLI splits, so the review after it still runs;
+          # after the verb either spelling is the usage (2026-12-10 review).
+          if (t == "--help") { help = 1; break }
+          if (t ~ /^--help=/ && k > j) { help = 1; break }
+          nm2 = t
+          sub(/^-+/, "", nm2)
+          sub(/=.*/, "", nm2)
+          if (t !~ /^-/) k += 1
+          else if ((t ~ /=/) || (nm2 in bool)) k += 1
+          else k += 2
+        }
+        usage = help
+        if (usage) continue
+        at = 0
+        for (k = j + 1; k <= NF; k++) if ($k ~ /#[0-9]+$/) { at = k; break }
+        print $0
+        print at
+        exit
+      }
     }
   }')
 [ -z "$running" ] && exit 0

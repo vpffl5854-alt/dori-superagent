@@ -18,6 +18,11 @@ export type RunOptions = {
    * group no longer receives the caller's Ctrl+C, so only a short, bounded send should ask for it.
    */
   readonly killGroup?: boolean;
+  /**
+   * The child's environment, replacing the inherited one. Without it Bun hands a child the environment as it stood when
+   * the process started, so a later `process.env` change (a test's PATH and HOME stubs) never reached the child.
+   */
+  readonly env?: Record<string, string | undefined>;
 };
 export type Runner = (argv: readonly string[], opts?: RunOptions) => Promise<Ran>;
 
@@ -28,6 +33,7 @@ export const run: Runner = async (argv, opts = {}) => {
     p = Bun.spawn([...argv], {
       stdout: "pipe",
       stderr: "pipe",
+      ...(opts.env ? { env: opts.env } : {}),
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       ...(opts.timeoutMs ? { timeout: opts.timeoutMs, killSignal: "SIGKILL" } : {}),
     });
@@ -82,6 +88,7 @@ const runGroup = async (argv: readonly string[], opts: RunOptions, budget: numbe
       stdout: "pipe",
       stderr: "pipe",
       detached: true,
+      ...(opts.env ? { env: opts.env } : {}),
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
     });
   } catch (e) {

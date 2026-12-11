@@ -17,6 +17,8 @@ export type DeployDeps = {
   readonly restart: () => Promise<readonly string[]>;
   /** Services the last restart left out (not on this Mac, or turned off): shown to the owner, not failed. */
   readonly leftOut?: () => readonly string[];
+  /** A check that did not run at all (a skipped 맥손 space, an unreachable app), named so the verdict stays unproven. */
+  readonly restartSkipped?: () => readonly string[];
   /** Waits for the restarted services to come up before they are asked anything. */
   readonly settle: () => Promise<void>;
   readonly evaluate: () => Promise<readonly EvalResult[]>;
@@ -110,6 +112,8 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     to,
     lines,
   });
+  // --force on a tip already checked out re-runs the check on it without a merge: nothing to roll back to but itself.
+  if (to === head && o.force) return await keepOrRollBack(d, o, head, head, requiredScenarios([]));
   if (to === head) {
     await d.tell({ outcome: "nothing", to: head, text: `[배포] 받을 새 코드가 없어요(배포본이 이미 ${short(head)})` });
     return done("nothing");
@@ -151,8 +155,7 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   }
   // Marked before the merge: a run that dies anywhere after it leaves code the next run must still check.
   d.state.write(PENDING, `${head} ${to}`);
-  // The commit checked above, not whatever the branch points at a moment later.
-  const ff = await d.git(["merge", "--ff-only", to]);
+  const ff = await d.git(["merge", "--ff-only", to]); // the commit checked above, not a later tip
   if (ff.code !== 0) {
     d.state.write(PENDING, "");
     await d.tell({
@@ -196,7 +199,12 @@ const keepOrRollBack = async (
     broke = `시험 중 오류: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
   }
   const check = { stuck, results, broke, required, force: o.force === true, evaluated: o.evaluate !== false };
-  const { lines, failed, unproven } = verdict(check, d.state.read(UNCOVERED), d.leftOut?.() ?? []);
+  const { lines, failed, unproven } = verdict(
+    check,
+    d.state.read(UNCOVERED),
+    d.leftOut?.() ?? [],
+    d.restartSkipped?.() ?? [],
+  );
   if (!failed && !unproven) {
     const how = keptBy(check);
     const detail = lines.length ? `\n${lines.join("\n")}` : "";

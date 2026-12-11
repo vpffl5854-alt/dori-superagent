@@ -1,5 +1,6 @@
 import type { Clock } from "../run.ts";
 import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
+import { POSTS, recordPost, senderOf } from "./sent-log.ts";
 
 export type TgTarget = { readonly chatId: number | string; readonly threadId?: number };
 
@@ -22,9 +23,11 @@ export class Telegram {
     private readonly clock: Clock,
     private readonly botToken: string,
     private readonly base = "https://api.telegram.org",
+    private readonly logPath?: string,
   ) {}
 
   async call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
+    const where = POSTS.has(method) ? senderOf() : "-";
     const res = await withBackoff(
       this.http,
       this.clock,
@@ -45,6 +48,11 @@ export class Telegram {
     };
     if (!body.ok)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, body.error_code ?? res.status);
+    // Recorded only once the post is out, so a refused send leaves no line, and nothing before this point touches the
+    // disk: no failing write can turn an answered send into an error (recordSent swallows every failure).
+    const at = new Date(this.clock.now());
+    const sent = String(params["caption"] ?? params["text"] ?? "");
+    recordPost({ logPath: this.logPath, method, params, now: at, where, body: sent });
     return body.result as T;
   }
 
@@ -128,17 +136,15 @@ export class Telegram {
     caption: string,
     extra: Record<string, string> = {},
   ): Promise<number> {
+    const where = senderOf();
+    const sent = caption ? guardText(caption).slice(0, 1024) : "";
     const form = new FormData();
-    for (const [k, v] of Object.entries({ ...this.where(t), ...extra })) form.append(k, String(v));
-    if (caption) form.append("caption", guardText(caption).slice(0, 1024));
+    const fields = { ...this.where(t), ...extra };
+    for (const [k, v] of Object.entries(fields)) form.append(k, String(v));
+    if (sent) form.append("caption", sent);
     form.append(field, blob, filename);
-    const res = await withBackoff(
-      this.http,
-      this.clock,
-      { method: "POST", url: `${this.base}/bot${this.botToken}/${method}`, body: form },
-      undefined,
-      retryAfter,
-    );
+    const url = `${this.base}/bot${this.botToken}/${method}`;
+    const res = await withBackoff(this.http, this.clock, { method: "POST", url, body: form }, undefined, retryAfter);
     const body = JSON.parse(res.body || "{}") as {
       ok?: boolean;
       result?: { message_id: number };
@@ -146,6 +152,7 @@ export class Telegram {
     };
     if (!body.ok || !body.result)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, res.status);
+    recordPost({ logPath: this.logPath, method, params: fields, now: new Date(this.clock.now()), where, body: sent });
     return body.result.message_id;
   }
 

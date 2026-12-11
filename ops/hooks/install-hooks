@@ -4,13 +4,19 @@
 # Usage: ops/hooks/install-hooks [repo-root ...]   (default: the repository this script lives in)
 #
 # .git/hooks is outside version control: a fresh clone, another clone or another machine started with no pre-push guard
-# at all. Keeping the body in ops/hooks/ and copying it here at install time is what makes the guard travel with the
-# code. A hook already in place is replaced when it is this file (same bytes) or an earlier version of this same guard;
-# anything else is reported and left alone rather than silently overwritten.
+# at all. What is installed there is ops/hooks/pre-push-mirror, which runs the ops/hooks/pre-push in the checkout's
+# working tree: the body stays in the tree, so an upgraded checkout runs the body it has on disk. A hook already in place
+# is replaced when it is the shim (same bytes) or an earlier version of this same guard (a copy of the body); anything
+# else is reported and left alone rather than silently overwritten. A checkout whose working tree lacks a body is not a
+# failure: the shim it gets keeps that checkout's pushes and says why.
 #
 # Several roots install into each one's own hooks dir (their worktrees share it). Every root is attempted even when an
 # earlier one fails: the failing roots are named as they fail, the installs that worked are said to have worked, and the
 # exit is 1 if any root failed.
+#
+# Wrote the shim but resolved no body in that root's working tree is its own outcome, neither install nor failure: exit 3, with
+# `install-hooks: unresolved: <root>` on stderr per root. A caller that folded it into "installed" claimed a push guard
+# those roots do not have.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +24,7 @@ roots=("$@")
 [ ${#roots[@]} -gt 0 ] || roots=("$(cd "$here/../.." && pwd)")
 
 failed=()
+unresolved=()
 for root in "${roots[@]}"; do
   if [ ! -d "$root/.git" ] && [ ! -f "$root/.git" ]; then
     echo "install-hooks: $root is not a git checkout; no guard there" >&2
@@ -33,8 +40,8 @@ for root in "${roots[@]}"; do
   dest="$dest_dir/pre-push"
 
   # An earlier version of this guard lives only in .git/hooks on the machines this runs on, and an upgrade there must
-  # replace it; the README's absolute install path re-runs this over such a checkout. A hook is ours when it carries this
-  # guard's header, or the legacy 2026-12-04 guard line: that copy opened with
+  # replace it; the README's absolute install path re-runs this over such a checkout. A hook is ours when it is the shim,
+  # carries this guard's header, or is the legacy 2026-12-04 guard: that copy opened with
   # `if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then` followed by an `exit 0`. The legacy form is the pair, not
   # the test alone: a foreign hook that only mentions the variable in a warning, or in a test that continues instead of
   # returning, is not ours, and replacing it unguarded would hide their guard. Anything else is left alone.
@@ -43,19 +50,35 @@ for root in "${roots[@]}"; do
     # The legacy guard is that if line followed by an exit 0; anything else after the if is not this guard.
     LEGACY='if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then'
     grep -qxF -e "$LEGACY" "$dest" && grep -A1 -xF -e "$LEGACY" "$dest" | grep -qE '^[[:space:]]*exit 0' && return 0
+    return 1
   }
-  if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" && ! ours; then
+  if [ -f "$dest" ] && ! cmp -s "$here/pre-push-mirror" "$dest" && ! ours; then
     echo "install-hooks: $dest exists and is not this guard; leaving it alone" >&2
     failed+=("$root")
     continue
   fi
 
-  cp "$here/pre-push" "$dest"
+  cp "$here/pre-push-mirror" "$dest"
   chmod +x "$dest"
-  echo "install-hooks: wrote $dest"
+  # The shim reads the body from $root's working tree, not from this checkout: the installer may be running from another
+  # clone or a worktree, and the working tree is what the pusher can see. A shim that cannot resolve a body there is still
+  # written, since it keeps that checkout's pushes and says why, but it is not installed: the root is reported as
+  # unresolved, out of "installed" and out of the failure count.
+  if [ "$(DORI_PREPUSH_REPO="$root" DORI_PREPUSH_INSTALLED_AT="$dest_dir" "${BASH:-bash}" "$dest" --path-is-not-a-push </dev/null 2>/dev/null)" = "ran guard" ]; then
+    echo "install-hooks: wrote $dest"
+    continue
+  fi
+  echo "install-hooks: wrote $dest, but no ops/hooks/pre-push is in $root's working tree; its pushes go unguarded until it has one" >&2
+  echo "install-hooks: unresolved: $root" >&2
+  unresolved+=("$root")
 done
 
-[ ${#failed[@]} -eq 0 ] && exit 0
-# A one-line machine-readable tail, so a caller reads the outcome instead of re-parsing each root's message.
-echo "install-hooks: failed in ${#failed[@]} of ${#roots[@]} roots: ${failed[*]}" >&2
-exit 1
+# A one-line machine-readable tail, so a caller reads the outcome instead of re-parsing each root's message. A failure
+# comes first with its own status: a caller testing only for 0 must not read unresolved roots as installed.
+if [ ${#failed[@]} -gt 0 ]; then
+  echo "install-hooks: failed in ${#failed[@]} of ${#roots[@]} roots: ${failed[*]}" >&2
+  exit 1
+fi
+[ ${#unresolved[@]} -eq 0 ] && exit 0
+echo "install-hooks: wrote the shim but found no body at the HEAD of ${#unresolved[@]} of ${#roots[@]} roots: ${unresolved[*]}" >&2
+exit 3

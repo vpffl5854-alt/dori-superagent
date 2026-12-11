@@ -21,11 +21,24 @@ export const hubKey = async (lookup: (argv: string[]) => Promise<string | undefi
   (await lookup(["security", "find-generic-password", "-s", HUB_KEYCHAIN, "-w"]))?.trim() ||
   undefined;
 
+/** The door address: https anywhere, http only on this Mac (a plaintext door would carry the hub key in clear). */
+const doorAllowed = (api: string): boolean => {
+  try {
+    const u = new URL(api);
+    return (
+      u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname))
+    );
+  } catch {
+    return false;
+  }
+};
+
 /** The key and the door are read once per command; the door is asked as often as the wait needs. */
 export const smsFetch =
   (init: () => Promise<{ key: string; api: string }>): SmsFetch =>
   async (r) => {
     const { key, api } = await init();
+    if (!doorAllowed(api)) throw new Error("도리톡 대문 주소는 https 여야 해요 (http 는 localhost 시험용만 돼요)");
     const q = new URLSearchParams({ since: String(Math.floor(r.since)) });
     if (r.from) q.set("from", r.from);
     const res = await fetch(`${api}/hub/sms?${q}`, {
@@ -81,7 +94,7 @@ export const waitMinutes = (v: string | undefined): number => {
 
 /** Key or door refused: asking again will not change it, so the owner is told, not left waiting. */
 export const isAuthError = (e: unknown): boolean =>
-  /허브 열쇠가 없어요|대문 (401|403)\b/.test(e instanceof Error ? e.message : String(e));
+  /허브 열쇠가 없어요|대문 (401|403)\b|대문 주소/.test(e instanceof Error ? e.message : String(e));
 
 export const waitSms = async (
   fetchSms: SmsFetch,

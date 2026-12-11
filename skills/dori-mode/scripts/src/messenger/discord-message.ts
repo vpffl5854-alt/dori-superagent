@@ -57,7 +57,12 @@ export const mediaRefs = (data: unknown): readonly MediaRef[] => {
     }
   }
   const seen = new Set<string>();
-  return out.filter((ref) => (seen.has(ref.url) ? false : (seen.add(ref.url), true))).slice(0, MEDIA_LIMIT);
+  const unique = out.filter((ref) => {
+    if (seen.has(ref.url)) return false;
+    seen.add(ref.url);
+    return true;
+  });
+  return unique.slice(0, MEDIA_LIMIT);
 };
 
 /** Discord ids are snowflakes: a longer id is newer, and equal lengths compare as text. */

@@ -26,6 +26,7 @@ describe("hourly loop", () => {
     expect(lead.received.filter((m) => m.startsWith("[START"))).toHaveLength(2);
     const loopMsg = lead.received.find((m) => m.startsWith("[LOOP"))!;
     expect(loopMsg).toContain("lanes 2/3");
+    expect(loopMsg).toContain("items open 2 (decide 0) approved 0 running 2");
     expect(loopMsg).toContain("started: urgent (p1); old-five (p5)");
     expect(d.store.runs()).toHaveLength(1);
     expect(d.store.lastRun()!.at).toBe(run.at);
@@ -138,7 +139,7 @@ describe("hourly loop", () => {
     w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "OPEN" }) });
 
     w.clock += 30 * 60_000;
-    expect((await tick({ maxStarts: 0 })).findings).toEqual(["vanished pane " + gone.paneId + " is gone"]);
+    expect((await tick({ maxStarts: 0 })).findings).toEqual([`vanished pane ${gone.paneId} is gone`]);
     w.clock += 4 * HOUR;
     await dutyTick(d);
     expect(d.store.lane("busy")!.lastActivityAt).toBe(w.clock);
@@ -168,7 +169,7 @@ describe("hourly loop", () => {
       return loopTick(d);
     };
     expect((await at(0)).asked).toEqual([
-      "[DECIDE pick-db] postgres or sqlite? -> dori backlog decide pick-db --text '...' | dori backlog drop pick-db",
+      "[DECIDE pick-db] postgres or sqlite? -> dori backlog approve pick-db | dori backlog decide pick-db --text '...' | dori backlog drop pick-db",
     ]);
     expect((await at(1)).asked).toEqual([]);
     expect((await at(5)).asked[0]).toStartWith("(reminder) [DECIDE pick-db]");

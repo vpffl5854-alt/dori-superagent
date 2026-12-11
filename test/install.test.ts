@@ -37,10 +37,10 @@ function setup() {
   const cli = "skills/dori-mode/scripts/src/cli.ts";
   mkdirSync(join(upstream, "skills/dori-mode/scripts/src"), { recursive: true });
   mkdirSync(join(upstream, "skills/dori-mode/references"), { recursive: true });
-  // Every fixture upstream ships the guard: install.sh now fails an install whose checkout cannot install it (the
+  // Every fixture upstream ships the guard, shim and all: install-hooks installs nothing without pre-push-mirror (the
   // guard-aware cases live in install-hooks.test.ts).
   mkdirSync(join(upstream, "ops/hooks"), { recursive: true });
-  for (const name of ["pre-push", "install-hooks"]) {
+  for (const name of ["pre-push", "install-hooks", "pre-push-mirror"]) {
     writeFileSync(join(upstream, "ops/hooks", name), readFileSync(join(realHooks, name)), { mode: 0o755 });
   }
   writeFileSync(join(upstream, cli), "v1\n");

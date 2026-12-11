@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
-import { prompt, type Deps } from "./harness.ts";
+import { prompt, promptVars, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { askCheckpoint, capture, type MigrateOpts, type Subject } from "./migrate-capture.ts";
 import { swapAgent, swapLoop } from "./migrate-swap.ts";
@@ -34,7 +34,7 @@ function laneSubject(d: Deps, key: string): Subject {
     from: lane.sessionRef,
     cwd: lane.cwd,
     brief: () => readFileSync(lane.brief, "utf8"),
-    footer: prompt("lane-footer.md", { key, dori: d.doriCmd }),
+    footer: prompt("lane-footer.md", { key, ...promptVars(d) }),
     logTail: lane.log.slice(-20).map((e) => `- ${new Date(e.at).toISOString()} ${e.kind}: ${e.text}`),
     ...(lane.sessionPath === undefined ? {} : { sessionPath: lane.sessionPath }),
     spec: (group) => ({
@@ -59,7 +59,7 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
     kind: "role",
     from,
     cwd: process.cwd(),
-    brief: () => prompt(name, { dori: d.doriCmd }),
+    brief: () => prompt(name, promptVars(d)),
     logTail: [],
     spec: (group) => ({
       name: role === "lead" ? "dori" : "duty",
