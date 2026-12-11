@@ -21,7 +21,7 @@ import {
   nameOf,
   type Win,
 } from "./mac.ts";
-import { nameIn, nodeOf, notDone, pressRef, SETTLE_MS } from "./mac-ax.ts";
+import { notDone, pressRef, SETTLE_MS } from "./mac-ax.ts";
 import type { Engine } from "./mac-engine.ts";
 import { ownerUsing, type RunOpts, runTask } from "./mac-run.ts";
 
@@ -71,11 +71,6 @@ export type ActResult = {
   readonly result: string;
   readonly step?: string;
   readonly end?: { text: string; held: boolean };
-};
-
-const wordsOf = async (e: Engine, ref: string): Promise<string | undefined> => {
-  const node = await nodeOf(e, ref);
-  return node ? nameIn(e, node) : undefined;
 };
 
 export const doAct = async (
@@ -163,7 +158,16 @@ export const doAct = async (
       return { ok: false, result: "", end: { text: `지브가 ${act.app}을(를) 쓰는 중이라 멈췄어요`, held: false } };
     if (c.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
     const shownId = c.shown?.id ?? "";
-    const r = await pressRef(e, shownId, step, () => c.sleep(SETTLE_MS), undefined, undefined, await wordsOf(e, step));
+    // The ref belongs to the reading the model saw: its words come from that snapshot, and a fresh reading finds
+    // the same control under a ref the engine knows now (Finder rebuilds its sidebar between readings).
+    const words = findRef(c.snapshot, step) ? nameOf(c.snapshot, step) : undefined;
+    const r = await pressRef(
+      e,
+      shownId,
+      step,
+      () => c.sleep(SETTLE_MS),
+      async (text) => (words ? findRef(await text(), words) : undefined),
+    );
     if (!r.reply.error) return { ok: true, result: r.action === "AXPress" ? "눌렀음" : `눌렀음 (${r.action})` };
     const reason = (r.reply.error.data as { reason?: string } | undefined)?.reason;
     if (reason === "occluded")

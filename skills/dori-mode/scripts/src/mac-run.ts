@@ -1,5 +1,5 @@
 import type { Engine, Reply } from "./mac-engine.ts";
-import { notDone, pressRef, SETTLE_MS } from "./mac-ax.ts";
+import { owned, pressRef, SETTLE_MS, unsupported } from "./mac-ax.ts";
 import { findRef, findWindow, type MacTask, parseStep, shownValues, showsValue, type Win } from "./mac.ts";
 import {
   closesWindow,
@@ -114,24 +114,22 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
     const stale = st.kind === "press" ? await snapshotOf(e, w.id) : "";
     const ref = st.kind === "press" ? (findRef(stale, step) ?? (await frameRef(e, w.id, step))) : undefined;
     if (st.kind === "press" && !ref) return done(false, `"${step}" 버튼을 못 찾았어요`, [], w.id);
+    // A press by name: a fresh reading may have the same control under another ref (Finder rebuilds its sidebar).
+    const name = st.kind === "press" && !/^e\d+$/.test(step) ? step : undefined;
+    const byName = async (read: () => Promise<string>): Promise<string | undefined> =>
+      name ? findRef(await read(), name) : undefined;
+    let tried: readonly string[] = [];
     for (;;) {
-      const r =
-        st.kind === "menu"
-          ? await e.call("menus.select", { windowId: w.id, path: st.path })
-          : st.kind === "key"
-            ? await e.call("keyChord", { target: w.id, keys: st.keys })
-            : (
-                await pressRef(
-                  e,
-                  w.id,
-                  ref ?? "",
-                  settle(o),
-                  undefined,
-                  undefined,
-                  /^e\d+$/.test(step) ? undefined : step,
-                )
-              ).reply;
+      let r: Reply;
+      if (st.kind === "menu") r = await e.call("menus.select", { windowId: w.id, path: st.path });
+      else if (st.kind === "key") r = await e.call("keyChord", { target: w.id, keys: st.keys });
+      else {
+        const pressed = await pressRef(e, w.id, ref ?? "", settle(o), byName, undefined, name);
+        tried = pressed.tried;
+        r = pressed.reply;
+      }
       if (!r.error) break;
+
       // Safari > 설정… and 보기 > 개발자용 > … go through the Mac's own menu bar, and cmd+, opens Preferences: with
       // another window of the app behind the owner's front app the engine sends neither (BackgroundUnavailable),
       // or refuses the raise (ControlRequired; tested 2026-12-08). With the foreground grant it raises the target
@@ -160,11 +158,12 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
         return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
       }
       if (needsFront(r)) return done(false, `"${step}" 못 했어요: ${FRONT_NEEDED_NOTE}`, [], w.id);
-      // A press that will not take by any action on any reading is not a wait for the owner: a second try does the same.
-      if (st.kind === "press" && notDone(r))
+      // A press that no advertised action of the control could carry is not a wait for the owner: the next try is the
+      // same. A -25206 of the last action also lands here.
+      if (st.kind === "press" && !unsupported(r) && !owned(r))
         return done(
           false,
-          `"${step}" 못 했어요: AX 누르기가 안 먹어요(창을 다시 읽어 다시 찾아도 AXPress·AXOpen·AXConfirm·AXPick 전부 실패): ${refused(r)}`,
+          `"${step}" 못 했어요: AX 누르기가 안 먹어요(시도: ${tried.join(", ")}): ${refused(r)}`,
           [],
           w.id,
         );

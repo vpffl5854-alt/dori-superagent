@@ -1,7 +1,19 @@
 import type { Engine, Reply } from "./mac-engine.ts";
 import { findRef } from "./mac.ts";
 
+/**
+ * Pressing one control when a plain AXPress will not take. Finder's sidebar device row lists only AXOpen on its cell
+ * (2026-12-11), so the ladder tries the control's own advertised actions: AXPress, then AXOpen, then AXConfirm, and
+ * moves on only after AXError(-25206) "no such action" or a AXError(-25204) "cannot complete" the engine marks as
+ * not delivered and safe to retry. Anything else ends the press. AXConfirm is a Return and never goes to an input (a
+ * text field, a term field, a combo box), since that would send what the field holds, the owner's own draft included;
+ * AXPick is never tried, since it picks one of a list's items the step did not name. A ref the window does not know, or
+ * a press that landed on nothing, gets up to two more readings: the caller's again() finds the same control in a fresh
+ * reading. A reading is taken only for an AXConfirm, a fresh one, or a control no role query answered for.
+ */
+
 export type Press = { readonly reply: Reply; readonly action: string };
+export type Replay = Press & { readonly tried: readonly string[] };
 export type Node = {
   readonly ref: string;
   readonly role: string;
@@ -12,26 +24,32 @@ export type Node = {
 };
 
 export const AX_ACTIONS = ["AXPress", "AXOpen", "AXConfirm"] as const;
+const AX_ERROR = /AXError\((-?\d+)\)/;
 const SEVERAL_WINDOWS = /several windows|is one of \d+ windows/i;
-/** kAXErrorActionUnsupported after AXOpen: this control takes no AXOpen either. */
-const NO_OPEN = /'AXOpen' failed/;
-export const INPUT_ROLES = /^(textfield|textarea|combobox|searchfield|securetextfield)$/i;
 const READINGS = 3;
 const NOTHING = { code: -1, message: "nothing to press" };
 
 export const notDone = (r: Reply): boolean => {
   if (!r.error) return false;
-  const d = r.error.data as { code?: string; disposition?: { delivery?: string } } | undefined;
-  if (d?.disposition?.delivery && d.disposition.delivery !== "not_delivered") return false;
+  const d = r.error.data as { code?: string; disposition?: { delivery?: string; retry?: string } } | undefined;
   if (d?.code === "StopPathUnavailable") return false;
-  return /-25204\b/.test(`${r.error.message} ${JSON.stringify(d ?? {})}`);
+  return (
+    AX_ERROR.exec(r.error.message)?.[1] === "-25204" &&
+    d?.disposition?.delivery === "not_delivered" &&
+    d.disposition.retry === "safe"
+  );
 };
 
-/** -25206 kAXErrorActionUnsupported: this control has no such action; the next one is not a second attempt. */
-const unsupported = (r: Reply): boolean => {
-  const e = r.error;
-  return e ? /-25206\b/.test(`${e.message} ${JSON.stringify(e.data ?? {})}`) : false;
+/** The engine held the input back for the owner: nothing reached the screen, so the caller waits and tries again. */
+export const owned = (r: Reply): boolean => {
+  const d = r.error?.data as { code?: string; disposition?: { delivery?: string; retry?: string } } | undefined;
+  return (
+    d?.code === "Suspended" || (d?.disposition?.delivery === "not_delivered" && d.disposition.retry === "after_user")
+  );
 };
+
+/** -25206 kAXErrorActionUnsupported: this control has no such action; the next advertised one is not a second attempt. */
+export const unsupported = (r: Reply): boolean => (r.error ? AX_ERROR.exec(r.error.message)?.[1] === "-25206" : false);
 
 export const guardUnchanged = (r: Reply, action: string): boolean =>
   action === "AXConfirm" || (r.error ? SEVERAL_WINDOWS.test(r.error.message) : false);
@@ -62,54 +80,30 @@ export const nameIn = async (e: Engine, node: Node): Promise<string | undefined>
   return undefined;
 };
 
-/** What the engine answers for a control; one it does not know (a window that answers only by ref) takes AXPress. */
-const advertised = (node: Node | undefined, input: boolean): Node =>
-  node?.actions?.length ? node : { ref: node?.ref ?? "", role: input ? "textfield" : "button", actions: ["AXPress"] };
-
-/** Inputs, by role: from the role query where the engine answers one, else from the reading's text field, term
- * field and combo box. */
-const inputRefs = async (e: Engine, windowId: string): Promise<Set<string>> => {
-  const roles = ["textfield", "textarea", "combobox", "searchfield"];
-  const all = await Promise.all(roles.map((role) => e.call("ax.query", { target: windowId, query: { role } })));
-  if (all.some((r) => !r.error && Array.isArray(r.result)))
-    return new Set(
-      all.flatMap((r) => (r.error || !Array.isArray(r.result) ? [] : (r.result as Node[]).map((n) => n.ref))),
-    );
-  const snap = await textSnapshot(e, windowId);
-  return new Set(
-    [...snap.matchAll(/^\s*- (?:textfield|searchfield|combobox)\b[^[]*\[ref=(e\d+)\]/gm)].map((m) => m[1] ?? ""),
+/** The steps 맥손 may try on a control: what it advertises, without AXPick. */
+export const pressable = (node: Node): string[] =>
+  (node.actions ?? []).filter(
+    (a): a is (typeof AX_ACTIONS)[number] => (AX_ACTIONS as readonly string[]).includes(a) && a !== "AXPick",
   );
-};
 
-/** The actions 맥손 may try on a control: the ones it advertises, minus the send guard. AXConfirm is a Return, so it is
- * never sent to an input (a text field, a term field, a combo box); AXPick is not in the list at all, since it picks one
- * of a list's items that the step did not name. */
-export const pressable = (node: Node, input = false): string[] =>
-  AX_ACTIONS.filter((a) => node.actions?.includes(a) && !(a === "AXConfirm" && (input || INPUT_ROLES.test(node.role))));
+/** Whether a ref is an input: one role query, or the reading itself when the engine answers no role. */
+export const seenInput = (e: Engine, windowId: string, ref: string): Promise<boolean> =>
+  (async () => {
+    const roles = ["textfield", "textarea", "combobox", "searchfield"];
+    const all = await Promise.all(roles.map((role) => e.call("ax.query", { target: windowId, query: { role } })));
+    const answered = all.some((q) => !q.error && Array.isArray(q.result) && (q.result as Node[]).length > 0);
+    if (answered)
+      return all
+        .flatMap((q) => (q.error || !Array.isArray(q.result) ? [] : (q.result as Node[]).map((n) => n.ref)))
+        .includes(ref);
+    const snap = await textSnapshot(e, windowId);
+    return new RegExp(`^\\s*- (?:textfield|textarea|searchfield|combobox)\\b[^\\n]*\\[ref=${ref}\\]`, "m").test(snap);
+  })();
 
+/** A control by ref, or by its name in a fresh reading when the window no longer knows the ref. */
 const refOf = async (e: Engine, windowId: string, ref: string, name?: string): Promise<string | undefined> => {
   if ((await nodeOf(e, ref)) || !name || !windowId) return ref;
   return findRef(await textSnapshot(e, windowId), name);
-};
-
-/** The first way that lands on this reading, or nothing (every way was refused with nothing done). */
-const attempt = async (
-  e: Engine,
-  at: string,
-  actions: readonly string[],
-  settle: () => Promise<void>,
-): Promise<Press | undefined> => {
-  for (const action of actions) {
-    const r: Reply = await e.call("ax.perform", { ref: at, action });
-    if (!r.error) {
-      if (action === "AXOpen" || (r.result as { openedSurfaces?: unknown[] } | null)?.openedSurfaces?.length)
-        await settle();
-      return { reply: r, action };
-    }
-    const nextWay = notDone(r) || (unsupported(r) && !NO_OPEN.test(r.error.message));
-    if (guardUnchanged(r, action) || !nextWay) return { reply: r, action };
-  }
-  return undefined;
 };
 
 export const pressRef = async (
@@ -117,19 +111,36 @@ export const pressRef = async (
   windowId: string,
   ref: string,
   settle: () => Promise<void>,
-  again?: (ref: string) => Promise<string | undefined>,
+  again?: (start: () => Promise<string>, name?: string) => Promise<string | undefined>,
   action?: string,
   name?: string,
-): Promise<Press> => {
+): Promise<Replay> => {
+  const tried = new Set<string>();
+  // A so-far unknown ref with a name: the fresh reading comes first, below.
   let at: string = action ? ref : ((await refOf(e, windowId, ref, name)) ?? ref);
-  for (let readings = 1; ; readings++) {
+  let known = Boolean(await nodeOf(e, at));
+  for (let readings = 1; readings <= READINGS; readings++) {
     const node = await nodeOf(e, at);
-    const inputs = await inputRefs(e, windowId);
-    const actions: string[] = action ? [action] : pressable(advertised(node, inputs.has(at)), inputs.has(at));
-    const p = await attempt(e, at, actions, settle);
-    if (p) return p;
-    const next = readings < READINGS ? await again?.(at) : undefined;
-    if (!next || next === at) return { reply: { error: NOTHING }, action: "AXPress" };
-    at = next;
+    // A ref the window never knew is pressed once by that ref alone; its answer decides. Otherwise the control's
+    // advertised actions are tried in order.
+    const ways = action ? [action] : known && node?.actions?.length ? pressable(node) : ["AXPress"];
+    for (const next of ways) {
+      if (next === "AXConfirm" && (await seenInput(e, windowId, at))) continue;
+      const r = await e.call("ax.perform", { ref: at, action: next });
+      tried.add(next);
+      if (!r.error) {
+        if (next === "AXOpen" || (r.result as { openedSurfaces?: unknown[] } | null)?.openedSurfaces?.length)
+          await settle();
+        return { reply: r, action: next, tried: [...tried] };
+      }
+      if (owned(r) || guardUnchanged(r, next) || !(unsupported(r) || notDone(r)))
+        return { reply: r, action: next, tried: [...tried] };
+    }
+    if (action) break;
+    const found = await again?.(() => textSnapshot(e, windowId), name);
+    if (!found || found === at) break;
+    at = found;
+    known = Boolean(await nodeOf(e, at));
   }
+  return { reply: { error: NOTHING }, action: [...tried].at(-1) ?? "AXPress", tried: [...tried] };
 };
