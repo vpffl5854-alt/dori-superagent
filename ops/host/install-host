@@ -46,9 +46,15 @@ store="$(dirname -- "$config")"
 export DORI_CONFIG="$config"
 # One check for both values, because both are substituted into the plists by `sed`: only an absolute path of plain
 # characters may go there. `|`, `\`, `&`, quotes, whitespace and newlines all break the s||| substitution or the XML.
-case "$home$store" in
+case "$home" in
   *[!A-Za-z0-9/._+-]*)
-    echo "install-host: HOME/DORI_HOME/DORI_CONFIG must be absolute paths of plain characters: $home $store" >&2
+    echo "install-host: HOME must be an absolute path of plain characters: $home" >&2
+    exit 1
+    ;;
+esac
+case "$store" in
+  /|*[!A-Za-z0-9/._+-]*)
+    echo "install-host: the store must be an absolute path of plain characters, and not /: $store" >&2
     exit 1
     ;;
 esac
