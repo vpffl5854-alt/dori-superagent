@@ -21,7 +21,8 @@ const realGit = Bun.which("git") ?? "/usr/bin/git";
 const { DORI_ALLOW_PUSH_DURING_REVIEW: _o, GIT_DIR: _g, GIT_WORK_TREE: _w, ...cleanEnv } = process.env;
 const gitEnv = { ...cleanEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const roots: string[] = [];
-const SKIPPED = "skipped: this platform's ps cannot read the process table; the stub ps cases ran";
+const SKIPPED = "skipped: this platform ps cannot read the process table; the stub ps cases ran";
+const SKIPPED_REVIEW = "skipped: a real review is running; the stub ps cases ran";
 const shell = "/usr/bin:/bin";
 const afterEachDir = () => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
@@ -184,10 +185,13 @@ test("the override lets the push through and says so on stderr", () => {
 // An environment-dependent smoke test (no stub ps): a platform whose ps cannot read the table skips, named, not pass.
 test("the real ps reads the process table without the failure message", () => {
   const r = run(`${fakeBun()}:${shell}`);
-  if (r.stderr.toString().includes("could not read")) return console.warn(SKIPPED);
-  expect(r.stderr.toString()).toBe("");
+  const err = r.stderr.toString();
+  // A real review blocking this push is the one case where stderr is expected to say something; every other run has to be
+  // silent, so a guard that starts printing noise on a healthy push still fails here (2026-12-10 review).
+  if (err.includes("push blocked")) return console.warn(SKIPPED_REVIEW);
+  if (err.includes("could not read")) return console.warn(SKIPPED);
+  expect(err).toBe("");
 });
-
 test("the hook hands ps its four arguments, with no terminal path or other flag added", () => {
   // A ps that reads the terminal's width from stdin (BSD), or takes the last `-ww` as a control argument (`-t` naming
   // something like `3` from a pty name), answers what it was handed, so the recorded argv is what the hook passed.
@@ -195,13 +199,12 @@ test("the hook hands ps its four arguments, with no terminal path or other flag 
   roots.push(dirname(record));
   const bin = psStub("", 0, record);
   const r = run(`${bin}:${fakeBun()}:${shell}`);
-  expect([r.exitCode, r.stderr.toString(), existsSync(record) ? readFileSync(record, "utf8").trim() : ""]).toEqual([
+  expect([r.exitCode, r.stderr.toString(), readFileSync(record, "utf8").trim()]).toEqual([
     0,
     "",
-    `${join(bin, "ps")} -eo pid=,etime=,args= -ww`,
+    `${bin}/ps -eo pid=,etime=,args= -ww`,
   ]);
 });
-
 // Git hands a hook PATH=/usr/bin:/bin, where bun (usually ~/.bun/bin) is not, so the list read from src/cli-args.ts is
 // empty, and an empty list is no shorter: every flag then takes a value and `--force review o/r#1` passes. The hook says
 // so and reads its own copy; the empty stub ps reports nothing reviewing. Only --help ends at the usage.
@@ -209,12 +212,11 @@ test("without bun's list the hook says its list is built in, and still blocks a 
   expect(run(`${fakeBun("")}:${shell}`).stderr.toString()).toContain("built-in copy of the CLI boolean flags");
   const flags = [...BOOLEAN_FLAGS];
   const codes = await Promise.all(flags.map((f) => bareRun(anchor(`--${f} review`))));
-  expect(flags.map((f, i) => `${f}:${codes[i]}`)).toEqual(flags.map((f) => `${f}:${f === "help" ? 0 : 1}`));
+  expect(codes).toEqual(flags.map((f) => (f === "help" ? 0 : 1)));
   // The built-in copy is what ran above, so a flag added to src/cli-args.ts and not to it would pass here.
   const copy = /built-in copy[^\n]*\n\s*booleans="([^"]*)"/.exec(readFileSync(hook, "utf8"))?.[1];
   expect(copy === undefined ? "no built-in copy" : copy.split(" ")).toEqual(flags);
 });
-
 test("a ps that fails is said once a day, and the override retires the record", () => {
   const repo = checkout();
   const record = join(repo, ".git", "pre-push-ps-warning");
@@ -226,8 +228,8 @@ test("a ps that fails is said once a day, and the override retires the record", 
     });
   const says = (r: ReturnType<typeof run>, s: string) => r.stderr.toString().includes(s);
   const quiet = "could not read the process table";
-  // The record carries when it was made, so the skip expires with the failure. An override decides before ps runs, so it
-  // retires the record at once; the lead's review is running while this lane tests, hence the override first.
+  // The record carries when it was made, so the skip expires with the failure. An override decides before ps runs and
+  // retires it at once; the lead reviews while this lane tests, hence the override first.
   const over = run(psStub("", 1), { DORI_ALLOW_PUSH_DURING_REVIEW: "1" });
   expect([over.exitCode, existsSync(record), says(over, "DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, false, true]);
   // The first failure also names the platform limit, because the cache then keeps the guard blind.
@@ -243,5 +245,4 @@ test("a ps that fails is said once a day, and the override retires the record", 
   run(shell);
   expect([existsSync(record), says(run(), quiet)]).toEqual([false, true]);
 });
-
 afterEach(afterEachDir);

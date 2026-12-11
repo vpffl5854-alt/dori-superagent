@@ -27,7 +27,7 @@ describe("a review judges the PR diff, not the base it builds on", () => {
     expect((await review(d, "o/r#90")).verdict).toBe("CLEAR");
 
     const text = captured[0]!;
-    expect(text).toContain("Review pull request o/r#90 at exactly head " + head);
+    expect(text).toContain(`Review pull request o/r#90 at exactly head ${head}`);
     expect(text).toContain("Judge only what pr.diff changed.");
     expect(text).toContain("out-of-scope: <file:line>");
     expect(text).toContain("they never turn the verdict into BLOCK");
