@@ -13,11 +13,14 @@ month=$(basename "$file" .md); month=${month#cost-}
 owner=${DORI_TELEGRAM_CHAT_ID:-}
 if [ -z "$owner" ]; then
   owner_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dorichat"]["ownerId"])' "$1" 2>/dev/null; }
-  for config in "${DORI_CONFIG:-$HOME/.dori/config.json}" "${DORI_HOME:+$DORI_HOME/config.json}" \
-    "${DORI_HOME:-$HOME/.dori-superagent/config.json}"; do
+  candidate_configs() {
+    printf '%s\n' "${DORI_CONFIG:-$HOME/.dori/config.json}"
+    if [ -n "${DORI_HOME:-}" ]; then printf '%s\n' "$DORI_HOME/config.json"; else printf '%s\n' "$HOME/.dori-superagent/config.json"; fi
+  }
+  while IFS= read -r config; do
     owner=$(owner_of "$config") || owner=""
     [ -n "$owner" ] && break
-  done
+  done < <(candidate_configs)
 fi
 [ -n "$owner" ] || { echo "cost-monthly: no telegram recipient (set DORI_TELEGRAM_CHAT_ID or dorichat.ownerId in config.json)"; exit 1; }
 agent-telegrambot --bot superdofi_bot message upload "$owner" "$file" --caption "월간 모델 비용 보고서 $month (모델별 호출·실패·성공률·추천)"

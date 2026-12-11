@@ -11,7 +11,9 @@ const host = join(import.meta.dir, "..", "ops", "host");
 
 /**
  * Each script's own resolution, run as the script runs it: install-host spells the order as one parameter expansion
- * and cost-monthly asks each config for an owner from a for loop, so each shape is evaluated rather than copied here.
+ * and cost-monthly lists its candidate configs from a function, so each shape is evaluated rather than copied here.
+ * For cost-monthly this is only the first candidate: which one wins depends on the owner inside it, and
+ * test/cost-monthly-script.test.ts runs the whole script for that.
  */
 const resolve = (script: string, home: string): string => {
   const text = readFileSync(join(host, script), "utf8");
@@ -32,8 +34,8 @@ const resolve = (script: string, home: string): string => {
     }
     return run(`${lines.join("\n")}\nconfig_path\n`);
   }
-  const loop = /for config in ([\s\S]*?); do\n/.exec(text);
-  if (loop) return run(`${loop[0]}echo "$config"; break\ndone\n`);
+  const list = /candidate_configs\(\) \{\n([\s\S]*?)\n {2}\}/.exec(text);
+  if (list) return run(`${list[0]}\ncandidate_configs | head -n 1\n`);
   const start = text.indexOf('if [ -n "${' + 'DORI_CONFIG:-}" ]; then config=');
   if (start < 0) return "";
   const block = text.slice(start, text.indexOf("\n", text.indexOf("else config=", start)));
