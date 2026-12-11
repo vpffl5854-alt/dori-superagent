@@ -2,7 +2,7 @@
 // that needs no decision, ask the lead the open questions, and record the run. It never merges,
 // never pushes, never closes a pane and never edits a lane record. See docs/hourly-loop.md.
 import { log } from "./backlog.ts";
-import type { Deps } from "./harness.ts";
+import { chatLanes, type Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
 import { audit, HOUR } from "./loop-audit.ts";
@@ -88,7 +88,8 @@ async function pull(
     return;
   }
   const host = d.host();
-  const open = d.store.lanes().filter((l) => isOpenLane(l.status)).length;
+  const chat = chatLanes(d.store.root);
+  const open = d.store.lanes().filter((l) => isOpenLane(l.status) && !chat.includes(l.key)).length;
   let starts = Math.max(0, Math.min(maxLanes - open, maxStarts));
   const candidates = d.store
     .items()
