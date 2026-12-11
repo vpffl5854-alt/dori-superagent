@@ -33,7 +33,10 @@ export type RunOpts = {
   readonly foregroundGrant?: () => Promise<boolean>;
 };
 
-const settle = (o: Pick<RunOpts, "sleep">): (() => Promise<void>) => () => o.sleep(SETTLE_MS);
+const settle =
+  (o: Pick<RunOpts, "sleep">): (() => Promise<void>) =>
+  () =>
+    o.sleep(SETTLE_MS);
 
 /** An app can put itself in front (TextEdit's open panel does): the owner is using it only with recent input. */
 export const OWNER_IDLE_MS = 60_000;
@@ -153,7 +156,12 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
       if (needsFront(r)) return done(false, `"${step}" 못 했어요: ${FRONT_NEEDED_NOTE}`, [], w.id);
       // A press that will not take by any action on any reading is not a wait for the owner: a second try does the same.
       if (st.kind === "press" && notDone(r))
-        return done(false, `"${step}" 못 했어요: AX 누르기가 안 먹어요(창을 다시 읽어 다시 찾아도 AXPress·AXOpen·AXConfirm·AXPick 전부 실패): ${refused(r)}`, [], w.id);
+        return done(
+          false,
+          `"${step}" 못 했어요: AX 누르기가 안 먹어요(창을 다시 읽어 다시 찾아도 AXPress·AXOpen·AXConfirm·AXPick 전부 실패): ${refused(r)}`,
+          [],
+          w.id,
+        );
       if (!heldForOwner(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);
       waited++;
       await o.sleep(o.waitMs);

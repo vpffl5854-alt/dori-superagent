@@ -158,7 +158,13 @@ export const doAct = async (
       return { ok: false, result: "", end: { text: `지브가 ${act.app}을(를) 쓰는 중이라 멈췄어요`, held: false } };
     if (c.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
     if (!c.shown) return { ok: false, result: `"${step}"가 있는 화면을 아직 안 봤어요` };
-    const r = await pressRef(e, step, c.shown.id, () => c.sleep(SETTLE_MS), (fresh) => findRef(fresh, step) ?? step);
+    const r = await pressRef(
+      e,
+      step,
+      c.shown.id,
+      () => c.sleep(SETTLE_MS),
+      (fresh) => findRef(fresh, step) ?? step,
+    );
     if (!r.reply.error) return { ok: true, result: r.action === "AXPress" ? "눌렀음" : `눌렀음 (${r.action})` };
     const reason = (r.reply.error.data as { reason?: string } | undefined)?.reason;
     if (reason === "occluded")

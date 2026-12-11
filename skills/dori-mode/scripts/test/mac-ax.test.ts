@@ -53,16 +53,9 @@ test("when no action lands on the ref it came from, the window is read again and
       return ref === "e340" && action === "AXOpen" ? landed(true) : cannotComplete();
     },
   });
-  const p = await pressRef(f.engine, "e34", "9", f.settle, (fresh) => /"새삥"/.test(fresh) ? "e340" : undefined);
+  const p = await pressRef(f.engine, "e34", "9", f.settle, (fresh) => (/"새삥"/.test(fresh) ? "e340" : undefined));
   expect(p.reply.error).toBeUndefined();
-  expect(tried).toEqual([
-    "e34/AXPress",
-    "e34/AXOpen",
-    "e34/AXConfirm",
-    "e34/AXPick",
-    "e340/AXPress",
-    "e340/AXOpen",
-  ]);
+  expect(tried).toEqual(["e34/AXPress", "e34/AXOpen", "e34/AXConfirm", "e34/AXPick", "e340/AXPress", "e340/AXOpen"]);
   expect(f.settled).toHaveLength(1);
 });
 
