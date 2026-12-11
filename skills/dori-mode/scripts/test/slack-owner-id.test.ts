@@ -102,7 +102,8 @@ test("a Grid member id without a digit (WSLACKBOT) is the owner, silently", () =
 });
 
 test("a non-member id without a digit (TFOR1ABCD) is refused: the prefix decides, not a digit", () => {
-  for (const raw of ["TFOR1ABCD", "AFOR1", "CFOR1X"]) {
+  // Digit-free on purpose: a sample carrying a digit (`TFOR1ABCD`) the old rule refused anyway, so it pins nothing new.
+  for (const raw of ["TFOR", "AFORABCD", "CFORX"]) {
     const { result, said } = capture(raw);
     expect({ raw, result }).toEqual({ raw, result: { kind: "not-user-id", prefix: raw.charAt(0) } });
     expect(said).toEqual([]);
