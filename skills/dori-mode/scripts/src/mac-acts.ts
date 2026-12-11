@@ -21,7 +21,7 @@ import {
   nameOf,
   type Win,
 } from "./mac.ts";
-import { notDone, pressRef, SETTLE_MS } from "./mac-ax.ts";
+import { nameIn, nodeOf, notDone, pressRef, SETTLE_MS } from "./mac-ax.ts";
 import type { Engine } from "./mac-engine.ts";
 import { ownerUsing, type RunOpts, runTask } from "./mac-run.ts";
 
@@ -71,6 +71,11 @@ export type ActResult = {
   readonly result: string;
   readonly step?: string;
   readonly end?: { text: string; held: boolean };
+};
+
+const wordsOf = async (e: Engine, ref: string): Promise<string | undefined> => {
+  const node = await nodeOf(e, ref);
+  return node ? nameIn(e, node) : undefined;
 };
 
 export const doAct = async (
@@ -157,14 +162,8 @@ export const doAct = async (
     if (ownerUsing(c.shown, c))
       return { ok: false, result: "", end: { text: `지브가 ${act.app}을(를) 쓰는 중이라 멈췄어요`, held: false } };
     if (c.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
-    if (!c.shown) return { ok: false, result: `"${step}"가 있는 화면을 아직 안 봤어요` };
-    const r = await pressRef(
-      e,
-      step,
-      c.shown.id,
-      () => c.sleep(SETTLE_MS),
-      (fresh) => findRef(fresh, step) ?? step,
-    );
+    const shownId = c.shown?.id ?? "";
+    const r = await pressRef(e, shownId, step, () => c.sleep(SETTLE_MS), undefined, undefined, await wordsOf(e, step));
     if (!r.reply.error) return { ok: true, result: r.action === "AXPress" ? "눌렀음" : `눌렀음 (${r.action})` };
     const reason = (r.reply.error.data as { reason?: string } | undefined)?.reason;
     if (reason === "occluded")
@@ -175,7 +174,7 @@ export const doAct = async (
     return notDone(r.reply)
       ? {
           ok: false,
-          result: `"${step}" 못 눌렀어요: 창을 다시 읽어 다시 찾아도 AX 누르기(${r.action})가 안 먹어요: ${r.reply.error.message}. 같은 걸 다시 누르지 말고 그 행의 이름(사이드바면 '장비 이름' 같은 칸 이름)으로 눌러 보세요`,
+          result: `"${step}" 못 눌렀어요: 창을 다시 읽어 다시 찾아도 AX 누르기(${r.action})가 안 먹어요: ${r.reply.error.message}. 그 행의 이름(사이드바면 장비 이름 칸)으로 눌러 보세요`,
         }
       : { ok: false, result: `"${step}" 못 눌렀어요: ${r.reply.error.message}` };
   }

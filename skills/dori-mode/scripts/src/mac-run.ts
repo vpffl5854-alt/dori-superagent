@@ -114,17 +114,23 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
     const stale = st.kind === "press" ? await snapshotOf(e, w.id) : "";
     const ref = st.kind === "press" ? (findRef(stale, step) ?? (await frameRef(e, w.id, step))) : undefined;
     if (st.kind === "press" && !ref) return done(false, `"${step}" 버튼을 못 찾았어요`, [], w.id);
-    // A press by name is found again by name in each fresh reading (newControl); a frame button keeps its ref, which
-    // is where the window's own close button sits in every reading.
-    const again = (fresh: string): string | undefined =>
-      st.kind === "press" && !/^e\d+$/.test(step) ? (findRef(fresh, step) ?? ref) : ref;
     for (;;) {
       const r =
         st.kind === "menu"
           ? await e.call("menus.select", { windowId: w.id, path: st.path })
           : st.kind === "key"
             ? await e.call("keyChord", { target: w.id, keys: st.keys })
-            : (await pressRef(e, ref ?? "", w.id, settle(o), again)).reply;
+            : (
+                await pressRef(
+                  e,
+                  w.id,
+                  ref ?? "",
+                  settle(o),
+                  undefined,
+                  undefined,
+                  /^e\d+$/.test(step) ? undefined : step,
+                )
+              ).reply;
       if (!r.error) break;
       // Safari > 설정… and 보기 > 개발자용 > … go through the Mac's own menu bar, and cmd+, opens Preferences: with
       // another window of the app behind the owner's front app the engine sends neither (BackgroundUnavailable),
@@ -150,7 +156,7 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
       if (severalWindows(r)) {
         // The window's own close button lands where a chord or a menu cannot (see mac-frame.ts).
         const close = closesWindow(st) ? await frameRef(e, w.id, "창 닫기") : undefined;
-        if (close && !(await pressRef(e, close, w.id, settle(o))).reply.error) break;
+        if (close && !(await pressRef(e, w.id, close, settle(o))).reply.error) break;
         return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
       }
       if (needsFront(r)) return done(false, `"${step}" 못 했어요: ${FRONT_NEEDED_NOTE}`, [], w.id);
