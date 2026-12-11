@@ -10,15 +10,17 @@ import { join } from "node:path";
 const host = join(import.meta.dir, "..", "ops", "host");
 
 /**
- * Each script's own resolution, run as the script runs it: install-host spells the order as one parameter expansion,
- * the other two as a `config_path` function, so both shapes are evaluated rather than copied here.
+ * Each script's own resolution, run as the script runs it: install-host spells the order as one parameter expansion
+ * and cost-monthly lists its candidate configs from a function, so each shape is evaluated rather than copied here.
+ * The whole ordered list is returned: which one wins depends on the file's contents, and test/cost-monthly-script.test.ts
+ * runs the full script for that, so a tail the scripts stop sharing must fail here.
  */
-const resolve = (script: string, home: string): string => {
+const resolve = (script: string, home: string, extra: Record<string, string> = {}): string => {
   const text = readFileSync(join(host, script), "utf8");
   const env = Object.fromEntries(Object.entries(Bun.env).filter(([k]) => !k.startsWith("DORI_")));
   const run = (body: string) =>
     Bun.spawnSync(["bash", "-s"], {
-      env: { ...env, HOME: home },
+      env: { ...env, HOME: home, ...extra },
       stdin: new TextEncoder().encode(body),
     })
       .stdout.toString()
@@ -32,24 +34,56 @@ const resolve = (script: string, home: string): string => {
     }
     return run(`${lines.join("\n")}\nconfig_path\n`);
   }
-  const start = text.indexOf('if [ -n "${DORI_CONFIG:-}" ]; then config=');
+  const list = /candidate_configs\(\) \{\n([\s\S]*?)\n {2}\}/.exec(text);
+  if (list) return run(`${list[0]}\ncandidate_configs\n`);
+  const start = text.indexOf('if [ -n "${' + 'DORI_CONFIG:-}" ]; then config=');
   if (start < 0) return "";
   const block = text.slice(start, text.indexOf("\n", text.indexOf("else config=", start)));
   return run(`home="$HOME"\n${block}\nprintf '%s' "$config"\n`);
 };
 
 describe("the host jobs agree on which config they read", () => {
-  test("with only HOME set, all three name the jobs' home", () => {
+  // Each job's own home is what it reads; cost-monthly is the exception, because a host that keeps no owner in the
+  // jobs' home still gets its report from the skill's ~/.dori/config.json, so it names the skill default (#27 LOW 6).
+  // On a DORI_HOME host every job must still end at ~/.dori-superagent/config.json, cost-monthly included.
+  const jobs = ["install-host", "슈퍼도리-디코브리지", "cost-monthly"];
+  const lists = (home: string, extra?: Record<string, string>) =>
+    jobs.map((script) => ({ script, paths: resolve(script, home, extra).split("\n").filter(Boolean) }));
+
+  test("with only HOME set, the jobs name their home and the report names the skill default", () => {
     const home = mkdtempSync(join(tmpdir(), "host-config-"));
     try {
       mkdirSync(join(home, ".dori-superagent"), { recursive: true });
       writeFileSync(join(home, ".dori-superagent", "config.json"), "{}");
-      const want = join(home, ".dori-superagent", "config.json");
-      for (const script of ["install-host", "슈퍼도리-디코브리지", "cost-monthly"]) {
-        expect({ script, path: resolve(script, home) }).toEqual({ script, path: want });
+      const hostHome = join(home, ".dori-superagent", "config.json");
+      const skillDefault = join(home, ".dori", "config.json");
+      for (const { script, paths } of lists(home)) {
+        expect({ script, paths }).toEqual({
+          script,
+          paths: script === "cost-monthly" ? [skillDefault, hostHome] : [hostHome],
+        });
       }
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("every job can still reach the host home when DORI_HOME points elsewhere", () => {
+    const home = mkdtempSync(join(tmpdir(), "host-config-store-"));
+    const store = mkdtempSync(join(tmpdir(), "host-config-store-home-"));
+    try {
+      const hostHome = join(home, ".dori-superagent", "config.json");
+      const skillDefault = join(home, ".dori", "config.json");
+      const storeConfig = join(store, "config.json");
+      for (const { script, paths } of lists(home, { DORI_HOME: store })) {
+        expect({ script, paths }).toEqual({
+          script,
+          paths: script === "cost-monthly" ? [skillDefault, storeConfig, hostHome] : [storeConfig],
+        });
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(store, { recursive: true, force: true });
     }
   });
 });
