@@ -10,8 +10,8 @@ import { join } from "node:path";
 const host = join(import.meta.dir, "..", "ops", "host");
 
 /**
- * Each script's own resolution, run as the script runs it: install-host spells the order as one parameter expansion,
- * the other two as a `config_path` function, so both shapes are evaluated rather than copied here.
+ * Each script's own resolution, run as the script runs it: install-host spells the order as one parameter expansion
+ * and cost-monthly asks each config for an owner from a for loop, so each shape is evaluated rather than copied here.
  */
 const resolve = (script: string, home: string): string => {
   const text = readFileSync(join(host, script), "utf8");
@@ -32,21 +32,26 @@ const resolve = (script: string, home: string): string => {
     }
     return run(`${lines.join("\n")}\nconfig_path\n`);
   }
-  const start = text.indexOf('if [ -n "${DORI_CONFIG:-}" ]; then config=');
+  const loop = /for config in ([\s\S]*?); do\n/.exec(text);
+  if (loop) return run(`${loop[0]}echo "$config"; break\ndone\n`);
+  const start = text.indexOf('if [ -n "${' + 'DORI_CONFIG:-}" ]; then config=');
   if (start < 0) return "";
   const block = text.slice(start, text.indexOf("\n", text.indexOf("else config=", start)));
   return run(`home="$HOME"\n${block}\nprintf '%s' "$config"\n`);
 };
 
 describe("the host jobs agree on which config they read", () => {
-  test("with only HOME set, all three name the jobs' home", () => {
+  // Each job's own home is what it reads; cost-monthly is the exception, because a host that keeps no owner in the
+  // jobs' home still gets its report from the skill's ~/.dori/config.json, so it names the skill default (#27 LOW 6).
+  test("with only HOME set, the jobs name their home and the report names the skill default", () => {
     const home = mkdtempSync(join(tmpdir(), "host-config-"));
     try {
       mkdirSync(join(home, ".dori-superagent"), { recursive: true });
       writeFileSync(join(home, ".dori-superagent", "config.json"), "{}");
-      const want = join(home, ".dori-superagent", "config.json");
+      const want = (script: string) =>
+        join(home, script === "cost-monthly" ? ".dori" : ".dori-superagent", "config.json");
       for (const script of ["install-host", "슈퍼도리-디코브리지", "cost-monthly"]) {
-        expect({ script, path: resolve(script, home) }).toEqual({ script, path: want });
+        expect({ script, path: resolve(script, home) }).toEqual({ script, path: want(script) });
       }
     } finally {
       rmSync(home, { recursive: true, force: true });

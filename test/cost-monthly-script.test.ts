@@ -3,6 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+const NO_OWNER = Symbol("no-owner");
+
 // The real ops/host/cost-monthly over a throwaway HOME with stub dori-skill and agent-telegrambot: which config file
 // the recipient (dorichat.ownerId) is read from. The script stands in for the skill (config.ts configPath), so its
 // default is ~/.dori/config.json; a host's ~/.dori-superagent config is only a last fallback that yields the owner.
@@ -12,7 +14,10 @@ afterEach(() => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 });
 
-const run = (opts: { configs: Record<string, string | undefined>; env?: Record<string, string | undefined> }) => {
+const run = (opts: {
+  configs: Record<string, string | typeof NO_OWNER | undefined>;
+  env?: Record<string, string | undefined>;
+}) => {
   const home = mkdtempSync(join(tmpdir(), "cost-monthly-"));
   roots.push(home);
   const bin = join(home, ".local", "bin");
@@ -25,7 +30,7 @@ const run = (opts: { configs: Record<string, string | undefined>; env?: Record<s
     if (owner === undefined) continue;
     const abs = path.startsWith("~/") ? join(home, path.slice(2)) : path;
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, JSON.stringify({ dorichat: owner === "NO-OWNER" ? {} : { ownerId: owner } }));
+    writeFileSync(abs, JSON.stringify({ dorichat: owner === NO_OWNER ? {} : { ownerId: owner } }));
   }
   const env: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "", LC_ALL: "C" };
   for (const [k, v] of Object.entries(opts.env ?? {})) if (v !== undefined) env[k] = v;
@@ -69,21 +74,10 @@ test("the skill's default wins over a host ~/.dori-superagent config that also h
   expect(r.out).not.toContain("superagent-owner");
 });
 
-test("a host ~/.dori-superagent config is read only when the skill's default has no owner", () => {
+test("a host ~/.dori-superagent owner is used only when the skill's default has none", () => {
   const r = run({
     configs: {
-      "~/.dori-superagent/config.json": "NO-OWNER",
-      "~/.dori/config.json": "default-owner",
-    },
-    env: noDorim,
-  });
-  expect(r.out).toContain("upload default-owner");
-});
-
-test("a host ~/.dori-superagent config is read only when the skill's default has no owner", () => {
-  const r = run({
-    configs: {
-      "~/.dori/config.json": "NO-OWNER",
+      "~/.dori/config.json": NO_OWNER,
       "~/.dori-superagent/config.json": "superagent-owner",
     },
     env: noDorim,
@@ -97,7 +91,7 @@ test("with DORI_HOME and no owner in the DORI_* config, the job's own home confi
   writeFileSync(join(home, "config.json"), JSON.stringify({ dorichat: { ownerId: "home-owner" } }));
   const r = run({
     configs: {
-      "~/.dori/config.json": "NO-OWNER",
+      "~/.dori/config.json": NO_OWNER,
       "~/.dori-superagent/config.json": "superagent-owner",
     },
     env: { DORI_CONFIG: undefined, DORI_HOME: home },
