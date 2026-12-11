@@ -93,6 +93,15 @@ export const chatLanes = (storeRoot: string): readonly string[] => {
   return Array.isArray(keys) ? keys.filter((k): k is string => typeof k === "string") : [];
 };
 
+/**
+ * The branch lane PRs must target (`deployBranch` in config.json). Without it in the prompt a lane's `gh pr create`
+ * lands on the repository's default branch and the PR is dead on arrival (PR #332, #85, 2026-12-12).
+ */
+export const deployBranch = (storeRoot: string): string => {
+  const v = configKey(storeRoot, "deployBranch");
+  return typeof v === "string" && v.trim() ? v.trim() : "the deploy branch";
+};
+
 export const configKey = (storeRoot: string, key: string): unknown => {
   try {
     const raw: unknown = JSON.parse(readFileSync(join(storeRoot, "config.json"), "utf8"));
@@ -127,6 +136,7 @@ export const devinWorkdir = (storeRoot: string): string => {
 export const promptVars = (d: Deps): Record<string, string> => ({
   dori: d.doriCmd,
   devinWorkdir: devinWorkdir(d.store.root),
+  deployBranch: deployBranch(d.store.root),
 });
 
 /** The roles `dori role` registers by hand; `dori up` also registers the two loop sessions. */

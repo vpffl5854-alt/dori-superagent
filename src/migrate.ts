@@ -34,7 +34,7 @@ function laneSubject(d: Deps, key: string): Subject {
     from: lane.sessionRef,
     cwd: lane.cwd,
     brief: () => readFileSync(lane.brief, "utf8"),
-    footer: prompt("lane-footer.md", { key, dori: d.doriCmd }),
+    footer: prompt("lane-footer.md", { key, ...promptVars(d) }),
     logTail: lane.log.slice(-20).map((e) => `- ${new Date(e.at).toISOString()} ${e.kind}: ${e.text}`),
     ...(lane.sessionPath === undefined ? {} : { sessionPath: lane.sessionPath }),
     spec: (group) => ({
