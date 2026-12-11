@@ -87,6 +87,43 @@ has_tokens() { grep -q -e "__HOME__" -e "__STORE__" "$1"; }
 # The renderer is required; without it a template's tokens would be copied through and read as an empty file later.
 command -v sed >/dev/null 2>&1 || { echo "install-host: sed is required to render the templates" >&2; exit 1; }
 
+plists=$(cd "$HERE" && ls *.plist 2>/dev/null) || plists=""
+[ -n "$plists" ] || { echo "install-host: no plists in $HERE" >&2; exit 1; }
+# Every loop below splits the list on newlines only: a template name with a space is one file, and with the default
+# splitting a loop would stage and swap two names that are not the template (2026-12-11 review).
+IFS=$'\n'
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/dori-plists.XXXXXX") || { echo "install-host: no scratch folder" >&2; exit 1; }
+trap 'rm -rf "$work"' EXIT
+
+# Render and check every template before touching TARGET: a template that renders empty, keeps its token, or fails the
+# plist lint leaves the installed jobs as they are instead of replacing one with something launchd cannot read.
+rendered=0
+for name in $plists; do
+  out="$work/$name"
+  # Two tokens, two meanings (2026-12-10 review): __HOME__ is the user's home, which the plists use for their repo, bin
+  # and log paths; __STORE__ is the home the tools read their config from (DORI_CONFIG's directory, else DORI_HOME,
+  # else ~/.dori-superagent). Rendering one token for both put the repo and logs under the store.
+  if has_tokens "$HERE/$name"; then
+    sed -e "s|__STORE__|$store|g" -e "s|__HOME__|$home|g" "$HERE/$name" >"$out" || {
+      echo "install-host: $name failed to render" >&2
+      exit 1
+    }
+  else
+    cp "$HERE/$name" "$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
+  fi
+  [ -s "$out" ] || { echo "install-host: $name rendered empty" >&2; exit 1; }
+  if has_tokens "$out"; then
+    echo "install-host: $name still holds __HOME__/__STORE__ after rendering" >&2
+    exit 1
+  fi
+  if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$out" >/dev/null 2>&1; then
+    echo "install-host: $name is not a valid plist" >&2
+    exit 1
+  fi
+  rendered=$((rendered + 1))
+done
+
 if [ "$MODE" = "render" ] && [ "$DIR_GIVEN" = "0" ]; then
 # The bridge will not pass a single message on without `discordOwner` (its OWNER gate exits 1), and nothing else in the
 # product writes that key, so a fresh host would lose the lead hand-off the literal owner name used to give. This step
@@ -127,43 +164,6 @@ else
   echo "install-host: no discordOwner in the environment (SUPERDORI_OWNER) and none in $config: the discord bridge will refuse every message until one is set." >&2
 fi
 fi
-plists=$(cd "$HERE" && ls *.plist 2>/dev/null) || plists=""
-[ -n "$plists" ] || { echo "install-host: no plists in $HERE" >&2; exit 1; }
-# Every loop below splits the list on newlines only: a template name with a space is one file, and with the default
-# splitting a loop would stage and swap two names that are not the template (2026-12-11 review).
-IFS=$'\n'
-
-work=$(mktemp -d "${TMPDIR:-/tmp}/dori-plists.XXXXXX") || { echo "install-host: no scratch folder" >&2; exit 1; }
-trap 'rm -rf "$work"' EXIT
-
-# Render and check every template before touching TARGET: a template that renders empty, keeps its token, or fails the
-# plist lint leaves the installed jobs as they are instead of replacing one with something launchd cannot read.
-rendered=0
-for name in $plists; do
-  out="$work/$name"
-  # Two tokens, two meanings (2026-12-10 review): __HOME__ is the user's home, which the plists use for their repo, bin
-  # and log paths; __STORE__ is the home the tools read their config from (DORI_CONFIG's directory, else DORI_HOME,
-  # else ~/.dori-superagent). Rendering one token for both put the repo and logs under the store.
-  if has_tokens "$HERE/$name"; then
-    sed -e "s|__STORE__|$store|g" -e "s|__HOME__|$home|g" "$HERE/$name" >"$out" || {
-      echo "install-host: $name failed to render" >&2
-      exit 1
-    }
-  else
-    cp "$HERE/$name" "$out" || { echo "install-host: $name failed to render" >&2; exit 1; }
-  fi
-  [ -s "$out" ] || { echo "install-host: $name rendered empty" >&2; exit 1; }
-  if has_tokens "$out"; then
-    echo "install-host: $name still holds __HOME__/__STORE__ after rendering" >&2
-    exit 1
-  fi
-  if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$out" >/dev/null 2>&1; then
-    echo "install-host: $name is not a valid plist" >&2
-    exit 1
-  fi
-  rendered=$((rendered + 1))
-done
-
 if [ "$MODE" = "check" ]; then
   stale=0
   for name in $plists; do
