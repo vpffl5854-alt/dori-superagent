@@ -56,11 +56,13 @@ describe("the host jobs agree on which config they read", () => {
       mkdirSync(join(home, ".dori-superagent"), { recursive: true });
       writeFileSync(join(home, ".dori-superagent", "config.json"), "{}");
       const hostHome = join(home, ".dori-superagent", "config.json");
-      expect(lists(home)[1]).toEqual({ script: "슈퍼도리-디코브리지", paths: [hostHome] });
-      expect(lists(home)[2]).toEqual({
-        script: "cost-monthly",
-        paths: [join(home, ".dori", "config.json"), hostHome],
-      });
+      const skillDefault = join(home, ".dori", "config.json");
+      for (const { script, paths } of lists(home)) {
+        expect({ script, paths }).toEqual({
+          script,
+          paths: script === "cost-monthly" ? [skillDefault, hostHome] : [hostHome],
+        });
+      }
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -71,10 +73,14 @@ describe("the host jobs agree on which config they read", () => {
     const store = mkdtempSync(join(tmpdir(), "host-config-store-home-"));
     try {
       const hostHome = join(home, ".dori-superagent", "config.json");
-      expect(lists(home, { DORI_HOME: store })[2]).toEqual({
-        script: "cost-monthly",
-        paths: [join(home, ".dori", "config.json"), join(store, "config.json"), hostHome],
-      });
+      const skillDefault = join(home, ".dori", "config.json");
+      const storeConfig = join(store, "config.json");
+      for (const { script, paths } of lists(home, { DORI_HOME: store })) {
+        expect({ script, paths }).toEqual({
+          script,
+          paths: script === "cost-monthly" ? [skillDefault, storeConfig, hostHome] : [storeConfig],
+        });
+      }
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(store, { recursive: true, force: true });

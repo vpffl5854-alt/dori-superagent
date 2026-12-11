@@ -16,7 +16,7 @@ afterEach(() => {
 
 const run = (opts: {
   configs: Record<string, string | typeof NO_OWNER | undefined>;
-  env?: Record<string, string | undefined>;
+  env?: Record<string, string | undefined | ((home: string) => string)>;
 }) => {
   const home = mkdtempSync(join(tmpdir(), "cost-monthly-"));
   roots.push(home);
@@ -33,7 +33,10 @@ const run = (opts: {
     writeFileSync(abs, JSON.stringify({ dorichat: owner === NO_OWNER ? {} : { ownerId: owner } }));
   }
   const env: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "", LC_ALL: "C" };
-  for (const [k, v] of Object.entries(opts.env ?? {})) if (v !== undefined) env[k] = v;
+  for (const [k, v] of Object.entries(opts.env ?? {})) {
+    if (v === undefined) continue;
+    env[k] = typeof v === "function" ? v(home) : v;
+  }
   const r = Bun.spawnSync(["/bin/bash", script], { env });
   return { out: `${r.stdout}${r.stderr}`.trim(), code: r.exitCode, home };
 };
@@ -76,6 +79,19 @@ test("with DORI_HOME set and no owner there, the host's ~/.dori-superagent confi
     env: { DORI_CONFIG: undefined, DORI_HOME: store },
   });
   expect(r.out).toContain("upload superagent-owner");
+});
+
+test("DORI_HOME pointing at the skill's own ~/.dori does not probe it twice", () => {
+  const r = run({
+    configs: { "~/.dori/config.json": NO_OWNER },
+    env: { DORI_CONFIG: undefined, DORI_HOME: (home) => join(home, ".dori") },
+  });
+  const probed = (r.out.match(/^cost-monthly: (.*) yielded no dorichat\.ownerId$/gm) ?? []).sort();
+  expect(probed).toEqual([
+    `cost-monthly: ${join(r.home, ".dori-superagent", "config.json")} yielded no dorichat.ownerId`,
+    `cost-monthly: ${join(r.home, ".dori", "config.json")} yielded no dorichat.ownerId`,
+  ]);
+  expect(r.code).toBe(1);
 });
 
 test("DORI_CONFIG wins over every other config", () => {

@@ -8,25 +8,30 @@ month=$(basename "$file" .md); month=${month#cost-}
 # The recipient is personal data, so it is never written here: DORI_TELEGRAM_CHAT_ID wins, else dorichat.ownerId. The
 # config is the skill's (config.ts configPath: DORI_CONFIG, else ~/.dori/config.json), so a run without DORI_* reads the
 # same file the skill does. A host that keeps no id there falls back to its own homes (DORI_HOME/config.json when set,
-# then ~/.dori-superagent/config.json) only when the earlier file yields no owner; each skipped file is logged and the
-# report is dropped loudly rather than sent nowhere if none yields one. DORI_CONFIG is the skill's own override, so
+# then ~/.dori-superagent/config.json) only when the earlier file yields no owner; each file that yields none is
+# logged with its path and the report is dropped loudly rather than sent nowhere. DORI_CONFIG is the skill's own override, so
 # when it is set it is the only file read: a host that names a config with no owner gets the loud drop, not an owner
 # from some other store.
 owner=${DORI_TELEGRAM_CHAT_ID:-}
 if [ -z "$owner" ]; then
-  owner_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dorichat"]["ownerId"])' "$1" 2>/dev/null; }
   candidate_configs() {
     if [ -n "${DORI_CONFIG:-}" ]; then printf '%s\n' "$DORI_CONFIG"; return; fi
     printf '%s\n' "$HOME/.dori/config.json"
-    [ -n "${DORI_HOME:-}" ] && [ "$DORI_HOME/config.json" != "$HOME/.dori-superagent/config.json" ] && \
-      printf '%s\n' "$DORI_HOME/config.json"
+    if [ -n "${DORI_HOME:-}" ]; then
+      home_config="$DORI_HOME/config.json"
+      case "$home_config" in
+        "$HOME/.dori/config.json" | "$HOME/.dori-superagent/config.json") : ;;
+        *) printf '%s\n' "$home_config" ;;
+      esac
+    fi
     printf '%s\n' "$HOME/.dori-superagent/config.json"
   }
+  candidates=$(candidate_configs)
   while IFS= read -r config; do
-    owner=$(owner_of "$config") || owner=""
+    owner=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dorichat"]["ownerId"])' "$config" 2>/dev/null) || owner=""
     [ -n "$owner" ] && break
-    echo "cost-monthly: no dorichat.ownerId in $config, trying the next config" >&2
-  done < <(candidate_configs)
+    echo "cost-monthly: $config yielded no dorichat.ownerId" >&2
+  done <<< "$candidates"
 fi
 [ -n "$owner" ] || { echo "cost-monthly: no telegram recipient (set DORI_TELEGRAM_CHAT_ID or dorichat.ownerId in config.json)"; exit 1; }
 agent-telegrambot --bot superdofi_bot message upload "$owner" "$file" --caption "월간 모델 비용 보고서 $month (모델별 호출·실패·성공률·추천)"
