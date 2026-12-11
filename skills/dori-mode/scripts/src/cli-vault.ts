@@ -1,6 +1,7 @@
 /** dori vault get|set|list|migrate: the Mac keychain as dori's one place for secrets (src/vault.ts). */
-import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { SecretFileError, readSecretFileTightened } from "../../../../src/secret-file.ts";
 import {
   type Security,
   keychainVault,
@@ -9,7 +10,7 @@ import {
   vaultDir,
   writeSecret,
 } from "../../../../src/vault.ts";
-import { vaultFiles, vaultNames } from "../../../../src/vault-list.ts";
+import { vaultMoves, vaultFiles, vaultNames } from "../../../../src/vault-list.ts";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 
@@ -69,53 +70,73 @@ export const outsideReaders = (dirs: readonly string[]): Record<string, string[]
 export type Plan = {
   readonly name: string;
   readonly path: string;
-  readonly action: "store" | "same" | "conflict" | "keep" | "stay" | "empty" | "locked";
+  readonly action: "store" | "same" | "conflict" | "keep" | "stay" | "empty" | "refused";
   readonly readers: readonly string[];
+  /** Why the file cannot be moved (refused only): the permission check's own reason, e.g. its mode and the chmod. */
+  readonly reason?: string;
   /** The file's trimmed text as planned (store and same only): what goes in, and what must still be there to move. */
   readonly value?: string;
+  /** A file of this user whose group or other bits were still on (0644): the plan turns it to 0600 before reading, so a
+   * loose token is moved into the keychain as before, not left on disk for others to read. */
+  readonly repaired?: boolean;
 };
 
-/** The file's trimmed text, or undefined when this user may not read it (a token locked to mode 000 on purpose). */
-const readable = (path: string): string | undefined => {
-  try {
-    return readFileSync(path, "utf8").trim();
-  } catch {
-    return undefined;
-  }
-};
+const refusedPlan = (name: string, path: string, readers: readonly string[], reason: string): Plan => ({
+  name,
+  path,
+  action: "refused",
+  readers,
+  reason,
+});
 
 /**
- * What migrate would do with each file of `dir`: keep (--keep), stay (read outside the repo), locked, empty, store (not
- * in the keychain yet), same (the keychain already holds this value) or conflict (it holds another; nothing is overwritten).
+ * What migrate would do with each file of `dir`: keep (--keep), stay (read outside the repo), empty, store (not in the
+ * keychain yet), same (the keychain already holds this value), conflict (it holds another; nothing is overwritten) or
+ * refused (another owner, a link, or a file only that user may read, each with the check's reason). A loose mode of this
+ * user's file is planned as repaired: the read chmods it on the descriptor unless `dryRun`, then the file is moved.
  */
 export const migratePlan = (
   dir: string,
   outside: Record<string, string[]>,
   keep: readonly string[],
   inKeychain: (name: string) => string | undefined,
+  dryRun = false,
 ): Plan[] =>
-  vaultFiles(dir).map((name): Plan => {
+  vaultMoves(dir).map((name): Plan => {
     const path = join(dir, name);
     const readers = outside[name] ?? [];
     if (keep.includes(name)) return { name, path, action: "keep", readers };
     if (readers.length) return { name, path, action: "stay", readers };
-    const value = readable(path);
-    if (value === undefined) return { name, path, action: "locked", readers };
-    if (!value) return { name, path, action: "empty", readers };
+    let got: ReturnType<typeof readSecretFileTightened>;
+    try {
+      got = readSecretFileTightened(path, !dryRun);
+    } catch (e) {
+      if (!(e instanceof SecretFileError)) throw e;
+      return refusedPlan(name, path, readers, e.message);
+    }
+    if (got === undefined) return refusedPlan(name, path, readers, "not readable by this user; chmod 600 it");
+    const { value, repaired } = got;
+    if (!value.trim()) return { name, path, action: "empty", readers, repaired };
+    const text = value.trim();
     const held = inKeychain(name);
-    const action = held === undefined ? "store" : held === value ? "same" : "conflict";
-    return { name, path, action, readers, value };
+    const action = held === undefined ? "store" : held === text ? "same" : "conflict";
+    return { name, path, action, readers, value: text, repaired };
   });
 
 export const moves = (p: Plan): boolean => p.action === "store" || p.action === "same";
 
 /**
  * Moves one planned file: stores it (store), reads the keychain back, and only when it holds the planned value renames
- * the file to `.bak-vault`. A file that changed since the plan is left in place.
+ * the file to `.bak-vault`. A file that changed since the plan is left in place, and one whose mode was repaired and did
+ * not become private again is not moved at all.
  */
 export const migrateOne = (security: Security, p: Plan): string => {
   const value = p.value ?? "";
-  if (readable(p.path) !== value) return die(`${p.path} changed since the plan; left in place, run migrate again`);
+  const now = readSecretFileTightened(p.path, false);
+  if (now !== undefined && now.repaired)
+    return die(`${p.path} is open to group or others again; left in place, run migrate again`);
+  if (now === undefined || now.value.trim() !== value)
+    return die(`${p.path} changed since the plan; left in place, run migrate again`);
   if (p.action === "store") writeSecret(security, p.name, value);
   if (keychainVault(security, "darwin").get(`dori-${p.name}`) !== value)
     return die(`dori-${p.name} did not read back as stored; ${p.path} left in place`);
@@ -128,11 +149,12 @@ export const describePlan = (p: Plan): string => {
   if (p.action === "keep") return `VAULT_KEEP ${p.name}\t--keep`;
   if (p.action === "stay") return `VAULT_STAY ${p.name}\tread by ${p.readers.join(", ")}`;
   if (p.action === "empty") return `VAULT_EMPTY ${p.name}\tleft in place`;
-  if (p.action === "locked") return `VAULT_LOCKED ${p.name}\tnot readable, left in place`;
+  if (p.action === "refused") return `VAULT_REFUSED ${p.name}\t${p.reason}; left in place`;
+  const tightened = p.repaired ? "\tchmod 600: it was open to group or others" : "";
   if (p.action === "conflict")
-    return `VAULT_CONFLICT ${p.name}\tthe keychain holds a different value; nothing overwritten, file left in place`;
-  if (p.action === "same") return `VAULT_WOULD_RENAME ${p.name}\talready in the keychain with this value`;
-  return `VAULT_WOULD_STORE ${p.name}\t${(p.value ?? "").length} chars`;
+    return `VAULT_CONFLICT ${p.name}\tthe keychain holds a different value; nothing overwritten, file left in place${tightened}`;
+  if (p.action === "same") return `VAULT_WOULD_RENAME ${p.name}\talready in the keychain with this value${tightened}`;
+  return `VAULT_WOULD_STORE ${p.name}\t${(p.value ?? "").length} chars${tightened}`;
 };
 
 /** Where scripts that open `secrets/<name>` themselves live: the harness's bin and this repo's ops recipes. */
@@ -153,7 +175,13 @@ export const runVault = async (cli: {
   const dir = secretsDir(cli.config.stateDir);
   if (sub === "get") {
     const name = checkName(cli.positionals[1] ?? cli.opt("name"));
-    const value = readSecretValue(dir, name);
+    let value: string | undefined;
+    try {
+      value = readSecretValue(dir, name);
+    } catch (e) {
+      if (!(e instanceof SecretFileError)) throw e;
+      return die(e.message);
+    }
     if (value === undefined) return die(`no secret "${name}" (keychain dori-${name}, or ${join(dir, name)})`);
     process.stdout.write(`${value}\n`);
     return;
@@ -188,8 +216,8 @@ export const runVault = async (cli: {
     );
     const keychain = keychainVault(security, "darwin");
     const keep = (cli.opt("keep") ?? "").split(",").filter(Boolean);
-    const plan = migratePlan(dir, outside, keep, (name) => keychain.get(`dori-${name}`));
     const dryRun = cli.values["dry-run"] === true;
+    const plan = migratePlan(dir, outside, keep, (name) => keychain.get(`dori-${name}`), dryRun);
     for (const p of plan) console.log(dryRun || !moves(p) ? describePlan(p) : migrateOne(security, p));
     const stored = plan.filter(moves).length;
     console.log(

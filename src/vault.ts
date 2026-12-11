@@ -5,9 +5,12 @@
  * half-done move never leaves a token unread; `security` never gets a secret on its command line (ps, logs), only a
  * `security -i` line on its stdin. Nothing here prints a value: errors name the service and the path.
  */
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { readSecretFile } from "./secret-file.ts";
+
+export { SecretFileError } from "./secret-file.ts";
 
 /** The generic password's service prefix and account, fixed so every reader looks in the same place. */
 export const SERVICE_PREFIX = "dori-";
@@ -126,19 +129,12 @@ const defaultVault = (): Vault => {
   return processVault;
 };
 
-const readFile = (path: string): string | undefined => {
-  try {
-    return readFileSync(path, "utf8").trim() || undefined;
-  } catch {
-    return undefined;
-  }
-};
-
 /**
  * The secret named `name` in `dir`: the keychain's `dori-<name>` first (only for the vault's own directory), else the
- * file `dir/<name>` read as text (trimmed), else undefined. A keychain that holds the item but will not hand it over
- * falls back to the file, and throws when there is no file: a caller must never take that for "absent" and mint a new
- * key or token in its place. `vault` and `home` are injectable for tests.
+ * file `dir/<name>` read as text (trimmed) once readSecretFile has checked its permissions, else undefined. A keychain
+ * that holds the item but will not hand it over falls back to the file, and throws when there is no file: a caller must
+ * never take that for "absent" and mint a new key or token in its place. A file open to others or owned by someone else
+ * is a SecretFileError, not a silent read. `vault` and `home` are injectable for tests.
  */
 export const readSecretValue = (
   dir: string,
@@ -147,16 +143,16 @@ export const readSecretValue = (
   home: string = vaultDir(),
 ): string | undefined => {
   const file = join(dir, name);
-  if (resolve(dir) !== resolve(home)) return readFile(file);
+  if (resolve(dir) !== resolve(home)) return readSecretFile(file);
   let stored: string | undefined;
   try {
     stored = vault.get(`${SERVICE_PREFIX}${name}`);
   } catch (e) {
-    const fallback = readFile(file);
+    const fallback = readSecretFile(file);
     if (fallback !== undefined) return fallback;
     throw e;
   }
-  return stored !== undefined ? stored || undefined : readFile(file);
+  return stored !== undefined ? stored || undefined : readSecretFile(file);
 };
 
 /**
@@ -164,7 +160,7 @@ export const readSecretValue = (
  * `dori-<name>` when this is the vault's directory (a refusal is skipped, not fatal) and the file itself.
  */
 export const secretCandidates = (path: string, vault: Vault = defaultVault(), home: string = vaultDir()): string[] => {
-  const found = [readFile(path)];
+  const found = [readSecretFile(path)];
   if (resolve(dirname(path)) === resolve(home)) {
     try {
       found.push(vault.get(`${SERVICE_PREFIX}${basename(path)}`));

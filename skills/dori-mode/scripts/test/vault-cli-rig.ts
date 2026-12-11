@@ -85,5 +85,7 @@ export const rig = () => {
         [service]: { acct: "dori", value },
       }),
     );
-  return { home, secrets, sys, vault, stored, put };
+  /** A secrets file as it is meant to be: readable by this user, 0600, so the permission check (`src/secret-file.ts`) reads it. */
+  const secret = (name: string, value: string): void => writeFileSync(join(secrets, name), value, { mode: 0o600 });
+  return { home, secrets, sys, vault, stored, put, secret };
 };

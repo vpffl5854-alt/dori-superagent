@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,8 @@ import {
   keychainVault,
   parseFindPassword,
   readSecretValue,
+  SecretFileError,
+  secretCandidates,
   vaultDir,
   vaultOff,
   SECURITY_LINE_MAX,
@@ -21,7 +23,7 @@ const FAKE = "fake-token-1234";
 
 test("the keychain is read before the file, and the file is the fallback", () => {
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
-  writeFileSync(join(dir, "discord-token"), `${FAKE}-file\n`);
+  writeFileSync(join(dir, "discord-token"), `${FAKE}-file\n`, { mode: 0o600 });
   expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(), "darwin"), dir)).toBe(`${FAKE}-file`);
   const stored = { "dori-discord-token": "from-keychain" };
   expect(readSecretValue(dir, "discord-token", keychainVault(fakeSecurity(stored), "darwin"), dir)).toBe(
@@ -114,7 +116,7 @@ test("migrate sees regular files only, never a backup or a half-written temp", (
 test("only the vault's own directory asks the keychain; another home's copy reads its own file", () => {
   const home = mkdtempSync(join(tmpdir(), "vault-home-"));
   const far = mkdtempSync(join(tmpdir(), "vault-far-"));
-  writeFileSync(join(far, "discord-token"), `${FAKE}-far`);
+  writeFileSync(join(far, "discord-token"), `${FAKE}-far`, { mode: 0o600 });
   const security = fakeSecurity({ "dori-discord-token": "default-home-value" });
   expect(readSecretValue(far, "discord-token", keychainVault(security, "darwin"), home)).toBe(`${FAKE}-far`);
   expect(security.calls).toEqual([]);
@@ -131,8 +133,37 @@ test("a keychain that holds the item but will not hand it over is never read as 
   expect(() => readSecretValue(dir, "mac-password.key", keychainVault(denied, "darwin"), dir)).toThrow(
     "the keychain did not hand over dori-mac-password.key (security exit 51)",
   );
-  writeFileSync(join(dir, "mac-password.key"), `${FAKE}-file`);
+  writeFileSync(join(dir, "mac-password.key"), `${FAKE}-file`, { mode: 0o600 });
   expect(readSecretValue(dir, "mac-password.key", keychainVault(denied, "darwin"), dir)).toBe(`${FAKE}-file`);
+});
+
+test("a file open to others or owned by someone else is refused, not read as a secret", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-guard-"));
+  const file = join(dir, "discord-token");
+  const vault = keychainVault(fakeSecurity(), "darwin");
+  writeFileSync(file, FAKE, { mode: 0o644 });
+  chmodSync(file, 0o644);
+  expect(() => readSecretValue(dir, "discord-token", vault, dir)).toThrow(SecretFileError);
+  expect(() => readSecretValue(dir, "discord-token", vault, dir)).toThrow("open to group or others (mode 644)");
+  chmodSync(file, 0o640);
+  expect(() => secretCandidates(file, vault, dir)).toThrow("mode 640");
+  chmodSync(file, 0o600);
+  expect(readSecretValue(dir, "discord-token", vault, dir)).toBe(FAKE);
+});
+
+test("a linked secret is refused like the shell check refuses it, and so is one this user cannot open", () => {
+  const home = mkdtempSync(join(tmpdir(), "vault-link-"));
+  const vault = keychainVault(fakeSecurity(), "darwin");
+  writeFileSync(join(home, "real"), FAKE, { mode: 0o600 });
+  symlinkSync(join(home, "real"), join(home, "discord-token"));
+  symlinkSync(join(home, "absent"), join(home, "dangling"));
+  for (const name of ["discord-token", "dangling"]) {
+    expect(() => readSecretValue(home, name, vault, home)).toThrow(SecretFileError);
+    expect(() => readSecretValue(home, name, vault, home)).toThrow("symbolic link");
+  }
+  writeFileSync(join(home, "locked"), FAKE);
+  chmodSync(join(home, "locked"), 0o000);
+  expect(readSecretValue(home, "locked", vault, home)).toBeUndefined();
 });
 
 test("DORI_VAULT=off, 0, false or no keeps reads to the files", () => {

@@ -1,5 +1,5 @@
 /** What the vault holds and what a migrate may move: keychain metadata (never a password) and the secrets directory's files. */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNT, SERVICE_PREFIX, type Security } from "./vault.ts";
 
@@ -50,17 +50,25 @@ export const keychainItems = (dump: string): Array<[string, string]> => {
   return items;
 };
 
-/** A file of a secrets directory that `migrate` may move: a regular file, not a backup or a half-written temp. */
+/** A file of a secrets directory that `migrate` may move: a regular file, not a backup or a half-written temp. A link is
+ * `migratable` too, for `migrate` to name it as refused; `vault list` shows only the regular files. */
 export const migratable = (path: string): boolean => {
   const skip = [".bak-vault", ".bak", ".tmp"];
   const name = path.split("/").pop() ?? "";
-  return !skip.some((suffix) => name.endsWith(suffix)) && statSync(path).isFile();
+  const st = lstatSync(path);
+  return !skip.some((suffix) => name.endsWith(suffix)) && (st.isFile() || st.isSymbolicLink());
 };
 
-/** The names a migrate would store under `dir`: every regular file directly in it, sorted. */
-export const vaultFiles = (dir: string): string[] =>
+const namesIn = (dir: string, pick: (path: string) => boolean): string[] =>
   existsSync(dir)
     ? readdirSync(dir)
-        .filter((name) => migratable(join(dir, name)))
+        .filter((name) => pick(join(dir, name)))
         .sort()
     : [];
+
+/** The names a `vault list` shows: every regular file directly in `dir`, sorted. */
+export const vaultFiles = (dir: string): string[] =>
+  namesIn(dir, (path) => migratable(path) && !lstatSync(path).isSymbolicLink());
+
+/** The names a `migrate` plans over: every file or link directly in `dir`, sorted. */
+export const vaultMoves = (dir: string): string[] => namesIn(dir, migratable);
