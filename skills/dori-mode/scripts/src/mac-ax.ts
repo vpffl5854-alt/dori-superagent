@@ -1,5 +1,4 @@
 import type { Engine, Reply } from "./mac-engine.ts";
-import { findRef } from "./mac.ts";
 
 /**
  * Pressing one control when a plain AXPress will not take. Finder's sidebar device row lists only AXOpen on its cell
@@ -114,14 +113,32 @@ const roles = async (e: Engine, windowId: string): Promise<string[] | undefined>
 
 /** A control by ref, or by its name in a fresh reading when the window no longer knows the ref. */
 const refOf = async (e: Engine, windowId: string, ref: string, name?: string): Promise<string | undefined> => {
-  if (!name || !windowId) return ref;
-  return findRef(await textSnapshot(e, windowId), name);
+  if ((await nodeOf(e, ref)) || !name || !windowId) return ref;
+  const found = refsNamed(await textSnapshot(e, windowId), name);
+  return found.length === 1 ? found[0] : undefined;
 };
 
-/** The words of a ref the engine answers for: its own, or its first named descendant (a row names itself in a cell). */
-export const wordsOf = async (e: Engine, ref: string): Promise<string | undefined> => {
-  const node = await nodeOf(e, ref);
-  return node ? nameIn(e, node) : undefined;
+/** The words under a ref in a reading: the ref's own name, or the first named child (a Finder row names itself in a cell). */
+export const childNameIn = (snapshot: string, ref: string): string | undefined => {
+  const lines = snapshot.split("\n");
+  const at = lines.findIndex((l) => l.includes("[ref=" + ref + "]"));
+  if (at < 0) return undefined;
+  const indent = (/^\s*/.exec(lines[at] ?? "")?.[0] ?? "").length;
+  for (const line of lines.slice(at + 1)) {
+    if ((/^\s*/.exec(line)?.[0] ?? "").length <= indent) break;
+    const m = /- \w+ (?:"[^"]*" )?(?:\[[^\]]*\])?: "([^"]+)"/.exec(line.replace(/^\s*- /, "- "));
+    const named = /^\s*- [a-z]+ "([^"]+)" \[ref=e\d+\]/.exec(line);
+    if (named?.[1]) return named[1];
+    if (m?.[1]) return m[1];
+  }
+  return undefined;
+};
+
+/** Every ref a reading gives the name to (a press by name needs exactly one). */
+export const refsNamed = (snapshot: string, name: string): string[] => {
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp('^\\s*- [a-z]+ "' + n + '" \\[ref=(e\\d+)\\]', "gm");
+  return [...snapshot.matchAll(re)].map((m) => m[1] ?? "");
 };
 
 /**
@@ -141,7 +158,10 @@ export const pressRef = async (
   const tried = new Set<string>();
   let at: string = (await refOf(e, windowId, ref, name)) ?? ref;
   let node = await nodeOf(e, at);
+  let last: Reply = { error: NOTHING };
   for (let readings = 1; readings <= READINGS; readings++) {
+    // A ref the window never knew is pressed once by that ref alone and its answer decides; a control with nothing on
+    // the ladder still gets AXPress; otherwise its advertised actions, in the ladder's order.
     for (const next of node ? (pressable(node).length ? pressable(node) : ["AXPress"]) : ["AXPress"]) {
       if (next === "AXConfirm" && (await seenInput(e, windowId, at, node))) continue;
       const r = await e.call("ax.perform", { ref: at, action: next });
@@ -151,6 +171,7 @@ export const pressRef = async (
           await settle();
         return { reply: r, action: next, tried: [...tried] };
       }
+      last = r;
       if (owned(r) || guardUnchanged(r, next) || !(unsupported(r) || notDone(r)))
         return { reply: r, action: next, tried: [...tried] };
     }
@@ -159,5 +180,5 @@ export const pressRef = async (
     at = found;
     node = await nodeOf(e, at);
   }
-  return { reply: { error: NOTHING }, action: [...tried].at(-1) ?? "AXPress", tried: [...tried] };
+  return { reply: last, action: [...tried].at(-1) ?? "AXPress", tried: [...tried] };
 };

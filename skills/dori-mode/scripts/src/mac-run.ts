@@ -65,12 +65,6 @@ export const photo = async (e: Engine, target: string): Promise<Uint8Array<Array
 };
 
 /** The engine held the input back for the owner: try again after a wait. */
-const heldForOwner = (r: Reply): boolean => {
-  const d = r.error?.data as { code?: string; disposition?: { delivery?: string; retry?: string } } | undefined;
-  return (
-    d?.code === "Suspended" || (d?.disposition?.delivery === "not_delivered" && d.disposition.retry === "after_user")
-  );
-};
 
 /** Why the engine refused a step that is not the owner's, in words the owner can act on. */
 const refused = (r: Reply): string =>
@@ -144,8 +138,7 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
               : await e.call("keyChord", { target: w.id, keys: st.keys, deliveryMode: "foreground" });
           if (!f.error) break;
           if (severalWindows(f)) return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
-          if (!heldForOwner(f) || waited >= o.maxWaits)
-            return done(false, `"${step}" 못 했어요: ${refused(f)}`, [], w.id);
+          if (!owned(f) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(f)}`, [], w.id);
           waited++;
           await o.sleep(o.waitMs);
           continue;
@@ -165,7 +158,7 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
         const why = ax ? `AX 누르기가 안 먹어요(시도: ${tried.join(", ")}): ${refused(r)}` : refused(r);
         return done(false, `"${step}" 못 했어요: ${why}`, [], w.id);
       }
-      if (!heldForOwner(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);
+      if (!owned(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);
       waited++;
       await o.sleep(o.waitMs);
     }

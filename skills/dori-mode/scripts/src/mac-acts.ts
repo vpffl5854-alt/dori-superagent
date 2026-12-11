@@ -21,7 +21,7 @@ import {
   nameOf,
   type Win,
 } from "./mac.ts";
-import { notDone, pressRef, SETTLE_MS, wordsOf } from "./mac-ax.ts";
+import { childNameIn, notDone, pressRef, refsNamed, SETTLE_MS } from "./mac-ax.ts";
 import type { Engine } from "./mac-engine.ts";
 import { ownerUsing, type RunOpts, runTask } from "./mac-run.ts";
 
@@ -158,10 +158,24 @@ export const doAct = async (
       return { ok: false, result: "", end: { text: `지브가 ${act.app}을(를) 쓰는 중이라 멈췄어요`, held: false } };
     if (c.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
     const shownId = c.shown?.id ?? "";
-    // The ref belongs to the reading the model saw: its words come from that snapshot (a Finder row names itself in
-    // its cell), and a fresh reading finds the same control under a ref the engine knows now.
-    const words = (await wordsOf(e, step)) ?? nameOf(c.snapshot, step);
-    const r = await pressRef(e, shownId, step, () => c.sleep(SETTLE_MS), undefined, words);
+    // The ref belongs to the reading the model saw: a name (the control's own or the one its child cell shows) is used
+    // only when the engine no longer knows the ref, and only when the fresh reading has exactly one control with it.
+    // The words are danger-checked like a press by name, since the press by ref saw only "eNNN".
+    const words = nameOf(c.snapshot, step) ?? childNameIn(c.snapshot, step);
+
+    if (words && dangerousSteps([words]).length) {
+      await c.hold({ app: act.app, steps: [words] });
+      return {
+        ok: false,
+        result: "승인 대기",
+        end: { text: `"${words}"은(는) 되돌리기 어려운 동작이라 도리방 승인을 기다려요`, held: true },
+      };
+    }
+    const byName = async (read: () => Promise<string>): Promise<string | undefined> => {
+      const found = words ? refsNamed(await read(), words) : [];
+      return found.length === 1 ? found[0] : undefined;
+    };
+    const r = await pressRef(e, shownId, step, () => c.sleep(SETTLE_MS), byName);
     if (!r.reply.error) return { ok: true, result: r.action === "AXPress" ? "눌렀음" : `눌렀음 (${r.action})` };
     const reason = (r.reply.error.data as { reason?: string } | undefined)?.reason;
     if (reason === "occluded")

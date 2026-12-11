@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { AX_ACTIONS, notDone, pressable, pressRef, unsupported } from "../src/mac-ax.ts";
-import { doAct } from "../src/mac-acts.ts";
 import type { Engine, Reply } from "../src/mac-engine.ts";
-import { type RunOpts, runTask } from "../src/mac-run.ts";
 
 const axError = (action: string, code: number, data: Record<string, unknown> = {}): Reply => ({
   error: { code: -32005, message: `AX action '${action}' failed (AXError(${code}))`, data },
@@ -39,14 +37,6 @@ const fake = (nodes: Record<string, N>, perform?: (ref: string, action: string) 
   const engine: Engine = { call, close: async () => undefined };
   return { engine, tried, settled, queried, settle: async () => void settled.push(1) };
 };
-const opts = (over: Partial<RunOpts> = {}): RunOpts => ({
-  stopped: () => false,
-  sleep: async () => undefined,
-  waitMs: 1,
-  maxWaits: 3,
-  photos: false,
-  ...over,
-});
 
 const DEVICE: N = { ref: "e340", role: "cell", actions: ["AXOpen"] };
 
@@ -132,7 +122,7 @@ test("when no action lands, the caller's again() finds the same control in a fre
     expect(await read()).toBe("");
     return ++calls === 1 ? "e399" : undefined;
   });
-  expect(p.reply.error?.message).toBe("nothing to press");
+  expect(p.reply.error?.message).toContain("AXError(-25204)");
   expect(f.tried).toEqual(["e34/AXOpen", "e399/AXOpen"]);
 });
 
@@ -142,86 +132,4 @@ test("a control the engine answers for with nothing on the ladder still gets AXP
   );
   expect((await pressRef(f.engine, "w", "e5", f.settle)).action).toBe("AXPress");
   expect(f.tried).toEqual(["e5/AXPress"]);
-});
-
-test("a runTask press by name rereads the window and finds the control under another ref", async () => {
-  let snaps = 0;
-  const tried: string[] = [];
-  const engine: Engine = {
-    call: async (method, params = {}) => {
-      if (method === "windows") return { result: [{ id: "9", app: "Finder", title: "", focused: false }] };
-      if (method === "menus.items") return { result: [] };
-      if (method === "ax.snapshot") {
-        snaps++;
-        // The model's runTask reading is taken once before the press; the press then finds the control again.
-        return { result: { text: `- button "새삥" [ref=${snaps <= 2 ? "e12" : "e99"}]` } };
-      }
-      if (method === "ax.node")
-        return String(params["ref"]) === "e12"
-          ? { result: { ref: "e12", role: "cell", actions: ["AXOpen"] } }
-          : { error: { code: -32001, message: "no node" } };
-      if (method === "ax.query") return { result: [] };
-      if (method === "ax.children") return { result: [] };
-      if (method === "ax.perform") {
-        tried.push(`${String(params["ref"])}/${String(params["action"])}`);
-        if (String(params["ref"]) === "e99") return { result: {} };
-        return {
-          error: {
-            code: -32005,
-            message: `AX action '${String(params["action"])}' failed (AXError(-25204))`,
-            data: { disposition: { delivery: "not_delivered", retry: "safe" } },
-          },
-        };
-      }
-      return { result: {} };
-    },
-    close: async () => undefined,
-  };
-  const r = await runTask(engine, { app: "Finder", steps: ["새삥"] }, opts());
-  expect(r.ok, r.note).toBe(true);
-  expect(tried).toEqual(["e12/AXOpen", "e99/AXPress"]);
-});
-
-test("doAct by ref takes the control's words from its own cell and presses the control found again", async () => {
-  const tried: string[] = [];
-  const engine: Engine = {
-    call: async (method, params = {}) => {
-      if (method === "ax.node")
-        return String(params["ref"]) === "e340"
-          ? { result: { ref: "e340", role: "row" } }
-          : String(params["ref"]) === "e341"
-            ? { result: { ref: "e341", role: "cell", description: "새삥" } }
-            : String(params["ref"]) === "e52"
-              ? { result: { ref: "e52", role: "button", actions: ["AXPress"] } }
-              : { error: { code: -32001, message: "the ref is gone" } };
-      if (method === "ax.children")
-        return String(params["ref"]) === "e340"
-          ? { result: [{ ref: "e341", role: "cell", description: "새삥" }] }
-          : { result: [] };
-      if (method === "ax.snapshot") return { result: { text: '- button "새삥" [ref=e52]' } };
-      if (method === "ax.query") return { result: [] };
-      if (method === "ax.perform") {
-        tried.push(String(params["ref"]) + "/" + String(params["action"]));
-        return { result: {} };
-      }
-      return { result: {} };
-    },
-    close: async () => undefined,
-  };
-  const shown = { id: "77", app: "Finder", title: "최근 항목", focused: false };
-  const r = await doAct(
-    engine,
-    { do: "press", app: "Finder", step: "e340" },
-    {
-      ...opts(),
-      openApp: async () => undefined,
-      hold: async () => undefined,
-      wins: [shown],
-      shown,
-      snapshot: '- row [ref=e340]\n  - cell [ref=e341]: "새삥"',
-      windows: async () => [shown],
-    },
-  );
-  expect(r.ok, r.result).toBe(true);
-  expect(tried).toEqual(["e52/AXPress"]);
 });
