@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 // The real ops/host/cost-monthly over a throwaway HOME with stub dori-skill and agent-telegrambot: which config file
-// the recipient (dorichat.ownerId) is read from, i.e. the skill's own default ~/.dori/config.json unless DORI_CONFIG.
+// the recipient (dorichat.ownerId) is read from. The script stands in for the skill (config.ts configPath), so its
+// default is ~/.dori/config.json; a host's ~/.dori-superagent config is only a last fallback that yields the owner.
 const script = resolve(import.meta.dir, "../ops/host/cost-monthly");
 const roots: string[] = [];
 afterEach(() => {
@@ -24,7 +25,7 @@ const run = (opts: { configs: Record<string, string | undefined>; env?: Record<s
     if (owner === undefined) continue;
     const abs = path.startsWith("~/") ? join(home, path.slice(2)) : path;
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, JSON.stringify({ dorichat: { ownerId: owner } }));
+    writeFileSync(abs, JSON.stringify({ dorichat: owner === "NO-OWNER" ? {} : { ownerId: owner } }));
   }
   const env: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "", LC_ALL: "C" };
   for (const [k, v] of Object.entries(opts.env ?? {})) if (v !== undefined) env[k] = v;
@@ -32,7 +33,9 @@ const run = (opts: { configs: Record<string, string | undefined>; env?: Record<s
   return { out: `${r.stdout}${r.stderr}`.trim(), code: r.exitCode, home };
 };
 
-test("DORI_CONFIG wins over both the default and DORI_HOME", () => {
+const noDorim = { DORI_CONFIG: undefined, DORI_HOME: undefined };
+
+test("DORI_CONFIG wins over every other config", () => {
   const home = mkdtempSync(join(tmpdir(), "cost-monthly-cfg-"));
   roots.push(home);
   const custom = join(home, "custom.json");
@@ -49,31 +52,54 @@ test("DORI_CONFIG wins over both the default and DORI_HOME", () => {
   expect(r.code).toBe(0);
 });
 
-test("without DORI_CONFIG or DORI_HOME the host's existing ~/.dori-superagent config is read", () => {
-  const r = run({
-    configs: {
-      "~/.dori-superagent/config.json": "superagent-owner",
-      "~/.dori/config.json": "default-owner",
-    },
-    env: { DORI_CONFIG: undefined, DORI_HOME: undefined },
-  });
-  expect(r.out).toContain("upload superagent-owner");
+test("the skill's default ~/.dori/config.json is read when no DORI_* is set", () => {
+  const r = run({ configs: { "~/.dori/config.json": "default-owner" }, env: noDorim });
+  expect(r.out).toContain("upload default-owner");
 });
 
-test("with only the skill's own config, no DORI_* set, the skill default ~/.dori/config.json is read", () => {
+test("the skill's default wins over a host ~/.dori-superagent config that also has an owner", () => {
   const r = run({
-    configs: { "~/.dori/config.json": "default-owner" },
-    env: { DORI_CONFIG: undefined, DORI_HOME: undefined },
+    configs: {
+      "~/.dori/config.json": "default-owner",
+      "~/.dori-superagent/config.json": "superagent-owner",
+    },
+    env: noDorim,
+  });
+  expect(r.out).toContain("upload default-owner");
+  expect(r.out).not.toContain("superagent-owner");
+});
+
+test("a host ~/.dori-superagent config is read only when the skill's default has no owner", () => {
+  const r = run({
+    configs: {
+      "~/.dori-superagent/config.json": "NO-OWNER",
+      "~/.dori/config.json": "default-owner",
+    },
+    env: noDorim,
   });
   expect(r.out).toContain("upload default-owner");
 });
 
-test("DORI_HOME names the home the jobs run in, above the host's legacy config", () => {
+test("a host ~/.dori-superagent config is read only when the skill's default has no owner", () => {
+  const r = run({
+    configs: {
+      "~/.dori/config.json": "NO-OWNER",
+      "~/.dori-superagent/config.json": "superagent-owner",
+    },
+    env: noDorim,
+  });
+  expect(r.out).toContain("upload superagent-owner");
+});
+
+test("with DORI_HOME and no owner in the DORI_* config, the job's own home config is read", () => {
   const home = mkdtempSync(join(tmpdir(), "cost-monthly-dh-"));
   roots.push(home);
   writeFileSync(join(home, "config.json"), JSON.stringify({ dorichat: { ownerId: "home-owner" } }));
   const r = run({
-    configs: { "~/.dori-superagent/config.json": "superagent-owner" },
+    configs: {
+      "~/.dori/config.json": "NO-OWNER",
+      "~/.dori-superagent/config.json": "superagent-owner",
+    },
     env: { DORI_CONFIG: undefined, DORI_HOME: home },
   });
   expect(r.out).toContain("upload home-owner");
@@ -87,10 +113,8 @@ test("DORI_TELEGRAM_CHAT_ID still wins over any config", () => {
   expect(r.out).toContain("upload env-owner");
 });
 
-test("the shipped script ends its config search at the skill's default ~/.dori/config.json", () => {
-  const body = readFileSync(script, "utf8");
-  const branches = body.split("\n").filter((line) => line.includes("printf '%s'") || line.includes("printf '%s "));
-  const last = branches.findLast((line) => line.includes("config.json")) ?? "";
-  expect(last.trim().endsWith('"$HOME/.dori/config.json"')).toBe(true);
-  expect(body).not.toContain("${DORI_CONFIG:-${DORI_HOME");
+test("no config yields an owner: the report is dropped loudly", () => {
+  const r = run({ configs: {} });
+  expect(r.out).toContain("no telegram recipient");
+  expect(r.code).toBe(1);
 });
