@@ -15,7 +15,6 @@ import type { ThinkConfig } from "./mac-think.ts";
 import { codeAgain } from "./mac-code.ts";
 import { pressAgain, readPage, type WebItem } from "./mac-web.ts";
 import { smsDeps } from "./sms.ts";
-
 export type MacConfig = {
   /** The engine binary; the newest one OmO installed when unset. */
   readonly engine?: string;
@@ -61,11 +60,7 @@ export const inHerdr = (env = process.env): boolean => Boolean(env["HC_TERMINAL_
 /** Milliseconds since the last keyboard or mouse input (IOHIDSystem's HIDIdleTime); 0 when it cannot be read. */
 export const hidIdleMs = (): number => {
   let out = "";
-  try {
-    out = Bun.spawnSync(["ioreg", "-c", "IOHIDSystem", "-d", "4"]).stdout.toString();
-  } catch {
-    return 0;
-  }
+  try { out = Bun.spawnSync(["ioreg", "-c", "IOHIDSystem", "-d", "4"]).stdout.toString(); } catch { return 0; }
   const ns = /"HIDIdleTime" = (\d+)/.exec(out)?.[1];
   return ns ? Number(BigInt(ns) / 1_000_000n) : 0;
 };
