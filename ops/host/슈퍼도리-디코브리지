@@ -68,9 +68,7 @@ mkdir -p "$(dirname "$STATE")"
 # 붙였는데, 일하는 리드의 입력창에 글이 쌓이고 Enter 가 씹혀 49분 동안 한 건도 안 들어갔다(2026-11-24 실측).
 # 결과(DELIVERED/QUEUED/HELD)는 logs/superagent-bridge.log 에 남는다. HELD 는 다시 보내지 않는다(중복 방지).
 # 리포 원본으로 돈다(duty 루프와 같은 코드). 번들 bin/dori.js 는 11-21 빌드라 그 뒤 고친 전달 코드가 없다.
-# `$HOME/dori-superagent` (이 홈)가 아니라 저장소의 경로로 돈다: install-host 는 다른 홈에도 설치하므로 고정 경로는
-# 그 홈에서 없는 파일을 가리킨다(#29 review).
-DORI=("$HOME/.bun/bin/bun" "$(dirname "$(realpath "$0" 2>/dev/null || printf '%s' "$0")")/../../src/cli.ts")
+DORI=("$HOME/.bun/bin/bun" "$HOME/dori-superagent/src/cli.ts")
 # This job's own log and state: the host home it is launched from (its plist's WorkingDirectory), not the store.
 host_home="${DORI_HOST_HOME:-$HOME/.dori-superagent}"
 BRIDGE_LOG="$host_home/logs/superagent-bridge.log"
