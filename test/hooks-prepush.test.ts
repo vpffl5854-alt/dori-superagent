@@ -61,6 +61,10 @@ function fakeBun(list = [...BOOLEAN_FLAGS].join(" ")): string {
 
 const review = (launcher: string) => ` 4242  00:03  ${launcher} review vpffl5854-alt/dori-superagent#20`;
 const anchor = (t: string) => ` 4242  00:03  bun ./bin/dori.js ${t} o/dori-superagent#20`;
+const refused = (line: string) => {
+  const r = push(line);
+  return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
+};
 // The stub bin dirs go first and /usr/bin last, so the hook's own commands (sed, date) are the system's.
 const stubPath = (line: string) => [psStub(line), fakeBun(), shell].join(":");
 const git = (cwd: string, ...argv: string[]): string => {
@@ -129,8 +133,7 @@ test("allows a command that is not a review: merge on a PR, or a usage that --he
 });
 
 test("the subcommand is the first positional, and a flag the CLI calls boolean never swallows the review after it", async () => {
-  // The CLI runs the first positional, so a PR before a non-review subcommand is not a review (src/cli.ts). Async
-  // spawns, awaited: a synchronous spawn of the help line stalls here.
+  // The first positional is the subcommand (src/cli.ts); awaited async spawns, since a sync help spawn stalls here.
   const repo = checkout();
   const copy = hookCopy();
   const at = (t: string) =>
@@ -140,8 +143,7 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
     cwd: repo,
   });
   for (const flag of BOOLEAN_FLAGS) {
-    // `--help` prints the usage and never reviews, so only it is let through; every other boolean flag lets the review
-    // through to be blocked.
+    // `--help` prints the usage and never reviews, so only it is let through.
     const [bare, valued] = [at(`--${flag} review`), at(`--${flag}=yes review`)];
     await Promise.all([bare.exited, valued.exited]);
     expect([flag, bare.exitCode, valued.exitCode]).toEqual([flag, flag === "help" ? 0 : 1, 1]);
@@ -150,7 +152,6 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
   expect(plain.exitCode).toBe(0);
 });
 
-// Two halves, so each stays inside the 5 s default: the flags before `review`, then the entry points and aliases.
 test("a review behind a flag or a bare subcommand is blocked, and each message names its PR", () => {
   const lines = [
     anchor("--model opus review"),
@@ -160,11 +161,7 @@ test("a review behind a flag or a bare subcommand is blocked, and each message n
     anchor("review --brief"),
     anchor("review"),
   ];
-  const blocked = (line: string) => {
-    const r = push(line);
-    return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
-  };
-  for (const line of lines) expect(blocked(line)).toEqual([line, 1, true]);
+  for (const line of lines) expect(refused(line)).toEqual([line, 1, true]);
 });
 
 test("every other entry point to a review is blocked, and each message names its PR", () => {
@@ -175,11 +172,7 @@ test("every other entry point to a review is blocked, and each message names its
     " 4242  00:03  bun /Users/example/.bun/bin/dori review o/dori-superagent#20",
     " 4242  00:03  bun /r/pr-9/jobs/#12/bin/dori.js review o/dori-superagent#20",
   ];
-  const blocked = (line: string) => {
-    const r = push(line);
-    return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
-  };
-  for (const line of lines) expect(blocked(line)).toEqual([line, 1, true]);
+  for (const line of lines) expect(refused(line)).toEqual([line, 1, true]);
 });
 
 test("the push message names the PR a review names, not the first #N on the command line", () => {

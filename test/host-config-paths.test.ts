@@ -53,18 +53,8 @@ describe("the host jobs agree on which config they read", () => {
   });
 });
 
-const plistValue = (file: string): string => {
-  const read = Bun.spawnSync([
-    "/usr/bin/plutil",
-    "-extract",
-    "EnvironmentVariables.DORI_CONFIG",
-    "raw",
-    "-o",
-    "-",
-    file,
-  ]);
-  return read.stdout.toString().trim();
-};
+const plistValue = (file: string): string =>
+  /<key>DORI_CONFIG<\/key>\s*<string>([^<]*)<\/string>/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
 
 describe("a rendered install reads the store the installer chose", () => {
   test("the jobs that read the store name the file the installer chose", () => {

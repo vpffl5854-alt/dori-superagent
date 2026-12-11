@@ -46,7 +46,7 @@ const box = (config: Record<string, unknown> = { discordOwner: OWNER }): Box => 
   const stub = join(home, ".bun", "bin", "bun");
   writeFileSync(
     stub,
-    `#!/bin/bash\nprintf '%s|%s|%s\\n' "$2" "$3" "$DORI_HOME" >> '${calls}'\nprintf 'DELIVERED\\n'\n`,
+    `#!/bin/bash\ninput=$(cat)\nprintf '%s|%s\\n' "$input" "$DORI_HOME" >> '${calls}'\nprintf 'DELIVERED\\n'\n`,
   );
   chmodSync(stub, 0o755);
   const log = join(root, "inbound.log");
@@ -194,7 +194,7 @@ describe("the bridge delivers what the receiver logs", () => {
         text: "리드 이거 봐",
       });
       const calls = await runBridge(b, [real], 1);
-      expect(calls).toEqual([`send|lead|${realpathSync(join(b.home, ".dori-superagent"))}`]);
+      expect(calls).toEqual([`${real}|${realpathSync(join(b.home, ".dori-superagent"))}`]);
       const log = readFileSync(join(b.root, "logs", "superagent-bridge.log"), "utf8");
       expect(log).toContain("1580724581117989055 DELIVERED");
     } finally {
@@ -211,7 +211,7 @@ describe("the bridge delivers what the receiver logs", () => {
         [line("bot", "리드 이거 봐"), line("someone2", "리드 이거 봐"), line(OWNER, "그냥 잡담"), sentinel],
         1,
       );
-      expect(calls).toEqual([`send|lead|${realpathSync(join(b.home, ".dori-superagent"))}`]);
+      expect(calls).toEqual([`${sentinel}|${realpathSync(join(b.home, ".dori-superagent"))}`]);
     } finally {
       b.cleanup();
     }
@@ -223,7 +223,7 @@ describe("the bridge delivers what the receiver logs", () => {
       mkdirSync(join(b.home, "rel-store"), { recursive: true });
       writeFileSync(join(b.home, "rel-store", "config.json"), JSON.stringify({ discordOwner: OWNER }));
       const calls = await runBridge(b, [line(OWNER, "리드 봐")], 1, { DORI_HOME: "rel-store" });
-      expect(calls).toEqual([`send|lead|${realpathSync(join(b.home, "rel-store"))}`]);
+      expect(calls).toEqual([`${line(OWNER, "리드 봐")}|${realpathSync(join(b.home, "rel-store"))}`]);
     } finally {
       b.cleanup();
     }
