@@ -13,7 +13,11 @@ import { withState } from "./fakes.ts";
 const cli = join(import.meta.dir, "../src/cli.ts");
 const recorder = join(import.meta.dir, "record-fetch.ts");
 
-const invokeInbound = async (stateDir: string, ownerId: string, token: string | undefined = "xoxp-not-a-real-token") => {
+const invokeInbound = async (
+  stateDir: string,
+  ownerId: string,
+  token: string | undefined = "xoxp-not-a-real-token",
+) => {
   const config = join(stateDir, "config.json");
   const log = join(stateDir, "fetch.jsonl");
   writeFileSync(config, JSON.stringify({ stateDir: join(stateDir, "state"), defaultCwd: stateDir, hooks: {} }));

@@ -20,16 +20,7 @@ const CWD = "/tmp/dori-test-workspace";
 
 /** Prefixes the gate must refuse, one sample id each. The parser test and the receiver test both read this list, so a prefix
  * added to one side cannot silently skip the other. */
-const REFUSED_PREFIXES = [
-  ["A0AB12CD3", "A"],
-  ["B0AB12CD3", "B"],
-  ["C0AB12CD3", "C"],
-  ["D0AB12CD3", "D"],
-  ["E0AB12CD3", "E"],
-  ["G0AB12CD3", "G"],
-  ["S0AB12CD3", "S"],
-  ["T0AB12CD3", "T"],
-] as const;
+const REFUSED_PREFIXES = ["A", "B", "C", "D", "E", "G", "S", "T"].map((p) => [`${p}0AB12CD3`, p] as const);
 
 const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "slack-owner-id-"));
@@ -95,12 +86,6 @@ test("whitespace from a copied .env line is trimmed, not treated as a bad id", (
   expect(said).toEqual([]);
 });
 
-test("a bot-account id (B…) is refused at startup: bot posts are filtered before the owner compare", () => {
-  const { result, said } = capture("B0AB12CD3");
-  expect(result).toEqual({ kind: "not-user-id", prefix: "B" });
-  expect(said).toEqual([]);
-});
-
 test("an id Slack issued without a digit (USLACKBOT) parses as the owner and says out loud that it receives nothing", () => {
   const { result, said } = capture("USLACKBOT");
   expect(result).toEqual({ kind: "owner", ownerId: "USLACKBOT" });
@@ -131,11 +116,16 @@ test("the refusal line keeps its instruction, and its whole first sentence, insi
   for (const prefix of ["A", "B", "C", "D", "E", "G", "S", "T"]) {
     const line = ownerIdRefusal(prefix);
     expect(line.length).toBeLessThanOrEqual(300);
-    expect(line.startsWith(`Refuses to start: DORI_SLACK_OWNER_ID starts with ${prefix}, which is not a member id`)).toBe(true);
+    expect(
+      line.startsWith(`Refuses to start: DORI_SLACK_OWNER_ID starts with ${prefix}, which is not a member id`),
+    ).toBe(true);
     expect(line).toContain("set it to your own U… id, or W… on Enterprise Grid");
     // The cut, when one happens, lands in the explanation: the sentence that names the cause is whole.
     const shown = line.slice(line.indexOf(". A ") + 2);
-    expect({ prefix, whole: shown }).toEqual({ prefix, whole: `A ${prefix}… id never matches a message from a person, so the receiver would answer nothing` });
+    expect({ prefix, whole: shown }).toEqual({
+      prefix,
+      whole: `A ${prefix}… id never matches a message from a person, so the receiver would answer nothing`,
+    });
   }
 });
 

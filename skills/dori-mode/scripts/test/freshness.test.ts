@@ -110,7 +110,7 @@ test("template shapes from #29 are not reports; the emitted report still wins", 
     'printf "[REPORT] demo-lane | milestone | %s\\n" "$msg"',
     "[REPORT] demo-lane | milestone | $message",
     "[REPORT] demo-lane | done | %s",
-    "[REPORT] demo-lane | milestone | ${message}",
+    "[REPORT] demo-lane | milestone | " + "${message}",
   ].join("\n");
   expect(anchoredReportLine(screen, "demo-lane")).toBe(emitted);
   expect(anchoredReportLine("[REPORT] demo-lane | milestone | $message", "demo-lane")).toBeNull();
