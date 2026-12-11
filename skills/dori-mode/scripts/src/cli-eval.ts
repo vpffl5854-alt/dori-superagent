@@ -143,6 +143,21 @@ const evalCmd: Command = async ({ opt, values, config }) => {
   if (results.some((r) => r.status === "fail") || !results.some((r) => r.status === "pass")) process.exitCode = 1;
 };
 
+/** A boolean flag is on for `--background` and for the paired value parseArgs leaves in strict:false mode. */
+export const flagOn = (v: string | boolean | (string | boolean)[] | undefined): boolean => v === true || v === "true";
+
+/** `deploy`'s flags: strict:false parseArgs hands a boolean over as "true", so `=== true` read `--force` as off (review, HIGH). */
+export const deployOptions = (
+  values: Readonly<Record<string, string | boolean | (string | boolean)[] | undefined>>,
+  c: DeployConfig,
+  fx: { readonly remote: string; readonly branch: string },
+): { readonly remote: string; readonly branch: string; readonly force: boolean; readonly evaluate: boolean } => ({
+  remote: c.liveEval?.remote ?? fx.remote,
+  branch: c.deployBranch ?? fx.branch,
+  force: flagOn(values["force"]),
+  evaluate: !flagOn(values["no-eval"]),
+});
+
 /** The command line to run this same deploy again in the foreground: everything after the runtime, minus `--background`. */
 export const backgroundArgv = (argv: readonly string[]): string[] => argv.slice(1).filter((a) => a !== "--background");
 
@@ -192,11 +207,12 @@ const startInBackground = (config: DoriConfig): void => {
 
 const deployCmd: Command = async ({ values, config }) => {
   if (values["only"] !== undefined) die("--only belongs to eval: deploy always runs its own scenarios");
-  if (values["background"] === true) return startInBackground(config);
+  if (flagOn(values["background"])) return startInBackground(config);
   const c = config as DeployConfig;
   const fx = cfgOf(config);
   const lockPath = lockFile(config);
   const leftOut: string[] = [];
+  const skipMac: string[] = [];
   mkdirSync(join(config.stateDir, "eval"), { recursive: true });
   try {
     const r = await deploy(
@@ -204,9 +220,11 @@ const deployCmd: Command = async ({ values, config }) => {
         git: (args) => run(["git", "-C", c.liveRepo ?? fx.live, ...args], { timeoutMs: 120_000 }),
         restart: () => {
           leftOut.length = 0;
-          return restartAll(config, c.liveEval?.restart ?? RESTART, undefined, leftOut);
+          skipMac.length = 0;
+          return restartAll(config, c.liveEval?.restart ?? RESTART, undefined, leftOut, skipMac);
         },
         leftOut: () => leftOut,
+        restartSkipped: () => skipMac,
         install: () => installIn(c.liveRepo ?? fx.live),
         settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
         evaluate: () => runEval(realDeps(config), evalSettings(config), DEPLOY_SCENARIOS, SHARES_SAFARI),
@@ -216,12 +234,7 @@ const deployCmd: Command = async ({ values, config }) => {
         lock: () => takeLock(lockPath, Date.now(), 2 * 3_600_000),
         pause: (ms) => Bun.sleep(ms),
       },
-      {
-        remote: c.liveEval?.remote ?? fx.remote,
-        branch: c.deployBranch ?? fx.branch,
-        force: values["force"] === true,
-        evaluate: values["no-eval"] !== true,
-      },
+      deployOptions(values as Record<string, string | boolean | (string | boolean)[] | undefined>, c, fx),
     );
     console.log(`DEPLOY ${r.outcome} ${r.from.slice(0, 7)} -> ${r.to.slice(0, 7)}`);
     if (r.outcome !== "nothing" && r.outcome !== "deployed") process.exitCode = 1;
