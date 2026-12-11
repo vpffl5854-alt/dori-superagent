@@ -39,9 +39,9 @@ type Box = { root: string; home: string; log: string; calls: string; cleanup: ()
 const box = (config: Record<string, unknown> = { discordOwner: OWNER }): Box => {
   const root = mkdtempSync(join(tmpdir(), "bridge-"));
   const home = join(root, "home");
-  for (const d of [join(home, ".dori"), join(home, ".bun", "bin"), join(root, "logs")])
+  for (const d of [join(home, ".dori-superagent"), join(home, ".bun", "bin"), join(root, "logs")])
     mkdirSync(d, { recursive: true });
-  writeFileSync(join(home, ".dori", "config.json"), JSON.stringify(config));
+  writeFileSync(join(home, ".dori-superagent", "config.json"), JSON.stringify(config));
   const calls = join(root, "calls");
   const stub = join(home, ".bun", "bin", "bun");
   writeFileSync(
@@ -144,8 +144,8 @@ describe("bridge inbound filter", () => {
   test("the owner is found in the product's own config path with only HOME set", () => {
     const home = mkdtempSync(join(tmpdir(), "bridge-home-"));
     try {
-      mkdirSync(join(home, ".dori"), { recursive: true });
-      writeFileSync(join(home, ".dori", "config.json"), JSON.stringify({ discordOwner: "o" }));
+      mkdirSync(join(home, ".dori-superagent"), { recursive: true });
+      writeFileSync(join(home, ".dori-superagent", "config.json"), JSON.stringify({ discordOwner: "o" }));
       const start = bridge.indexOf("config_path() {");
       const fnLines: string[] = [];
       for (const l of bridge.slice(start).split("\n")) {
@@ -159,7 +159,7 @@ describe("bridge inbound filter", () => {
       })
         .stdout.toString()
         .trim();
-      expect(out).toBe(join(home, ".dori", "config.json"));
+      expect(out).toBe(join(home, ".dori-superagent", "config.json"));
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -194,7 +194,7 @@ describe("the bridge delivers what the receiver logs", () => {
         text: "리드 이거 봐",
       });
       const calls = await runBridge(b, [real], 1);
-      expect(calls).toEqual([`send|lead|${realpathSync(join(b.home, ".dori"))}`]);
+      expect(calls).toEqual([`send|lead|${realpathSync(join(b.home, ".dori-superagent"))}`]);
       const log = readFileSync(join(b.root, "logs", "superagent-bridge.log"), "utf8");
       expect(log).toContain("1580724581117989055 DELIVERED");
     } finally {
@@ -211,7 +211,7 @@ describe("the bridge delivers what the receiver logs", () => {
         [line("bot", "리드 이거 봐"), line("someone2", "리드 이거 봐"), line(OWNER, "그냥 잡담"), sentinel],
         1,
       );
-      expect(calls).toEqual([`send|lead|${realpathSync(join(b.home, ".dori"))}`]);
+      expect(calls).toEqual([`send|lead|${realpathSync(join(b.home, ".dori-superagent"))}`]);
     } finally {
       b.cleanup();
     }

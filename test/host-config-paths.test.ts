@@ -41,9 +41,9 @@ describe("the host jobs agree on which config they read", () => {
   test("with only HOME set, all three name the jobs' home", () => {
     const home = mkdtempSync(join(tmpdir(), "host-config-"));
     try {
-      mkdirSync(join(home, ".dori"), { recursive: true });
-      writeFileSync(join(home, ".dori", "config.json"), "{}");
-      const want = join(home, ".dori", "config.json");
+      mkdirSync(join(home, ".dori-superagent"), { recursive: true });
+      writeFileSync(join(home, ".dori-superagent", "config.json"), "{}");
+      const want = join(home, ".dori-superagent", "config.json");
       for (const script of ["install-host", "슈퍼도리-디코브리지", "cost-monthly"]) {
         expect({ script, path: resolve(script, home) }).toEqual({ script, path: want });
       }
@@ -98,9 +98,9 @@ describe("a provisioned host can hand the lead its messages", () => {
     try {
       const home = join(root, "home");
       const out = join(root, "out");
-      mkdirSync(join(home, ".dori"), { recursive: true });
+      mkdirSync(join(home, ".dori-superagent"), { recursive: true });
       mkdirSync(out);
-      const config = join(home, ".dori", "config.json");
+      const config = join(home, ".dori-superagent", "config.json");
       writeFileSync(config, JSON.stringify({ language: "ko" }));
       const base = Object.fromEntries(
         Object.entries(Bun.env).filter(([k]) => !k.startsWith("DORI_") && k !== "SUPERDORI_OWNER"),

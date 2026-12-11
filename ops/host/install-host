@@ -37,10 +37,9 @@ done
 
 home="${HOME:-}"
 [ -n "$home" ] || { echo "install-host: HOME is not set" >&2; exit 1; }
-# The store the product itself reads, in the product's order (src/store.ts:46): DORI_CONFIG, else DORI_HOME, else
-# ~/.dori/config.json. A host installed under ~/.dori-superagent is handed the file explicitly through DORI_CONFIG when the
-# owner sets it here, and never by guessing a second rung the receiver does not load (#29 review).
-config="${DORI_CONFIG:-${DORI_HOME:-$home/.dori}/config.json}"
+# The store the jobs read: DORI_CONFIG, else DORI_HOME, else ~/.dori-superagent/config.json, the home the installed jobs
+# run in. The bridge and cost-monthly use the same order, so every job reads the file the receiver loads (#29 review).
+config="${DORI_CONFIG:-${DORI_HOME:-$home/.dori-superagent}/config.json}"
 store="$(dirname -- "$config")"
 export DORI_CONFIG="$config"
 # The bridge will not pass a single message on without `discordOwner` (its OWNER gate exits 1), and nothing else in the
@@ -131,7 +130,7 @@ for name in $plists; do
   out="$work/$name"
   # Two tokens, two meanings (2026-12-10 review): __HOME__ is the user's home, which the plists use for their repo, bin
   # and log paths; __STORE__ is the home the tools read their config from (DORI_CONFIG's directory, else DORI_HOME,
-  # else ~/.dori). Rendering one token for both put the repo and logs under ~/.dori.
+  # else ~/.dori-superagent). Rendering one token for both put the repo and logs under the store.
   if has_tokens "$HERE/$name"; then
     sed -e "s|__STORE__|$store|g" -e "s|__HOME__|$home|g" "$HERE/$name" >"$out" || {
       echo "install-host: $name failed to render" >&2

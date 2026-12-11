@@ -24,13 +24,12 @@ try:
 except Exception:
     sys.exit(0)' "$(config_path)" 2>/dev/null
 }
-# The product's own rule, not a second one (src/store.ts:46, skills/dori-mode/scripts/src/config.ts:123): DORI_CONFIG,
-# else DORI_HOME, else ~/.dori/config.json. An extra ~/.dori-superagent rung here read a file the receiver that decides
-# owner-ness never loads, so owner posts went to route=chat and the lead got nothing (#29 review).
+# DORI_CONFIG, else DORI_HOME, else ~/.dori-superagent/config.json: the home the installed jobs run in. The receiver
+# that decides owner-ness reads the same file on this host, so the two agree (#29 review).
 config_path() {
   if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; return; fi
   if [ -n "${DORI_HOME:-}" ]; then printf '%s' "$DORI_HOME/config.json"; return; fi
-  printf '%s' "$HOME/.dori/config.json"
+  printf '%s' "$HOME/.dori-superagent/config.json"
 }
 # Surrounding whitespace (a plist env value, a trailing newline in the config) never belongs to the name.
 OWNER="$(printf '%s' "${SUPERDORI_OWNER:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
