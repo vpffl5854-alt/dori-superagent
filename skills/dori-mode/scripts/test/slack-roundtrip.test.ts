@@ -12,6 +12,7 @@ import { ownerFrom } from "../src/messenger/slack-identity.ts";
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import { thisBootAtMs } from "../src/messenger/session-log.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import { ThreadLedger } from "../src/messenger/thread-ledger.ts";
 import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
 
@@ -21,7 +22,7 @@ const ROOT_TS = "100.1";
 const REPLY_TS = "100.2";
 const ANSWER = "빌드는 node 22 로 올리면 다시 돈다. 로그의 ESM 경고는 원인이 아니다.";
 const LEAD = "t99";
-const CWD = "/Users/jib/.dori-superagent";
+const CWD = "/Users/example/.dori-superagent";
 
 const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
 
@@ -39,7 +40,7 @@ const assistant = (text: string) =>
 
 const paneSession = (sessionsDir: string): string => {
   const id = "01234567-89ab-cdef-0123-456789abcdef";
-  const dir = join(sessionsDir, "--Users-jib-.dori-superagent--");
+  const dir = sessionDirFor(sessionsDir, CWD);
   mkdirSync(join(dir, "session-holders", id), { recursive: true });
   const path = join(dir, `2026-12-04T06-21-20-145Z_${id}.jsonl`);
   writeFileSync(path, "");

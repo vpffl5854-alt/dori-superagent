@@ -32,7 +32,7 @@ const run = (fg?: string) => {
 };
 
 test("a 맥손 tab already serving is logged with the time", () => {
-  const lines = run("/Users/jib/.bun/bin/bun");
+  const lines = run("/Users/example/.bun/bin/bun");
   expect(lines).toHaveLength(1);
   expect(lines[0]).toMatch(stamp);
   expect(lines[0]).toContain("t75 에 이미 맥손(serve)이 떠 있어.");

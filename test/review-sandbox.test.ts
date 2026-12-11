@@ -32,6 +32,11 @@ describe("dori review sandbox", () => {
     };
     expect((await review(d, "o/r#9")).verdict).toBe("CLEAR");
 
+    // The built-in reviewer is the one child that drops the engine env; a hook (next test) is not (2026-12-10 review).
+    const reviewerOptions = w.execOptions.find((e) => e.cmd === "omo")?.options as { reviewer?: boolean } | undefined;
+    // Found first: a missing entry would make the flag check below vacuously pass.
+    expect(reviewerOptions).toBeDefined();
+    expect(reviewerOptions?.reviewer).toBe(true);
     const argv = seen!.argv;
     expect(argv[argv.indexOf("--tools") + 1]).toBe("read,grep,find,ls");
     const cwd = seen!.cwd!;
@@ -57,6 +62,12 @@ describe("dori review sandbox", () => {
     expect((await review(d, "o/r#9")).verdict).toBe("CLEAR");
     expect(w.calls.filter((c) => c.cmd === "git")).toEqual([]);
     expect(w.calls.find((c) => c.cmd === "my-reviewer")).toEqual({ cmd: "my-reviewer", argv: [head] });
+    // An operator's hook is their own command and keeps its environment.
+    const hookOptions = w.execOptions.find((e) => e.cmd === "my-reviewer")?.options as
+      | { reviewer?: boolean }
+      | undefined;
+    expect(hookOptions).toBeDefined();
+    expect(hookOptions?.reviewer).toBeUndefined();
   });
 
   test("a head that is not a commit sha is never handed to git", async () => {

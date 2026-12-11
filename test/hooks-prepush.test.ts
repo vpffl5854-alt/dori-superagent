@@ -13,15 +13,15 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-// The real ops/hooks/pre-push against a stub `ps` and a stub `bun` on PATH, so each launch shape is exercised without a
-// real review, and in a throwaway checkout, so its ps-warning cache never lands in this repository's .git.
+// The real ops/hooks/pre-push against stub ps/bun on PATH, in a throwaway checkout so its ps-warning cache never lands in .git.
 const hook = resolve(import.meta.dir, "../ops/hooks/pre-push");
 const opsHooks = resolve(import.meta.dir, "../ops/hooks");
 const realGit = Bun.which("git") ?? "/usr/bin/git";
 const { DORI_ALLOW_PUSH_DURING_REVIEW: _o, GIT_DIR: _g, GIT_WORK_TREE: _w, ...cleanEnv } = process.env;
 const gitEnv = { ...cleanEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const roots: string[] = [];
-const SKIPPED = "skipped: this platform's ps cannot read the process table; the stub ps cases ran";
+const SKIPPED = "skipped: this platform ps cannot read the process table; the stub ps cases ran";
+const SKIPPED_REVIEW = "skipped: a real review is running; the stub ps cases ran";
 const shell = "/usr/bin:/bin";
 const afterEachDir = () => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
@@ -60,6 +60,10 @@ function fakeBun(list = [...BOOLEAN_FLAGS].join(" ")): string {
 
 const review = (launcher: string) => ` 4242  00:03  ${launcher} review vpffl5854-alt/dori-superagent#20`;
 const anchor = (t: string) => ` 4242  00:03  bun ./bin/dori.js ${t} o/dori-superagent#20`;
+const refused = (line: string) => {
+  const r = push(line);
+  return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
+};
 // The stub bin dirs go first and /usr/bin last, so the hook's own commands (sed, date) are the system's.
 const stubPath = (line: string) => [psStub(line), fakeBun(), shell].join(":");
 const git = (cwd: string, ...argv: string[]): string => {
@@ -103,7 +107,7 @@ const push = (line: string, extra: Record<string, string> = {}) => run(stubPath(
 const bareRun = (line: string) => run(`${psStub(line)}:${fakeBun("")}:${shell}`).exitCode;
 
 test("a review launched through any dori entry point is blocked, and each message names its PR", () => {
-  const any = [review("bun ./bin/dori.js"), review("bun /Users/jib/dori-superagent/src/cli.ts"), review("dori")];
+  const any = [review("bun ./bin/dori.js"), review("bun /Users/example/dori-superagent/src/cli.ts"), review("dori")];
   const blocked = (line: string) => {
     const r = push(line);
     return [line, r.exitCode, r.stderr.toString().includes("#20")];
@@ -128,8 +132,7 @@ test("allows a command that is not a review: merge on a PR, or a usage that --he
 });
 
 test("the subcommand is the first positional, and a flag the CLI calls boolean never swallows the review after it", async () => {
-  // The CLI runs the first positional, so a PR before a non-review subcommand is not a review (src/cli.ts). Async
-  // spawns, awaited: a synchronous spawn of the help line stalls here.
+  // The first positional is the subcommand (src/cli.ts); awaited async spawns, since a sync help spawn stalls here.
   const repo = checkout();
   const copy = hookCopy();
   const at = (t: string) =>
@@ -139,8 +142,7 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
     cwd: repo,
   });
   for (const flag of BOOLEAN_FLAGS) {
-    // `--help` prints the usage and never reviews, so only it is let through; every other boolean flag lets the review
-    // through to be blocked.
+    // `--help` prints the usage and never reviews, so only it is let through.
     const [bare, valued] = [at(`--${flag} review`), at(`--${flag}=yes review`)];
     await Promise.all([bare.exited, valued.exited]);
     expect([flag, bare.exitCode, valued.exitCode]).toEqual([flag, flag === "help" ? 0 : 1, 1]);
@@ -149,7 +151,7 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
   expect(plain.exitCode).toBe(0);
 });
 
-test("every way a review is launched is blocked, and each message names its PR", () => {
+test("a review behind a flag or a bare subcommand is blocked, and each message names its PR", () => {
   const lines = [
     anchor("--model opus review"),
     anchor("--brief X review"),
@@ -157,18 +159,19 @@ test("every way a review is launched is blocked, and each message names its PR",
     anchor("--force review"),
     anchor("review --brief"),
     anchor("review"),
+  ];
+  for (const line of lines) expect(refused(line)).toEqual([line, 1, true]);
+});
+
+test("every other entry point to a review is blocked, and each message names its PR", () => {
+  const lines = [
     " 4242  00:03  bun run /r/src/cli.ts review o/dori-superagent#20",
     " 4242  00:03  bunx dori review o/dori-superagent#20",
     " 4242  00:03  timeout 600 dori review o/dori-superagent#20",
-    " 4242  00:03  bun /Users/jib/.bun/bin/dori review o/dori-superagent#20",
+    " 4242  00:03  bun /Users/example/.bun/bin/dori review o/dori-superagent#20",
     " 4242  00:03  bun /r/pr-9/jobs/#12/bin/dori.js review o/dori-superagent#20",
   ];
-  // One run per line: a second Push for the same fact doubled what already crowded the 5 s default.
-  const blocked = (line: string) => {
-    const r = push(line);
-    return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
-  };
-  for (const line of lines) expect(blocked(line)).toEqual([line, 1, true]);
+  for (const line of lines) expect(refused(line)).toEqual([line, 1, true]);
 });
 
 test("the push message names the PR a review names, not the first #N on the command line", () => {
@@ -184,10 +187,13 @@ test("the override lets the push through and says so on stderr", () => {
 // An environment-dependent smoke test (no stub ps): a platform whose ps cannot read the table skips, named, not pass.
 test("the real ps reads the process table without the failure message", () => {
   const r = run(`${fakeBun()}:${shell}`);
-  if (r.stderr.toString().includes("could not read")) return console.warn(SKIPPED);
-  expect(r.stderr.toString()).toBe("");
+  const err = r.stderr.toString();
+  // A real review blocking this push is the one case where stderr is expected to say something; every other run has to be
+  // silent, so a guard that starts printing noise on a healthy push still fails here (2026-12-10 review).
+  if (err.includes("push blocked")) return console.warn(SKIPPED_REVIEW);
+  if (err.includes("could not read")) return console.warn(SKIPPED);
+  expect(err).toBe("");
 });
-
 test("the hook hands ps its four arguments, with no terminal path or other flag added", () => {
   // A ps that reads the terminal's width from stdin (BSD), or takes the last `-ww` as a control argument (`-t` naming
   // something like `3` from a pty name), answers what it was handed, so the recorded argv is what the hook passed.
@@ -195,13 +201,12 @@ test("the hook hands ps its four arguments, with no terminal path or other flag 
   roots.push(dirname(record));
   const bin = psStub("", 0, record);
   const r = run(`${bin}:${fakeBun()}:${shell}`);
-  expect([r.exitCode, r.stderr.toString(), existsSync(record) ? readFileSync(record, "utf8").trim() : ""]).toEqual([
+  expect([r.exitCode, r.stderr.toString(), readFileSync(record, "utf8").trim()]).toEqual([
     0,
     "",
-    `${join(bin, "ps")} -eo pid=,etime=,args= -ww`,
+    `${bin}/ps -eo pid=,etime=,args= -ww`,
   ]);
 });
-
 // Git hands a hook PATH=/usr/bin:/bin, where bun (usually ~/.bun/bin) is not, so the list read from src/cli-args.ts is
 // empty, and an empty list is no shorter: every flag then takes a value and `--force review o/r#1` passes. The hook says
 // so and reads its own copy; the empty stub ps reports nothing reviewing. Only --help ends at the usage.
@@ -209,12 +214,11 @@ test("without bun's list the hook says its list is built in, and still blocks a 
   expect(run(`${fakeBun("")}:${shell}`).stderr.toString()).toContain("built-in copy of the CLI boolean flags");
   const flags = [...BOOLEAN_FLAGS];
   const codes = await Promise.all(flags.map((f) => bareRun(anchor(`--${f} review`))));
-  expect(flags.map((f, i) => `${f}:${codes[i]}`)).toEqual(flags.map((f) => `${f}:${f === "help" ? 0 : 1}`));
+  expect(codes).toEqual(flags.map((f) => (f === "help" ? 0 : 1)));
   // The built-in copy is what ran above, so a flag added to src/cli-args.ts and not to it would pass here.
   const copy = /built-in copy[^\n]*\n\s*booleans="([^"]*)"/.exec(readFileSync(hook, "utf8"))?.[1];
   expect(copy === undefined ? "no built-in copy" : copy.split(" ")).toEqual(flags);
 });
-
 test("a ps that fails is said once a day, and the override retires the record", () => {
   const repo = checkout();
   const record = join(repo, ".git", "pre-push-ps-warning");
@@ -226,8 +230,8 @@ test("a ps that fails is said once a day, and the override retires the record", 
     });
   const says = (r: ReturnType<typeof run>, s: string) => r.stderr.toString().includes(s);
   const quiet = "could not read the process table";
-  // The record carries when it was made, so the skip expires with the failure. An override decides before ps runs, so it
-  // retires the record at once; the lead's review is running while this lane tests, hence the override first.
+  // The record carries when it was made, so the skip expires with the failure. An override decides before ps runs and
+  // retires it at once; the lead reviews while this lane tests, hence the override first.
   const over = run(psStub("", 1), { DORI_ALLOW_PUSH_DURING_REVIEW: "1" });
   expect([over.exitCode, existsSync(record), says(over, "DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, false, true]);
   // The first failure also names the platform limit, because the cache then keeps the guard blind.
@@ -243,5 +247,4 @@ test("a ps that fails is said once a day, and the override retires the record", 
   run(shell);
   expect([existsSync(record), says(run(), quiet)]).toEqual([false, true]);
 });
-
 afterEach(afterEachDir);

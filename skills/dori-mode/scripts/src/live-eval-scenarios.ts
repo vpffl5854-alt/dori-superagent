@@ -102,7 +102,8 @@ export const browserRead: Scenario = async (deps, s) => {
 };
 
 /** 맥손's own words for "could not start" (`mac-learn.ts` keeps the same list out of the fixer's faults). */
-const CANNOT_RUN = /잠겨 있거나|꺼져 있어요|멈춰|쓰는 중|엔진을 못 찾았어요|모델이 답을 제대로 못|승인 대기|권한/;
+const CANNOT_RUN =
+  /잠겨 있거나|꺼져 있어요|멈춰|쓰는 중|엔진을 못 찾았어요|모델이 답을 제대로 못|승인 대기|권한|맥 작업 되묻기|관문에 못 물었어요/;
 
 /** 맥손's head end to end: it plans the steps itself, opens the site through 도리 손 and answers what it read. */
 export const macHead: Scenario = async (deps, s) => {

@@ -9,6 +9,7 @@ import type { Inbound } from "../src/messenger/discord-gateway.ts";
 import { toInbound } from "../src/messenger/discord-message.ts";
 import { Discord } from "../src/messenger/discord.ts";
 import { startLaneAnswers } from "../src/messenger/discord-lane.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 
@@ -43,7 +44,7 @@ const inbound = (extra: Record<string, unknown> = {}): Inbound =>
   )!;
 
 const person = (extra: Record<string, unknown> = {}): Inbound =>
-  inbound({ author: { id: "u1", username: "sseritwo_51107", bot: false }, ...extra });
+  inbound({ author: { id: "u1", username: "room-owner", bot: false }, ...extra });
 
 const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "discord-lane-"));
@@ -71,8 +72,11 @@ const laneRecord = (stateDir: string, key: string, sessionId = "t46"): void => {
   );
 };
 
+/** The room pane's cwd: a fixture, not this machine's home directory (a committed home path names its owner). */
+const ROOM_CWD = "/Users/example/.dori-superagent/workspace";
+
 const sessionLog = (sessionsDir: string): string => {
-  const dir = join(sessionsDir, "--Users-jib-.dori-superagent-workspace--");
+  const dir = sessionDirFor(sessionsDir, ROOM_CWD);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, "2026-11-17T10-00-00-000Z_01234567-89ab-cdef-0123-456789abcdef.jsonl");
   writeFileSync(path, "");
@@ -106,7 +110,7 @@ const laneConfig = (stateDir: string): DoriConfig => ({
   stateDir,
   discordSelfId: SELF_ID,
   sessionsDir: join(stateDir, "sessions"),
-  defaultCwd: "/Users/jib/.dori-superagent/workspace",
+  defaultCwd: ROOM_CWD,
 });
 
 /** A clock whose poll interval is the lane's own; the test's fast clock shortens only the wait between polls. */

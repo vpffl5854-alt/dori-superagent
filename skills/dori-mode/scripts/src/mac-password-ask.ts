@@ -6,7 +6,8 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import type { DoriConfig } from "./config.ts";
 import { isStopped, macConfig } from "./mac-jobs.ts";
-import { inbox, openSealed, request, type Tell, tellDorichat } from "./mac-password.ts";
+import { inbox, openSealed } from "./mac-password-sealed.ts";
+import { request, type Tell, tellDorichat } from "./mac-password.ts";
 
 export type Clock = { readonly now: () => number; readonly sleep: (ms: number) => Promise<unknown> };
 const realClock: Clock = { now: Date.now, sleep: Bun.sleep };

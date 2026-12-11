@@ -112,8 +112,11 @@ fi
 # unguarded. A root that fails (a foreign pre-push hook in the way) is named as it fails, the roots that were written
 # are said to have been written, and the summary at the end never claims a failed root. A failure here does not fail an
 # install that otherwise worked: the operator removes or renames that hook and runs the installer again.
+# install-hooks keeps a root whose HEAD ships no body out of both lists (status 3, `install-hooks: unresolved: <root>`):
+# the shim is there but nothing guards that root, so it is warned about by name and never printed as installed.
 not_installed=""
 guarded=""
+unguarded=""
 # An array, expanded word by word only when set: an unquoted $live would let the shell split a liveRepo with a space
 # ("My Projects") into two roots, and glob a liveRepo holding * against whatever happens to be in the installer's cwd.
 # Both would install into the wrong checkout, or report the right one as not a git checkout.
@@ -121,26 +124,55 @@ roots=("$src")
 [ -n "$live" ] && roots+=("$live")
 for root in "${roots[@]}"; do
   [ "$root" = "$src" ] || [ -e "$root/.git" ] || continue
-  if hooks_err=$(bash "$src/ops/hooks/install-hooks" "$root" 2>&1 >/dev/null); then
-    guarded="$guarded $root"
-    continue
-  fi
-  not_installed="$not_installed $root"
-  echo "The pre-push guard was not installed in $root: $hooks_err" >&2
+  # Written this way, not one line: bash 3.2 under `set -e` exits 1 on the substitution itself, so a failed root would
+  # end the whole install instead of being named and skipped.
+  hooks_err=""
+  hooks_status=0
+  hooks_err=$(bash "$src/ops/hooks/install-hooks" "$root" 2>&1 >/dev/null) || hooks_status=$?
+  case $hooks_status in
+    0) guarded="$guarded $root" ;;
+    3) unguarded="$unguarded $root" ;;
+    *)
+      not_installed="$not_installed $root"
+      echo "The pre-push guard was not installed in $root: $hooks_err" >&2
+      ;;
+  esac
 done
 if [ -n "$not_installed" ]; then
   echo " A pre-push hook this project did not write is left alone rather than replaced. Remove or rename it and run:" >&2
   echo " bash '$src/ops/hooks/install-hooks'$not_installed" >&2
 fi
+# The shim keeps these roots' pushes but runs no guard, so it is said here instead of being lost to /dev/null. The
+# install does not fail over it: the body lands with the next pull that carries ops/hooks/pre-push.
+for root in $unguarded; do
+  echo "Pre-push guard: NOT installed in $root: its working tree has no ops/hooks/pre-push, so the shim lets every push there through. Pull it, then run: bash '$src/ops/hooks/install-hooks' '$root'" >&2
+done
+# Roots that are neither: a liveRepo that is not a checkout on this machine was never a candidate, and a root whose
+# install failed (a foreign hook, a permission) is not covered either — it was named as a failure above and must not
+# come back in the same breath as "installed". Only the roots install-hooks wrote the shim into (status 0) are listed.
+say() { # a summary line: base text, then only the buckets that are not empty
+  line="$1"
+  [ -n "$guarded" ] && line="$line Installed in:$guarded"
+  [ -n "$unguarded" ] && line="$line NOT installed (no body at HEAD) in:$unguarded"
+  [ -n "$not_installed" ] && line="$line NOT installed (hook in the way) in:$not_installed"
+  echo "$line" >&2
+}
 if [ -n "$live" ] && [ ! -e "$live/.git" ]; then
-  echo "Pre-push guard: liveRepo $live is not a git checkout, so it has no guard to install.$([ -n "$guarded" ] && echo " Installed in:$guarded")" >&2
+  say "Pre-push guard: liveRepo $live is not a git checkout, so it has no guard to install."
 elif [ -n "$not_installed" ]; then
-  echo "Pre-push guard: NOT installed in:$not_installed (see above).$([ -n "$guarded" ] && echo " Installed in:$guarded")" >&2
+  say "Pre-push guard: NOT installed in:$not_installed (see above)."
+elif [ -n "$unguarded" ]; then
+  say "Pre-push guard: (see above for the root with no body at HEAD)."
+elif [ -n "$live" ] && [ -z "$guarded" ]; then
+  # Neither root installed and neither failed by name: saying "installed in" with nothing after it claimed a guard
+  # this run never wrote (2026-12-10 review, LOW).
+  echo "Pre-push guard: no root was guarded by this run; see the lines above for why." >&2
 elif [ -n "$live" ]; then
-  echo "Pre-push guard: installed in $src and in liveRepo $live."
+  echo "Pre-push guard: installed in$guarded."
 else
   echo "Pre-push guard: installed in $src. Once config.json names liveRepo, run install.sh again (or bash '$src/ops/hooks/install-hooks' '<liveRepo>') so the lanes' pushes are covered too."
 fi
+
 
 echo "Installed. Skill: $skills/dori-mode  CLI: dori  Config: ~/.dori/config.json  Doriterm: $doriterm"
 echo "Next: edit ~/.dori/config.json, then tell your agent: Dori mode"
