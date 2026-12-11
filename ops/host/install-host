@@ -43,6 +43,9 @@ home="${HOME:-}"
 # WorkingDirectory in `~/.dori-superagent` (#29 review). An explicit DORI_CONFIG or DORI_HOME still wins.
 config="${DORI_CONFIG:-${DORI_HOME:-$home/.dori-superagent}/config.json}"
 store="$(dirname -- "$config")"
+export DORI_CONFIG="$config"
+# Rendered plists name the config explicitly instead of leaving each job to derive it from its WorkingDirectory
+# (__HOME__/.dori-superagent), which is not the store whenever DORI_CONFIG or DORI_HOME points elsewhere (#29 review).
 # One check for both values, because both are substituted into the plists by `sed`: only an absolute path of plain
 # characters may go there. `|`, `\`, `&`, quotes, whitespace and newlines all break the s||| substitution or the XML.
 case "$home$store" in
@@ -68,6 +71,9 @@ command -v sed >/dev/null 2>&1 || { echo "install-host: sed is required to rende
 
 plists=$(cd "$HERE" && ls *.plist 2>/dev/null) || plists=""
 [ -n "$plists" ] || { echo "install-host: no plists in $HERE" >&2; exit 1; }
+# Every loop below splits the list on newlines only: a template name with a space is one file, and with the default
+# splitting a loop would stage and swap two names that are not the template (2026-12-11 review).
+IFS=$'\n'
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/dori-plists.XXXXXX") || { echo "install-host: no scratch folder" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT

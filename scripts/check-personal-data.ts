@@ -17,7 +17,9 @@
  * `handle` rule for an owner whose usernames carry no discriminator.
  *
  * The gate is shape-only by design: the owner name itself is never written here, so a reintroduced literal is caught
- * by shape (`<name>_<4+ digits>`) or by `DORI_PERSONAL_HANDLES` in CI, never by a value baked into this file.
+ * by shape (`<name>_<4+ digits>`) or by `DORI_PERSONAL_HANDLES` in CI, never by a value baked into this file. When that
+ * variable names no handle (a fork's pull_request has no secret), the run prints `PERSONAL_DATA_HANDLES_UNSET` on
+ * stderr before scanning, so a skip is visible in the log instead of passing silently.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,6 +44,9 @@ const PLACEHOLDER_HOMES = new Map<string, string>([
   ["u", "the socket fixture in test/fake-omo-host.ts"],
   ["runner", "GitHub Actions' own account (/home/runner), never a person's"],
   ["x", "the shortest stand-in for a home or a CLI path: mac-tab and vault-guard fixtures"],
+  ["root", "a CI container's account: images that run as root"],
+  ["node", "the node image's account (/home/node): CIs running in it"],
+  ["vscode", "the devcontainer image's account (/home/vscode)"],
 ]);
 
 // No g flag on purpose: these are tested line by line, and a global regex keeps lastIndex between calls, so the
@@ -60,7 +65,10 @@ const TOKENS: readonly RegExp[] = [
 // inside a string or a comment (`"/home/ana")`) must still yield just the name, not the closing punctuation.
 const HOME = /(?<![A-Za-z0-9._-])\/(?:Users|home)\/([^/\s"'),;`]+)/g;
 const WINDOWS_HOME = /(?<![A-Za-z0-9._-])[A-Za-z]:\\+Users\\+([^\\\s"'),;`]+)/g;
-const HANDLE = /(?<![A-Za-z0-9._-])[A-Za-z][A-Za-z0-9._-]*_[0-9]{4,}(?![A-Za-z0-9._-])/g;
+const HANDLE = /(?<![A-Za-z0-9._-])[A-Za-z][A-Za-z0-9._-]*_[0-9]{4,}(?![A-Za-z0-9])/g;
+
+/** Says the exact-handle half of the gate was skipped, so a fork's green run does not read as the literal being absent. */
+export const HANDS_OFF = "PERSONAL_DATA_HANDLES_UNSET";
 
 const extraHandles = (env: string | undefined): readonly string[] =>
   (env ?? "")
@@ -87,7 +95,7 @@ export const scanText = (
   const out: Finding[] = [];
   for (const [i, line] of lines.entries()) {
     const at = { file, line: i + 1 } as const;
-    if (TOKENS.some((re) => re.test(line))) out.push({ ...at, rule: "token" });
+    if (TOKENS.some((re) => anyMatch(re, line))) out.push({ ...at, rule: "token" });
     if (handles.some((h) => line.includes(h)) || anyMatch(HANDLE, line)) out.push({ ...at, rule: "handle" });
     for (const pattern of [HOME, WINDOWS_HOME]) {
       pattern.lastIndex = 0;
@@ -126,6 +134,11 @@ export const scanRepo = (
 };
 
 if (import.meta.main) {
+  // A fork's pull_request carries no secret, so the list is empty and only the shape rule runs: say so, or a handle
+  // written without its digits passes unseen (2026-12-11 review).
+  if (extraHandles(process.env["DORI_PERSONAL_HANDLES"]).length === 0) {
+    console.error(`${HANDS_OFF} DORI_PERSONAL_HANDLES names no handle: only the <name>_<digits> shape is checked.`);
+  }
   const { files, findings } = scanRepo(process.cwd());
   for (const f of findings) console.log(`PERSONAL_DATA ${f.file}:${f.line} ${f.rule}`);
   if (findings.length > 0) process.exit(1);

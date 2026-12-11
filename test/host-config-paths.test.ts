@@ -52,3 +52,40 @@ describe("the host jobs agree on which config they read", () => {
     }
   });
 });
+
+const plistValue = (file: string): string => {
+  const read = Bun.spawnSync([
+    "/usr/bin/plutil",
+    "-extract",
+    "EnvironmentVariables.DORI_CONFIG",
+    "raw",
+    "-o",
+    "-",
+    file,
+  ]);
+  return read.stdout.toString().trim();
+};
+
+describe("a rendered install reads the store the installer chose", () => {
+  test("the jobs that read the store name the file the installer chose", () => {
+    const root = mkdtempSync(join(tmpdir(), "host-config-render-"));
+    try {
+      const home = join(root, "home");
+      const out = join(root, "out");
+      const storeDir = join(root, "store");
+      for (const d of [home, out]) mkdirSync(d, { recursive: true });
+      mkdirSync(storeDir, { recursive: true });
+      writeFileSync(join(storeDir, "config.json"), "{}");
+      const want = join(storeDir, "config.json");
+      const env = Object.fromEntries(Object.entries(Bun.env).filter(([k]) => !k.startsWith("DORI_")));
+      const r = Bun.spawnSync(["/bin/bash", join(host, "install-host"), "--dir", out], {
+        env: { ...env, HOME: home, DORI_CONFIG: want },
+      });
+      expect([r.exitCode, r.stderr.toString()]).toEqual([0, ""]);
+      const names = ["com.dori.backup.plist", "com.dori.briefing.plist", "com.dori.dorichat.plist"];
+      expect(names.map((name) => plistValue(join(out, name)))).toEqual(names.map(() => want));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

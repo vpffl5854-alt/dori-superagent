@@ -44,11 +44,12 @@ describe("bridge inbound filter", () => {
     // receiver in the first place (2026-12-10 review).
     // formatInbound returns the line as the log holds it; nothing is put in front of it.
     const real = formatInbound({
-      source: "guild-1",
+      source: "guild",
       channel: "channel-1",
       guild: "g",
       messageId: "123",
       author: OWNER,
+      authorIsBot: false,
       text: "리드 이거 봐",
     });
     expect(matches(real)).toBe(true);
