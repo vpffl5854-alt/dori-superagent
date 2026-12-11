@@ -130,9 +130,11 @@ export const moves = (p: Plan): boolean => p.action === "store" || p.action === 
  * the file to `.bak-vault`. A file that changed since the plan is left in place, and one whose mode was repaired and did
  * not become private again is not moved at all.
  */
-export const migrateOne = (security: Security, p: Plan, plannedDry = false): string => {
+export const migrateOne = (security: Security, p: Plan): string => {
   const value = p.value ?? "";
-  const now = readSecretFileTightened(p.path, !p.repaired && !plannedDry);
+  const now = readSecretFileTightened(p.path, false);
+  if (now !== undefined && now.repaired)
+    return die(`${p.path} is open to group or others again; left in place, run migrate again`);
   if (now === undefined || now.value.trim() !== value)
     return die(`${p.path} changed since the plan; left in place, run migrate again`);
   if (p.action === "store") writeSecret(security, p.name, value);
@@ -173,7 +175,13 @@ export const runVault = async (cli: {
   const dir = secretsDir(cli.config.stateDir);
   if (sub === "get") {
     const name = checkName(cli.positionals[1] ?? cli.opt("name"));
-    const value = readSecretValue(dir, name);
+    let value: string | undefined;
+    try {
+      value = readSecretValue(dir, name);
+    } catch (e) {
+      if (!(e instanceof SecretFileError)) throw e;
+      return die(e.message);
+    }
     if (value === undefined) return die(`no secret "${name}" (keychain dori-${name}, or ${join(dir, name)})`);
     process.stdout.write(`${value}\n`);
     return;
