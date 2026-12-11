@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -38,6 +38,29 @@ test("0600 is read with nothing printed; 0644 and 0640 are refused with the chmo
     expect(open.out).toContain(`mode ${mode.toString(8)}`);
     expect(open.out).toContain("chmod 600 하세요 (secrets 파일은 600)");
   }
+});
+
+test("a read-only 0400 file is read like 0600: the check is the same as src/secret-file.ts", () => {
+  expect(check(box(0o400).file)).toEqual({ status: 0, out: "REASON \nSTATUS 0\n" });
+});
+
+test("the recipe sources the check through a resolved path, so it works from a symlink", () => {
+  const home = mkdtempSync(join(tmpdir(), "recipe-home-"));
+  roots.push(home);
+  mkdirSync(join(home, ".dori-superagent", "secrets"), { recursive: true, mode: 0o700 });
+  const slug = join(home, ".dori-superagent", "secrets", "devin-org");
+  writeFileSync(slug, "team-slug\n", { mode: 0o600 });
+  chmodSync(slug, 0o644);
+  const link = join(home, "devin-usage");
+  symlinkSync(resolve(import.meta.dir, "../ops/recipes/devin-usage"), link);
+  const r = Bun.spawnSync([link], {
+    env: { PATH: "/usr/bin:/bin", HOME: home },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const out = r.stdout.toString() + r.stderr.toString();
+  expect(out).toContain("DEVIN_USAGE_FAILED secrets 파일이 다른 사용자에게 열려 있습니다 (mode 644)");
+  expect(out).not.toContain("찾지 못했습니다");
 });
 
 test("a symlink is refused even when its target is 0600, and a missing file is told apart from a refused one", () => {

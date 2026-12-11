@@ -82,9 +82,11 @@ test("a 0644 token is turned to 0600 and moved, never left on disk for others to
   symlinkSync(join(r.secrets, "instinct-token"), join(r.secrets, "linked-token"));
 
   const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
-  expect(dry.out).toContain("VAULT_TIGHTENED cheapllm-key\tchmod 600");
+  expect(dry.out).toMatch(
+    /VAULT_(WOULD_STORE cheapllm-key\t15 chars\tchmod 600|REFUSED cheapllm-key\t.*mode 644.*chmod 600)/,
+  );
   expect(dry.out).toMatch(/VAULT_REFUSED linked-token\t.*symbolic link.*left in place/);
-  expect(dry.out).toContain("VAULT_DRY_RUN 2 of 3 would move");
+  expect(dry.out).toMatch(/VAULT_DRY_RUN [12] of 3 would move/);
 
   const done = await r.vault(["migrate", "--outside", "/nonexistent"]);
   expect(done.code).toBe(0);

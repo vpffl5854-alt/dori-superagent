@@ -2,9 +2,11 @@
  * A secrets file is checked before it is read, the same rule as `chmod 600`: a 0644 token in `~/.dori-superagent/secrets`
  * is readable by anyone who can reach the directory, and a link placed at the name is followed wherever it points. The
  * check is on the descriptor that is read, so a file swapped between the check and the read is never the one used.
- * `ops/secrets-file` is the same rule for the shell readers: group or other bits, another owner and a link are refused.
+ * `ops/secrets-file` is the same rule for the shell readers (no group or other bits, this user's own file, never a link,
+ * 0600 or 0400), but a shell reader checks by name and reads by name, so only this side is safe against a swap.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import type { BigIntStats, Stats } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, openSync, readFileSync } from "node:fs";
 
 /** A secret file that exists but fails the check: other users' bits, another owner, a link, or not a plain file. */
 export class SecretFileError extends Error {
@@ -22,22 +24,33 @@ export class SecretFileError extends Error {
  * the owner's job), so there it is only read.
  */
 export const readSecretFile = (path: string): string | undefined => {
-  let seen: ReturnType<typeof lstatSync>;
-  try {
-    seen = lstatSync(path);
-  } catch {
-    return undefined;
-  }
-  if (seen.isSymbolicLink())
-    throw new SecretFileError(`${path} is a symbolic link; replace it with a plain 0600 file (a secrets file is 600)`);
-  const posix = process.platform !== "win32";
-  const fd = openSecret(path, posix);
+  const fd = openSecret(path);
   if (fd === undefined) return undefined;
   try {
-    const st = fstatSync(fd);
-    if (!st.isFile()) throw new SecretFileError(`${path} is not a regular file (a secrets file is a plain 0600 file)`);
-    if (posix) checkOwnerAndMode(path, st.uid, st.mode);
+    const { st, loose } = checkDescriptor(path, fd);
+    if (loose) refuseLoose(path, st.mode);
     return readFileSync(fd, "utf8").trim() || undefined;
+  } finally {
+    closeSync(fd);
+  }
+};
+
+/**
+ * The same read with this user's loose mode (0644) turned to 0600 first: the chmod is `fchmod` on the descriptor that is
+ * read as a plain file this user owns, so a link is never followed and another user's file never chmodded. `repaired`
+ * says a chmod happened. With `write` false (a dry run) the file is left as it is.
+ */
+export const readSecretFileTightened = (
+  path: string,
+  write = true,
+): { readonly value: string; readonly repaired: boolean } | undefined => {
+  const fd = openSecret(path);
+  if (fd === undefined) return undefined;
+  try {
+    const { st, loose } = checkDescriptor(path, fd);
+    if (loose && !write) refuseLoose(path, st.mode);
+    if (loose) fchmodSync(fd, 0o600);
+    return { value: readFileSync(fd, "utf8"), repaired: loose };
   } finally {
     closeSync(fd);
   }
@@ -45,21 +58,30 @@ export const readSecretFile = (path: string): string | undefined => {
 
 /** The descriptor of `path` for reading, or undefined when the kernel will not open it for this user (mode 000, or a file
  * gone since the check). O_NOFOLLOW refuses a link with ELOOP whatever the lstat saw, so the descriptor is never a link's. */
-const openSecret = (path: string, posix: boolean): number | undefined => {
+const openSecret = (path: string): number | undefined => {
   try {
-    return openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | (posix ? constants.O_NONBLOCK : 0));
+    return openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | (process.platform === "win32" ? 0 : constants.O_NONBLOCK),
+    );
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ELOOP") return undefined;
     throw new SecretFileError(`${path} is a symbolic link; replace it with a plain 0600 file (a secrets file is 600)`);
   }
 };
 
-const checkOwnerAndMode = (path: string, uid: number, mode: number): void => {
+/** The descriptor's file, refused unless it is a plain file of this user; `loose` is the group/other bits still on. */
+const checkDescriptor = (path: string, fd: number): { st: BigIntStats | Stats; loose: boolean } => {
+  const st = fstatSync(fd);
+  if (!st.isFile()) throw new SecretFileError(`${path} is not a regular file (a secrets file is a plain 0600 file)`);
   const me = process.getuid?.();
-  if (me !== undefined && uid !== me)
-    throw new SecretFileError(`${path} is owned by uid ${uid}, not by this user (${me}); a secrets file is 600`);
-  if ((mode & 0o077) !== 0)
-    throw new SecretFileError(
-      `${path} is open to group or others (mode ${(mode & 0o777).toString(8)}); chmod 600 it (a secrets file is 600)`,
-    );
+  if (me !== undefined && st.uid !== me)
+    throw new SecretFileError(`${path} is owned by uid ${st.uid}, not by this user (${me}); a secrets file is 600`);
+  return { st, loose: process.platform !== "win32" && (st.mode & 0o077) !== 0 };
+};
+
+const refuseLoose = (path: string, mode: number | bigint): never => {
+  throw new SecretFileError(
+    `${path} is open to group or others (mode ${(Number(mode) & 0o777).toString(8)}); chmod 600 it (a secrets file is 600)`,
+  );
 };
