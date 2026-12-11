@@ -15,15 +15,12 @@ const bridge = readFileSync(join(import.meta.dir, "..", "ops", "host", "슈퍼�
 
 /** The case pattern the bridge applies to one log line, found rather than copied so a change here is tested there. */
 const pattern = (): string => {
-  const at = bridge.indexOf('case "$line" in');
-  const end = bridge.indexOf("esac", at);
-  // The arm is the line under the case header that starts the match; a comment line is not an arm.
+  // The arm is the one line under the case header that starts with INBOUND; a comment line starts with `#`.
   const arm = bridge
-    .slice(at, end)
     .split("\n")
-    .filter((l) => l.includes("INBOUND") && !l.trimStart().startsWith("#"))
+    .filter((l) => l.trimStart().startsWith("INBOUND\\ "))
     .at(0);
-  return (arm ?? "").split(")")[0]?.trim() ?? "";
+  return (arm ?? "").split(") ")[0]?.trim() ?? "";
 };
 
 const OWNER = "zb";
