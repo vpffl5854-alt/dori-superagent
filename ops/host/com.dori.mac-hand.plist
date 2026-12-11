@@ -5,23 +5,23 @@
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>HOME</key>
-		<string>/Users/jib</string>
+		<string>__HOME__</string>
 		<key>PATH</key>
-		<string>/Users/jib/.local/bin:/Users/jib/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<string>__HOME__/.local/bin:__HOME__/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 	</dict>
 	<key>Label</key>
 	<string>com.dori.mac-hand</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/bash</string>
-		<string>/Users/jib/.dori-superagent/bin/mac-hand</string>
+		<string>__HOME__/.dori-superagent/bin/mac-hand</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardErrorPath</key>
-	<string>/Users/jib/.dori-superagent/logs/mac-hand.err.log</string>
+	<string>__HOME__/.dori-superagent/logs/mac-hand.err.log</string>
 	<key>StandardOutPath</key>
-	<string>/Users/jib/.dori-superagent/logs/mac-hand.log</string>
+	<string>__HOME__/.dori-superagent/logs/mac-hand.log</string>
 	<key>StartInterval</key>
 	<integer>300</integer>
 </dict>

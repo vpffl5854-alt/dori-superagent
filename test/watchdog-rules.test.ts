@@ -109,7 +109,7 @@ describe("watchdog repeat rule", () => {
   });
 
   test("cd and pwd repeated are navigation, not a loop", () => {
-    const nav = Array.from({ length: 8 }, () => "$ cd /Users/jib/.dori-superagent");
+    const nav = Array.from({ length: 8 }, () => "$ cd /Users/example/.dori-superagent");
     expect(repeatedScratch(screen(...nav))).toBeUndefined();
     expect(repeatedScratch(screen(...Array.from({ length: 8 }, () => "$ pwd")))).toBeUndefined();
   });
@@ -126,7 +126,7 @@ describe("watchdog repeat rule", () => {
   test("the lane's opening prompt and the routing line are not commands the lane ran", () => {
     const prompt = Array.from(
       { length: 6 },
-      () => "Ask: Read your brief at /Users/jib/.dori-superagent/briefs/discord-chat.md and execute it.",
+      () => "Ask: Read your brief at /Users/example/.dori-superagent/briefs/discord-chat.md and execute it.",
     );
     expect(repeatedScratch(screen(...prompt))).toBeUndefined();
     const routing = Array.from(
@@ -173,7 +173,7 @@ describe("watchdog blocked rule", () => {
   const blocked = (minAgo: number, target: string): string =>
     JSON.stringify({ ts: at(minAgo), verdict: "blocked", tool: "bash", target, count: 3 });
   const laneIn = (cwd: string): Lane => lane({ cwd, key: "stuck" });
-  const CWD = "/Users/jib/.dori-superagent/worktrees/stuck";
+  const CWD = "/Users/example/.dori-superagent/worktrees/stuck";
 
   test("a blocked record parses; a broken line, another verdict or no target does not", () => {
     expect(parseBlocked(blocked(1, `${CWD}/x.ts`))).toEqual({ at: NOW - MIN, target: `${CWD}/x.ts` });
@@ -207,7 +207,7 @@ describe("watchdog blocked rule", () => {
   });
 
   test("only targets carrying this lane's cwd count; other lanes and bare commands never trip it", () => {
-    const other = "/Users/jib/.dori-superagent/worktrees/stuck-2";
+    const other = "/Users/example/.dori-superagent/worktrees/stuck-2";
     const mixed = [
       blocked(1, CWD),
       blocked(2, `${CWD}/src/a.ts`),

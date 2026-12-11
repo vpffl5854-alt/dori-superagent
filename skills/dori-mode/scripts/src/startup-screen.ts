@@ -90,7 +90,7 @@ const firstFailure = (text: string): string | null => {
 // that path is the extension's own, so it is part of the warning too (a directory named `quota-meter` is not a failure).
 // An unquoted path ends at its first script file name (`.js`, `.mjs`, `.ts`, ...) in its LAST segment, never later: a join
 // can glue a real failure right after it (`index.jsNo API key`), and a directory such as `anna.tsai/` or `node.js\\` (either
-// separator: Bun prints Windows paths with backslashes) is not the file name. It may hold spaces (`/Users/John Doe/...`), not a line break.
+// separator: Bun prints Windows paths with backslashes) is not the file name. It may hold spaces (`/Users/example user/...`), not a line break.
 const EXTENSION_WARNING =
   /Warning:\s*Failed\s*to\s*load\s*extension\s*"[^"]*":\s*(?:Failed\s*to\s*load\s*extension:\s*)?Cannot\s*find\s*module\s*'[^']*'(?:\s*(?:imported\s*)?from\s*(?:'[^']*'|"[^"]*"|[^\n'"]*?\.[cm]?[jt]sx?(?![\w.-]*[\\/])))?/g;
 // A real warning names the extension's full path, so a narrow pane wraps it and `Cannot find module` lands on a later

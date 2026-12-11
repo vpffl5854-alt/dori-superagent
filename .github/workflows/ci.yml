@@ -23,7 +23,14 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: skills/dori-mode/scripts
-      - run: bun run ci
+      # The exact-handle branch of the PII gate runs only when this is set: the shape rule catches
+      # `<name>_<digits>`, but a handle re-added without its digits is invisible to it (2026-12-10 review).
+      # The value is the owner's handle and lives in the repository secret, never in a tracked file. A fork's PR has
+      # no secret, and the gate then says so on stderr instead of passing silently.
+      - name: bun run ci (with the PII handles)
+        env:
+          DORI_PERSONAL_HANDLES: ${{ secrets.DORI_PERSONAL_HANDLES }}
+        run: bun run ci
 
   test-macos:
     runs-on: macos-latest

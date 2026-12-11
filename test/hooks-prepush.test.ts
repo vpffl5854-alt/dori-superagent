@@ -61,6 +61,10 @@ function fakeBun(list = [...BOOLEAN_FLAGS].join(" ")): string {
 
 const review = (launcher: string) => ` 4242  00:03  ${launcher} review vpffl5854-alt/dori-superagent#20`;
 const anchor = (t: string) => ` 4242  00:03  bun ./bin/dori.js ${t} o/dori-superagent#20`;
+const refused = (line: string) => {
+  const r = push(line);
+  return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
+};
 // The stub bin dirs go first and /usr/bin last, so the hook's own commands (sed, date) are the system's.
 const stubPath = (line: string) => [psStub(line), fakeBun(), shell].join(":");
 const git = (cwd: string, ...argv: string[]): string => {
@@ -104,7 +108,7 @@ const push = (line: string, extra: Record<string, string> = {}) => run(stubPath(
 const bareRun = (line: string) => run(`${psStub(line)}:${fakeBun("")}:${shell}`).exitCode;
 
 test("a review launched through any dori entry point is blocked, and each message names its PR", () => {
-  const any = [review("bun ./bin/dori.js"), review("bun /Users/jib/dori-superagent/src/cli.ts"), review("dori")];
+  const any = [review("bun ./bin/dori.js"), review("bun /Users/example/dori-superagent/src/cli.ts"), review("dori")];
   const blocked = (line: string) => {
     const r = push(line);
     return [line, r.exitCode, r.stderr.toString().includes("#20")];
@@ -129,8 +133,7 @@ test("allows a command that is not a review: merge on a PR, or a usage that --he
 });
 
 test("the subcommand is the first positional, and a flag the CLI calls boolean never swallows the review after it", async () => {
-  // The CLI runs the first positional, so a PR before a non-review subcommand is not a review (src/cli.ts). Async
-  // spawns, awaited: a synchronous spawn of the help line stalls here.
+  // The first positional is the subcommand (src/cli.ts); awaited async spawns, since a sync help spawn stalls here.
   const repo = checkout();
   const copy = hookCopy();
   const at = (t: string) =>
@@ -140,8 +143,7 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
     cwd: repo,
   });
   for (const flag of BOOLEAN_FLAGS) {
-    // `--help` prints the usage and never reviews, so only it is let through; every other boolean flag lets the review
-    // through to be blocked.
+    // `--help` prints the usage and never reviews, so only it is let through.
     const [bare, valued] = [at(`--${flag} review`), at(`--${flag}=yes review`)];
     await Promise.all([bare.exited, valued.exited]);
     expect([flag, bare.exitCode, valued.exitCode]).toEqual([flag, flag === "help" ? 0 : 1, 1]);
@@ -150,7 +152,7 @@ test("the subcommand is the first positional, and a flag the CLI calls boolean n
   expect(plain.exitCode).toBe(0);
 });
 
-test("every way a review is launched is blocked, and each message names its PR", () => {
+test("a review behind a flag or a bare subcommand is blocked, and each message names its PR", () => {
   const lines = [
     anchor("--model opus review"),
     anchor("--brief X review"),
@@ -158,18 +160,19 @@ test("every way a review is launched is blocked, and each message names its PR",
     anchor("--force review"),
     anchor("review --brief"),
     anchor("review"),
+  ];
+  for (const line of lines) expect(refused(line)).toEqual([line, 1, true]);
+});
+
+test("every other entry point to a review is blocked, and each message names its PR", () => {
+  const lines = [
     " 4242  00:03  bun run /r/src/cli.ts review o/dori-superagent#20",
     " 4242  00:03  bunx dori review o/dori-superagent#20",
     " 4242  00:03  timeout 600 dori review o/dori-superagent#20",
-    " 4242  00:03  bun /Users/jib/.bun/bin/dori review o/dori-superagent#20",
+    " 4242  00:03  bun /Users/example/.bun/bin/dori review o/dori-superagent#20",
     " 4242  00:03  bun /r/pr-9/jobs/#12/bin/dori.js review o/dori-superagent#20",
   ];
-  // One run per line: a second Push for the same fact doubled what already crowded the 5 s default.
-  const blocked = (line: string) => {
-    const r = push(line);
-    return [line, r.exitCode, r.stderr.toString().includes("o/dori-superagent#20")];
-  };
-  for (const line of lines) expect(blocked(line)).toEqual([line, 1, true]);
+  for (const line of lines) expect(refused(line)).toEqual([line, 1, true]);
 });
 
 test("the push message names the PR a review names, not the first #N on the command line", () => {

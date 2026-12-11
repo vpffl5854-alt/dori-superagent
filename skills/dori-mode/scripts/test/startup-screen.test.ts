@@ -6,7 +6,7 @@ const warning = `Warning: Failed to load extension "/x/ext/index.js": Cannot fin
 
 test("omo's extension warning and its Bun tail are not a failure, whatever the path looks like", () => {
   for (const path of [
-    "/Users/John Doe/.omo/agent/extensions/quota-meter/index.js",
+    "/Users/example user/.omo/agent/extensions/quota-meter/index.js",
     "/Users/anna.tsai/.omo/agent/extensions/quota-meter/index.js",
     "/opt/node.js/.omo/agent/extensions/quota-meter/index.js",
     "C:\\Users\\anna.tsai\\.omo\\agent\\extensions\\quota-meter\\index.js",

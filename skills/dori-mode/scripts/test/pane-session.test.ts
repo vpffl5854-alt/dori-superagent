@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import { sessionPathForPane, sessionPathForPaneWhenReady } from "../src/messenger/pane.ts";
 import { sessionLogOfPids, thisBootAtMs } from "../src/messenger/session-log.ts";
 import type { ChosenRuntimes } from "../src/run.ts";
 
-const CWD = "/Users/jib/.dori-superagent";
+const CWD = "/Users/example/.dori-superagent";
 /** root reads a mode-000 directory, so the unreadable-dir cases cannot be staged there. */
 const asRoot = process.getuid?.() === 0;
 const ROOM = "t8d";
@@ -25,7 +26,7 @@ const withState = async (run: (stateDir: string) => Promise<void> | void): Promi
   }
 };
 
-const sessionDir = (sessionsDir: string): string => join(sessionsDir, "--Users-jib-.dori-superagent--");
+const sessionDir = (sessionsDir: string): string => sessionDirFor(sessionsDir, CWD);
 
 const session = (sessionsDir: string, started: string, id: string, pid: number): string => {
   const dir = sessionDir(sessionsDir);
