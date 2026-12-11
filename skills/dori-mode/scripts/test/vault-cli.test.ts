@@ -8,9 +8,9 @@ const FAKE = "fake-value-9876";
 
 test("migrate --dry-run names what it would move and moves nothing; migrate stores, then renames to .bak-vault", async () => {
   const r = rig();
-  writeFileSync(join(r.secrets, "discord-token"), FAKE);
-  writeFileSync(join(r.secrets, "empty-key"), "  \n");
-  writeFileSync(join(r.secrets, "youtube-token.json"), '{"t":1}');
+  r.secret("discord-token", FAKE);
+  r.secret("empty-key", "  \n");
+  r.secret("youtube-token.json", '{"t":1}');
 
   const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
   expect(dry.code).toBe(0);
@@ -37,8 +37,8 @@ test("migrate --dry-run names what it would move and moves nothing; migrate stor
 
 test("a file that a script outside this repo opens stays where it is, and the script is named", async () => {
   const r = rig();
-  writeFileSync(join(r.secrets, "discord-token"), FAKE);
-  writeFileSync(join(r.secrets, "instinct-token"), `${FAKE}-2`);
+  r.secret("discord-token", FAKE);
+  r.secret("instinct-token", `${FAKE}-2`);
   mkdirSync(join(r.home, "bin"), { recursive: true });
   writeFileSync(join(r.home, "bin", "discord-verify-once"), "cat $HOME/.dori-superagent/secrets/discord-token\n");
 
@@ -56,7 +56,7 @@ test("a file that a script outside this repo opens stays where it is, and the sc
 
 test("after a migrate the keychain answers for get and list, and the .bak-vault is never read as a secret", async () => {
   const r = rig();
-  writeFileSync(join(r.secrets, "instinct-token"), FAKE);
+  r.secret("instinct-token", FAKE);
   expect((await r.vault(["migrate", "--outside", "/nonexistent"])).code).toBe(0);
 
   const got = await r.vault(["get", "instinct-token"]);
@@ -90,8 +90,8 @@ test("set writes the keychain and get reads it back; a name that could reach a c
 
 test("a file locked to mode 000 is named and left alone; the rest of the migrate goes on", async () => {
   const r = rig();
-  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
-  writeFileSync(join(r.secrets, "instinct-token"), `${FAKE}-locked`);
+  r.secret("cheapllm-key", FAKE);
+  r.secret("instinct-token", `${FAKE}-locked`);
   chmodSync(join(r.secrets, "instinct-token"), 0o000);
 
   const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
@@ -109,7 +109,7 @@ test("a file locked to mode 000 is named and left alone; the rest of the migrate
 
 test("a value the keychain does not read back as stored leaves the file where it is", async () => {
   const r = rig();
-  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
+  r.secret("cheapllm-key", FAKE);
   const done = await r.vault(["migrate", "--outside", "/nonexistent"], ["FAKE_SYS_DROP=1"]);
   expect(done.code).toBe(1);
   expect(done.err).toContain("dori-cheapllm-key did not read back as stored");
@@ -120,7 +120,7 @@ test("a value the keychain does not read back as stored leaves the file where it
 
 test("migrate refuses a secrets directory that is not the vault's own", async () => {
   const r = rig();
-  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
+  r.secret("cheapllm-key", FAKE);
   const done = await r.vault(["migrate"], [`DORI_VAULT_DIR=${join(r.home, "elsewhere")}`]);
   expect(done.code).toBe(1);
   expect(done.err).toContain("is not the vault's directory");
@@ -130,8 +130,8 @@ test("migrate refuses a secrets directory that is not the vault's own", async ()
 
 test("a value already in the keychain is only renamed; a different one is never overwritten", async () => {
   const r = rig();
-  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
-  writeFileSync(join(r.secrets, "browser-hand.token"), `${FAKE}-old`);
+  r.secret("cheapllm-key", FAKE);
+  r.secret("browser-hand.token", `${FAKE}-old`);
   r.put("dori-cheapllm-key", FAKE);
   r.put("dori-browser-hand.token", `${FAKE}-new`);
 
@@ -153,7 +153,7 @@ test("a value already in the keychain is only renamed; a different one is never 
 
 test("a store security refuses fails the command and leaves the file in place", async () => {
   const r = rig();
-  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
+  r.secret("cheapllm-key", FAKE);
   const set = await r.vault(["set", "cheapllm-key", "--value", FAKE], ["FAKE_SYS_FAIL=1"]);
   expect(set.code).not.toBe(0);
   expect(set.err).toContain("security could not store dori-cheapllm-key");
@@ -167,7 +167,7 @@ test("a store security refuses fails the command and leaves the file in place", 
 test("migrate moves a 2 KB key whole through security -i's stdin; nothing reaches a command line", async () => {
   const r = rig();
   const key = JSON.stringify({ kty: "RSA", d: "M".repeat(1990), q: 'a "b" \\c' });
-  writeFileSync(join(r.secrets, "mac-password.key"), key);
+  r.secret("mac-password.key", key);
   const done = await r.vault(["migrate", "--outside", "/nonexistent"]);
   expect(done.code).toBe(0);
   expect(done.out).toContain("VAULT_MIGRATED 1 of 1");
