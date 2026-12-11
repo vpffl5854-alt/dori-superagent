@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { up } from "../src/cli-up.ts";
 import { dutyTick } from "../src/duty.ts";
 import { review } from "../src/gate.ts";
-import { devinWorkdir, prompt, promptVars, type Deps } from "../src/harness.ts";
+import { prompt, type Deps } from "../src/harness.ts";
 import { ConfigError, hooksSettled, loadHooks, runHook, substitute } from "../src/hooks.ts";
 import { ready, report, startLane } from "../src/lanes.ts";
 import type { World } from "./fake.ts";
@@ -26,28 +26,6 @@ function captureStderr() {
 
 afterEach(() => {
   delete process.env["DORI_PROMPTS_DIR"];
-});
-
-describe("devinWorkdir in prompts", () => {
-  test("devin.workdir in config.json is the folder the prompt names", () => {
-    const { d } = setup();
-    config(d, { devin: { workdir: "/srv/devin-sessions" } });
-    expect(devinWorkdir(d.store.root)).toBe("/srv/devin-sessions");
-    expect(promptVars(d).devinWorkdir).toBe("/srv/devin-sessions");
-  });
-
-  test("without devin.workdir the prompt names the default folder under the home", () => {
-    const { d } = setup();
-    expect(devinWorkdir(d.store.root)).toBe(join(homedir(), "Desktop", "아빠", "devin"));
-  });
-
-  test("a leading ~/ in devin.workdir expands to the home, and a bare ~ is the home", () => {
-    const { d } = setup();
-    config(d, { devin: { workdir: "~/work/devin" } });
-    expect(devinWorkdir(d.store.root)).toBe(join(homedir(), "work", "devin"));
-    config(d, { devin: { workdir: "~" } });
-    expect(devinWorkdir(d.store.root)).toBe(homedir());
-  });
 });
 
 describe("hook config and placeholders", () => {

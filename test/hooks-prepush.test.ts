@@ -124,7 +124,6 @@ test("allows a push when nothing is reviewing, prose that only says review, and 
   const quoted = " 4242  00:03  git commit -m fix-review-of-src/cli.ts-in-vpffl5854-alt/dori-superagent#20";
   expect([quoted, push(quoted).exitCode]).toEqual([quoted, 0]);
 });
-
 test("allows a command that is not a review: merge on a PR, or a usage that --help stops first", () => {
   // `dori review o/r#1 --help` prints the usage and returns before any review starts (src/cli.ts), PR named or not.
   const lines = ["  101  00:01  dori review --help", " 4242  00:03  bun ./bin/dori.js --help review o/r#20"];
