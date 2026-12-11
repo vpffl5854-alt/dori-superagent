@@ -83,7 +83,7 @@
   };
   const el = (ref) => {
     const e = refs.get(ref);
-    if (!e || !e.isConnected) throw new Error(`no element ${ref}; take a new snapshot`);
+    if (!e?.isConnected) throw new Error(`no element ${ref}; take a new snapshot`);
     return e;
   };
   const type = (ref, text, submit) => {
@@ -92,12 +92,12 @@
     e.focus();
     const proto = e.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const set = Object.getOwnPropertyDescriptor(proto, "value");
-    if (set && set.set && (e.tagName === "INPUT" || e.tagName === "TEXTAREA")) set.set.call(e, text);
+    if (set?.set && (e.tagName === "INPUT" || e.tagName === "TEXTAREA")) set.set.call(e, text);
     else e.textContent = text;
     e.dispatchEvent(new Event("input", { bubbles: true }));
     e.dispatchEvent(new Event("change", { bubbles: true }));
     if (submit) {
-      if (e.form && e.form.requestSubmit) e.form.requestSubmit();
+      if (e.form?.requestSubmit) e.form.requestSubmit();
       else e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
     }
     return { typed: true };
@@ -105,7 +105,8 @@
   // An error goes back as { pageError } rather than a throw: Safari loses a thrown error on the way back (2026-12-04).
   const handle = async (m) => {
     if (m.op === "snapshot") return snapshot();
-    if (m.op === "text") return { url: location.href, text: (document.body?.innerText || "").slice(0, m.max || 8000) };
+    if (m.op === "text")
+      return { url: location.href, text: (document.body?.textContent || "").slice(0, m.max || 8000) };
     if (m.op === "click") {
       const e = el(m.ref);
       e.scrollIntoView({ block: "center" });
@@ -135,7 +136,7 @@
     }
     throw new Error(`unknown op ${m.op}`);
   };
-  const listen = (m) => handle(m).catch((e) => ({ pageError: String((e && e.message) || e) }));
+  const listen = (m) => handle(m).catch((e) => ({ pageError: String(e?.message || e) }));
   // A page keeps the listener of an older copy after a rebuild, and that one no longer answers: the newest copy's
   // listener replaces it instead of the page script returning early (2026-12-04).
   const previous = window.__doriHand;
