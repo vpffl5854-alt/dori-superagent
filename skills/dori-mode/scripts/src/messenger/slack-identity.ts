@@ -37,11 +37,13 @@ export const fromOtherSlackIdentity = (m: MessageIdentity, self: SlackIdentity):
  * posts before the owner compare, so an owner set to it receives nothing. That is the bot filter's contract, not this
  * check's; the docs say so out loud.
  *
- * The digit in `slackObjectIdShape` decides the *new* refusals only: it keeps an uppercased word (`OWNER`) on the older
- * warn-and-run path instead of a startup refusal it does not deserve.
+ * The all-caps shape keeps lowercase or mixed input on the malformed path; among those, the never-sender prefix set
+ * decides the refusal — digits or not, but only once the token is long enough to be an id rather than a placeholder
+ * word (`TODO`, `OWNER` stay on the warn path; `TFORUMID`-length tokens refuse, 2026-12-12 followup).
  */
 const ownerIdShape = /^[UW][A-Z0-9]+$/;
-const slackObjectIdShape = /^[A-Z][A-Z0-9]*\d[A-Z0-9]*$/;
+const slackObjectIdShape = /^[A-Z][A-Z0-9]*$/;
+const PREFIXED_ID_MIN_LEN = 8;
 const neverSenderPrefixes: ReadonlySet<string> = new Set(["A", "B", "C", "D", "E", "G", "S", "T"]);
 
 /** Slack's own bot account. Its id matches the owner shape, but every post it writes carries `bot_id` and is dropped before
@@ -90,7 +92,7 @@ export const ownerFrom = (raw: string | undefined): OwnerGate => {
   if (ownerIdShape.test(id) && KNOWN_BOT_ACCOUNT_IDS.has(id.toUpperCase())) {
     // Accepted as an id, but it can never receive: say so instead of starting a receiver that answers nobody.
     console.log(
-      `WARN DORI_SLACK_OWNER_ID names a bot account (${id}): its posts are filtered before the owner comparison, so it receives nothing — use your own ${OWNER_ID_HINT}`.slice(
+      `WARN DORI_SLACK_OWNER_ID names a bot account: its posts are filtered before the owner comparison, so it receives nothing — use your own ${OWNER_ID_HINT}`.slice(
         0,
         300,
       ),
@@ -99,7 +101,13 @@ export const ownerFrom = (raw: string | undefined): OwnerGate => {
   }
   if (ownerIdShape.test(id)) return { kind: "owner", ownerId: id };
   // A Slack object id under a prefix that never reaches the owner compare from a person: the caller refuses to start.
-  if (slackObjectIdShape.test(id) && neverSenderPrefixes.has(prefix)) return { kind: "not-user-id", prefix };
+  // Digit-less tokens refuse too once they are id-length; shorter all-caps words remain placeholders on the warn path.
+  if (
+    slackObjectIdShape.test(id) &&
+    neverSenderPrefixes.has(prefix) &&
+    (/\d/.test(id) || id.length >= PREFIXED_ID_MIN_LEN)
+  )
+    return { kind: "not-user-id", prefix };
   // Everything left takes the older fail-closed path; the warning is chosen here so callers need no copy of it.
   const why = id === "" ? "unset" : "malformed";
   console.log(

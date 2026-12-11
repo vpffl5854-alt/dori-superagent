@@ -141,6 +141,25 @@ test("every refused prefix is refused by the parser", () => {
   }
 });
 
+test("a refused-prefix id without a digit is still not a member id once it is id-length", () => {
+  // TFORUMID and friends have no digit but are just as non-member as T0123ABC: the prefix set decides (#27 LOW 3).
+  for (const [raw, prefix] of [
+    ["TFORUMID", "T"],
+    ["BOTTOKEN", "B"],
+    ["CHANNELO", "C"],
+  ] as const) {
+    const { result, said } = capture(raw);
+    expect({ raw, result }).toEqual({ raw, result: { kind: "not-user-id", prefix } });
+    expect(said).toEqual([]);
+  }
+  // Short all-caps words under the same prefixes are placeholders, not ids: they keep the warn path.
+  for (const raw of ["TFOR", "TODO", "OWNER"]) {
+    const { result, said } = capture(raw);
+    expect(result).toEqual({ kind: "refuse", why: "malformed" });
+    expect(said).toHaveLength(1);
+  }
+});
+
 test("an uppercased word given a digit is still not a Slack object id of a refused prefix", () => {
   const { result, said } = capture("OWNER1");
   expect(result).toEqual({ kind: "refuse", why: "malformed" });
