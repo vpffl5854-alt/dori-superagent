@@ -112,7 +112,11 @@ test("DORI_CONFIG wins over every other config", () => {
 });
 
 test("the skill's default ~/.dori/config.json is read when no DORI_* is set", () => {
-  const r = run({ configs: { "~/.dori/config.json": "default-owner" }, env: noDorim });
+  // A host config with its own owner beside it: reading the host home first would show superagent-owner here.
+  const r = run({
+    configs: { "~/.dori/config.json": "default-owner", "~/.dori-superagent/config.json": "superagent-owner" },
+    env: noDorim,
+  });
   expect(r.out).toContain("upload default-owner");
 });
 
@@ -151,6 +155,19 @@ test("with DORI_HOME and no owner in the DORI_* config, the job's own home confi
     env: { DORI_CONFIG: undefined, DORI_HOME: home },
   });
   expect(r.out).toContain("upload home-owner");
+});
+
+test("DORI_HOME alone is read from $DORI_HOME/config.json before the host ~/.dori-superagent config", () => {
+  const home = mkdtempSync(join(tmpdir(), "cost-monthly-dh-alone-"));
+  const store = mkdtempSync(join(tmpdir(), "cost-monthly-dh-alone-store-"));
+  roots.push(home, store);
+  writeFileSync(join(store, "config.json"), JSON.stringify({ dorichat: { ownerId: "dori-home-owner" } }));
+  const r = run({
+    configs: { "~/.dori-superagent/config.json": "superagent-owner" },
+    env: { DORI_CONFIG: undefined, DORI_HOME: store },
+  });
+  expect(r.out).toContain("upload dori-home-owner");
+  expect(r.out).not.toContain("superagent-owner");
 });
 
 test("DORI_TELEGRAM_CHAT_ID still wins over any config", () => {
