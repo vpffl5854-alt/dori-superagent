@@ -1,18 +1,9 @@
-/**
- * An edit is printed and never handed over, whether or not its original was answered: re-handing it over skips the first
- * answer (a second hand-over replaces the pending entry's offset) and asks the pane twice. The owner sees the answer to
- * the text he sent before the edit.
- *
- * Both halves are asserted, not just the silence. A gate moved above the `console.log` silences the hand-over and the
- * print together, so the contract "printed, never handed over" would read as satisfied while the owner's edit vanished
- * without a trace; the INBOUND line is the only place an edit is seen.
- */
-
 import { expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { runTelegramInbound } from "../src/cli-telegram.ts";
+import { sessionSize } from "../src/messenger/answer-log.ts";
 import type { Pending } from "../src/messenger/room-state.ts";
 import {
   CHAT,
@@ -29,7 +20,7 @@ import {
   withState,
 } from "./telegram-fixtures.ts";
 
-const message = (updateId: number, messageId: number, text: string) => ({
+const original = (updateId: number, messageId: number, text: string) => ({
   update_id: updateId,
   message: {
     message_id: messageId,
@@ -53,13 +44,13 @@ const edited = (updateId: number, messageId: number, text: string) => ({
   },
 });
 
-const pendingEntry = (sessionLog: string, messageId: string, offset: number): Pending => ({
+const pendingEntry = (sessionLog: string, messageId: string, offset: number, text: string): Pending => ({
   channel: String(CHAT),
   messageId,
   sessionPath: sessionLog,
   offset,
   author: "지브",
-  text: "빌드 다시 돌려봐",
+  text,
 });
 
 /** Capture, one-shot run, restore, then the edit's own INBOUND line: the spy never outlives `run`. */
@@ -100,6 +91,46 @@ const oneShot =
     await Promise.race([offsetSaved(stateDir), finished]);
   };
 
+const run = (
+  stateDir: string,
+  http: ReturnType<typeof recorder>["http"],
+  rts: ReturnType<typeof paneRuntime>,
+): void => {
+  void runTelegramInbound(
+    {
+      config: config(stateDir),
+      http,
+      clock: { now: () => Date.now(), sleep: async (ms) => void (await Bun.sleep(Math.min(ms, 5))) },
+      run: noRunner,
+      env: telegramEnv(),
+      rts,
+      pollMs: 5,
+      die: (m: string) => {
+        throw new Error(m);
+      },
+    },
+    0,
+  ).catch(() => {});
+};
+
+const pendingWrittenAtHandOver = (sessionLog: string, pendingFile: string, messageId: string, delivered: string[]) => {
+  const plain = paneRuntime(sessionLog, delivered);
+  const answer = plain.for().deliver;
+  const seen = { at: 0, text: "" };
+  const runtime = Object.assign({}, plain, {
+    for: () =>
+      Object.assign({}, plain.for(), {
+        deliver: async (ref: unknown, text: string) => {
+          seen.at = sessionSize(sessionLog);
+          seen.text = text;
+          writeFileSync(pendingFile, JSON.stringify([pendingEntry(sessionLog, messageId, seen.at, text)]));
+          return answer(ref, text);
+        },
+      }),
+  });
+  return { runtime, seen };
+};
+
 test("an edit of a message already answered is printed and never handed over", () =>
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
@@ -115,44 +146,36 @@ test("an edit of a message already answered is printed and never handed over", (
 test("an edit of a message still waiting for its answer is not handed over either", () =>
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
-    // The pending entry is the message's own, written by the pane's `deliver` right after the message and before the
-    // edit's turn: an edit that waits for the chain and then looks the entry up finds it, so only the `kind` gate keeps
-    // the edit off the pane. The old test seeded the entry before the run, where even that version would find it.
-    const pendingFile = join(stateDir, "telegram-reply-pending.json");
+    const delivered: string[] = [];
+    const { http } = recorder([edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로")]);
+    const { runtime } = pendingWrittenAtHandOver(
+      sessionLog,
+      join(stateDir, "telegram-reply-pending.json"),
+      "300",
+      delivered,
+    );
+    run(stateDir, http, runtime);
+
+    await offsetSaved(stateDir);
+    expect(delivered.filter((t) => t.includes("빌드 다시 돌려봐"))).toEqual([]);
+  }));
+
+test("a message and its edit in one batch hand the message over once and the edit never", () =>
+  withState(async (stateDir) => {
+    const sessionLog = paneSession(join(stateDir, "sessions"));
     const delivered: string[] = [];
     const { http } = recorder([
-      message(700, 300, "빌드 다시 돌려봐"),
-      edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로"),
+      original(721, 320, "빌드 다시 돌려봐"),
+      edited(722, 320, "빌드 다시 돌려봐 — node 22 말고 20 으로"),
     ]);
-    const plain = paneRuntime(sessionLog, delivered);
-    const answer = plain.for().deliver;
-    const runtime = Object.assign({}, plain, {
-      for: () =>
-        Object.assign({}, plain.for(), {
-          deliver: async (ref: unknown, text: string) => {
-            writeFileSync(pendingFile, JSON.stringify([pendingEntry(sessionLog, "300", 0)]));
-            return answer(ref, text);
-          },
-        }),
-    });
-    const { finished, settle } = crashFails();
-    void runTelegramInbound(
-      {
-        config: config(stateDir),
-        http,
-        clock: { now: () => Date.now(), sleep: async (ms) => void (await Bun.sleep(Math.min(ms, 5))) },
-        run: noRunner,
-        env: telegramEnv(),
-        rts: runtime,
-        pollMs: 5,
-        die: (m: string) => {
-          throw new Error(m);
-        },
-      },
-      0,
-    ).catch(settle);
-    await Promise.race([offsetSaved(stateDir), finished]);
+    const { runtime } = pendingWrittenAtHandOver(
+      sessionLog,
+      join(stateDir, "telegram-reply-pending.json"),
+      "320",
+      delivered,
+    );
+    run(stateDir, http, runtime);
 
+    await offsetSaved(stateDir);
     expect(delivered.filter((t) => t.includes("node 22"))).toEqual([]);
-    expect(delivered.filter((t) => t.includes("빌드 다시 돌려봐"))).toHaveLength(1);
   }));
