@@ -14,6 +14,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TARGET="$HOME/Library/LaunchAgents"
 MODE="render"
+DIR_GIVEN=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -21,6 +22,7 @@ while [ $# -gt 0 ]; do
     --dir)
       [ $# -ge 2 ] || { echo "install-host: --dir needs a folder" >&2; exit 2; }
       TARGET="$2"
+      DIR_GIVEN=1
       shift
       ;;
     -h | --help)
@@ -76,7 +78,7 @@ has_tokens() { grep -q -e "__HOME__" -e "__STORE__" "$1"; }
 # The renderer is required; without it a template's tokens would be copied through and read as an empty file later.
 command -v sed >/dev/null 2>&1 || { echo "install-host: sed is required to render the templates" >&2; exit 1; }
 
-if [ "$MODE" = "render" ]; then
+if [ "$MODE" = "render" ] && [ "$DIR_GIVEN" = "0" ]; then
 # The bridge will not pass a single message on without `discordOwner` (its OWNER gate exits 1), and nothing else in the
 # product writes that key, so a fresh host would lose the lead hand-off the literal owner name used to give. This step
 # has the owner's name at hand: SUPERDORI_OWNER or discordOwner from the environment is written once into the store

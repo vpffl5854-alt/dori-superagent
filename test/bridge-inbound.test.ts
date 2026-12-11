@@ -73,20 +73,22 @@ const env = (b: Box, extra: Record<string, string> = {}, owner: string | null = 
 const delivered = (b: Box): string[] =>
   existsSync(b.calls) ? readFileSync(b.calls, "utf8").trim().split("\n").filter(Boolean) : [];
 
-/** Resolves once the stub has recorded `count` deliveries; the file watcher is the event, the timeout only bounds a failure. */
-const untilDelivered = (b: Box, count: number, ms = 10000): Promise<string[]> =>
+/** Resolves once the stub has recorded `count` deliveries and, when given, the bridge log has `logged`; file watchers are the event, the timeout only bounds a failure. */
+const untilDelivered = (b: Box, count: number, logged?: string, ms = 10000): Promise<string[]> =>
   new Promise((resolve, reject) => {
+    const logFile = join(b.root, "logs", "superagent-bridge.log");
     const check = (): void => {
       const calls = delivered(b);
-      if (calls.length >= count) {
+      const logOk = logged === undefined || (existsSync(logFile) && readFileSync(logFile, "utf8").includes(logged));
+      if (calls.length >= count && logOk) {
         clearTimeout(timer);
-        watcher.close();
+        for (const w of watchers) w.close();
         resolve(calls);
       }
     };
-    const watcher = watch(b.root, check);
+    const watchers = [watch(b.root, check), watch(join(b.root, "logs"), check)];
     const timer = setTimeout(() => {
-      watcher.close();
+      for (const w of watchers) w.close();
       reject(new Error(`expected ${count} deliveries, saw ${delivered(b).length}`));
     }, ms);
     check();
@@ -98,6 +100,7 @@ const runBridge = async (
   lines: string[],
   count: number,
   extra: Record<string, string> = {},
+  logged?: string,
 ): Promise<string[]> => {
   const child = Bun.spawn(["/bin/bash", script], {
     cwd: b.home,
@@ -107,7 +110,7 @@ const runBridge = async (
   });
   writeFileSync(b.log, lines.map((l) => `${l}\n`).join(""));
   try {
-    return await untilDelivered(b, count);
+    return await untilDelivered(b, count, logged);
   } finally {
     child.kill();
     await child.exited;
@@ -193,7 +196,7 @@ describe("the bridge delivers what the receiver logs", () => {
         authorIsBot: false,
         text: "리드 이거 봐",
       });
-      const calls = await runBridge(b, [real], 1);
+      const calls = await runBridge(b, [real], 1, {}, "1580724581117989055 DELIVERED");
       expect(calls).toEqual([`${real}|${realpathSync(join(b.home, ".dori-superagent"))}`]);
       const log = readFileSync(join(b.root, "logs", "superagent-bridge.log"), "utf8");
       expect(log).toContain("1580724581117989055 DELIVERED");

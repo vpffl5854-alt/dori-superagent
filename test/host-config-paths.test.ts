@@ -96,7 +96,7 @@ describe("a provisioned host can hand the lead its messages", () => {
         Object.entries(Bun.env).filter(([k]) => !k.startsWith("DORI_") && k !== "SUPERDORI_OWNER"),
       );
       const install = (owner?: string) =>
-        Bun.spawnSync(["/bin/bash", join(host, "install-host"), "--dir", out], {
+        Bun.spawnSync(["/bin/bash", join(host, "install-host")], {
           env: { ...base, HOME: home, ...(owner === undefined ? {} : { SUPERDORI_OWNER: owner }) },
         });
       expect(install("zb").exitCode).toBe(0);
