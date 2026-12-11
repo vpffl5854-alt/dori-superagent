@@ -1,8 +1,9 @@
 /**
  * The bridge's inbound filter, run as the shell runs it: a log line from the receiver has to reach the lead, and
- * everything else has to stay out. The receiver writes `[ts] INBOUND <id> [수신 | <name>] "<json>" 리드 ...`, so the
- * timestamp prefix must be part of the match - anchoring on `INBOUND` at position zero dropped every owner message
- * (2026-12-10 review).
+ * everything else has to stay out. The receiver writes `INBOUND discord <source> <channel> <guild> <id> [수신 | <name>]
+ * "<json>" route=...` with no timestamp in front (cli-messenger.ts appends `formatInbound(i) + routeTag(...)`), so the
+ * arm has to match at column zero; a fixture with a hand-added `[ts] ` there kept the arm green while it matched no
+ * real line and the lead received nothing (2026-12-11 review).
  */
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,12 +27,11 @@ const pattern = (): string => {
 };
 
 const OWNER = "zb";
-/** The exact shape the receiver logs, with the timestamp the matcher has to step over. */
-// The shape the receiver writes (discord-message.ts formatInbound): INBOUND discord <source> <channel> <guild> <id>
-// [수신 | author] "<json>" ... - there is no space between the id and the tag, so a fixture with one proves nothing
-// (2026-12-10 review).
+/** The exact shape the receiver logs: formatInbound at column zero, then the router tag. */
+// INBOUND discord <source> <channel> <guild> <id> [수신 | author] "<json>" route=... - no timestamp, no space between
+// the id and the tag, and the body text also sits unquoted after the tag (2026-12-10 review).
 const line = (who: string, text: string): string =>
-  `[2026-12-10T21:03:11Z] INBOUND discord guild-1 channel-1 guild [수신 | ${who}] ${JSON.stringify(text)} 반응=없음 ${text}`;
+  `INBOUND discord guild-1 channel-1 guild 123 [수신 | ${who}] ${JSON.stringify(text)} route=lead ${text}`;
 
 const matches = (l: string): boolean => {
   const p = pattern();
@@ -45,8 +45,15 @@ describe("bridge inbound filter", () => {
   test("the arm matches a line the receiver itself formats", () => {
     // Built by formatInbound, not by hand: a hand-made line is exactly how this fixture came to disagree with the
     // receiver in the first place (2026-12-10 review).
-    // formatInbound returns the line itself; the log puts a timestamp in front of it, which is what the arm steps over.
-    const real = `[2026-12-10T21:03:11Z] ${formatInbound({ source: "guild-1", channel: "channel-1", guild: "g", messageId: "123", author: OWNER, text: "리드 이거 봐" })}`;
+    // formatInbound returns the line as the log holds it; nothing is put in front of it.
+    const real = formatInbound({
+      source: "guild-1",
+      channel: "channel-1",
+      guild: "g",
+      messageId: "123",
+      author: OWNER,
+      text: "리드 이거 봐",
+    });
     expect(matches(real)).toBe(true);
     expect(matches(real.replace("리드", "잡담"))).toBe(false);
   });
@@ -55,7 +62,7 @@ describe("bridge inbound filter", () => {
     const text = bridge.slice(bridge.indexOf('if [ -z "$OWNER" ]'), bridge.indexOf("mkdir -p"));
     expect(text).toContain("exit 1");
   });
-  test("a timestamped owner line asking the lead reaches the lead", () => {
+  test("an owner line asking the lead reaches the lead", () => {
     expect(matches(line(OWNER, "리드 이거 봐"))).toBe(true);
   });
 
@@ -95,5 +102,17 @@ describe("bridge inbound filter", () => {
     expect(matches(line("bot", "리드 이거 봐"))).toBe(false);
     expect(matches(line("someone2", "리드 이거 봐"))).toBe(false);
     expect(matches(line(OWNER, "그냥 잡담"))).toBe(false);
+  });
+
+  test("the message id is read from the word the receiver writes it in", () => {
+    // send_line read the id with awk `{print $6}`, which was the channel for a line with no timestamp, and then
+    // with `{print $7}`, which on this Mac's Korean locale was the wide [수신 tag: awk splits on the locale's
+    // notion of space, so the bridge now splits the line itself (2026-12-11 review).
+    const fn = bridge.slice(
+      bridge.indexOf("send_line() {"),
+      bridge.indexOf("\n}\n", bridge.indexOf("send_line() {")) + 1,
+    );
+    const idLine = fn.split("\n").find((l) => l.includes("words[")) ?? "";
+    expect(idLine).toContain('id="${words[4]}"');
   });
 });
