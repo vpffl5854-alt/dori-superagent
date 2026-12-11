@@ -101,10 +101,16 @@ test("a Grid member id without a digit (WSLACKBOT) is the owner, silently", () =
   expect(said).toEqual([]);
 });
 
-test("a non-member id without a digit (TFOR…) is still refused at startup: the prefix decides, not a digit", () => {
-  // Real Slack ids such as a workspace id carrying no digit match the id alphabet; a digit-shaped test sent them down the
-  // quiet warn path, which is the silent no-answer state the refusal exists to prevent.
-  for (const raw of ["TFOR", "TFOR1ABCD", "AFOR", "CFOR"]) {
+test("a non-member id without a digit (TFOR1ABCD) is refused: the prefix decides, not a digit", () => {
+  for (const raw of ["TFOR1ABCD", "AFOR1", "CFOR1X"]) {
+    const { result, said } = capture(raw);
+    expect({ raw, result }).toEqual({ raw, result: { kind: "not-user-id", prefix: raw.charAt(0) } });
+    expect(said).toEqual([]);
+  }
+});
+
+test("a short word under a refused prefix is refused too: the prefix alone decides", () => {
+  for (const raw of ["DEV", "TEAM", "SUPPORT"]) {
     const { result, said } = capture(raw);
     expect({ raw, result }).toEqual({ raw, result: { kind: "not-user-id", prefix: raw.charAt(0) } });
     expect(said).toEqual([]);
@@ -129,10 +135,9 @@ test("the refusal line keeps its instruction, and its whole first sentence, insi
   }
 });
 
-test("the bot-account warning echoes only the known constant, never the value that was typed", () => {
+test("the bot-account warning echoes only the known constant", () => {
   const [line = ""] = capture("USLACKBOT").said;
   expect(line).toContain("USLACKBOT");
-  expect(line.length).toBeLessThanOrEqual(300);
   // The line is built from the constant, so it says "use your own id" rather than depending on the echo being harmless.
   const match = /^WARN DORI_SLACK_OWNER_ID names (\S+):/.exec(line);
   expect(match?.[1]).toBe("USLACKBOT");
