@@ -55,6 +55,8 @@ export const guardUnchanged = (r: Reply, action: string): boolean =>
 
 export const SETTLE_MS = 1_200;
 
+const LADDER = (a: readonly string[]): string[] => AX_ACTIONS.filter((x) => a.includes(x));
+
 export const textSnapshot = async (e: Engine, windowId: string): Promise<string> =>
   ((await e.call("ax.snapshot", { target: windowId, opts: { all: true, maxNodes: 3000 } })).result as { text?: string })
     ?.text ?? "";
@@ -64,42 +66,13 @@ export const nodeOf = async (e: Engine, ref: string): Promise<Node | undefined> 
   return r.error ? undefined : (r.result as Node | undefined);
 };
 
-export const childrenOf = async (e: Engine, ref: string): Promise<Node[]> => {
-  const r = await e.call("ax.children", { ref });
-  return r.error || !Array.isArray(r.result) ? [] : (r.result as Node[]);
-};
-
-/** The control's words: its own title, value or description, or the first named child's (Finder names a row in its cell). */
-export const nameIn = async (e: Engine, node: Node, depth = 0): Promise<string | undefined> => {
-  const own = [node.title, node.value, node.description].map((s) => (s ?? "").trim()).find(Boolean);
-  if (own) return own;
-  if (depth > 2) return undefined;
-  for (const child of await childrenOf(e, node.ref)) {
-    const named = await nameIn(e, child, depth + 1);
-    if (named) return named;
-  }
-  return undefined;
-};
-
-const LADDER = (a: readonly string[]): string[] => AX_ACTIONS.filter((x) => a.includes(x));
-
 /** Whether a node's role is an input: a Return (AXConfirm) there would send what the field holds. */
-export const INPUT_ROLE =
-  /^(textfield|textarea|searchfield|combobox|text ?area|secure ?text ?field|axtextfield|axtextarea|axsearchfield|axcombobox)$/i;
+export const INPUT_ROLE = /^(?:ax)?(?:text ?field|text ?area|search ?field|combo ?box|secure ?text ?field)$/i;
 
 /** The steps 맥손 may try on a control: what it advertises, in the ladder's order, without AXPick. */
 export const pressable = (node: Node): string[] => LADDER(node.actions ?? []);
 
 /** Whether a ref is an input: its node's role, else the snapshot, else one role query. */
-export const seenInput = async (e: Engine, windowId: string, ref: string, node?: Node): Promise<boolean> => {
-  if (node && INPUT_ROLE.test(node.role)) return true;
-  const read = async (): Promise<string> => textSnapshot(e, windowId);
-  const byRole = await roles(e, windowId);
-  if (byRole) return byRole.includes(ref);
-  return new RegExp(`^\\s*- (?:textfield|textarea|searchfield|combobox)\\b[^\\n]*\\[ref=${ref}\\]`, "m").test(
-    await read(),
-  );
-};
 
 /** The input refs in one role query round, or undefined when the engine answers none of them. */
 const roles = async (e: Engine, windowId: string): Promise<string[] | undefined> => {
@@ -118,7 +91,12 @@ const refOf = async (e: Engine, windowId: string, ref: string, name?: string): P
   return found.length === 1 ? found[0] : undefined;
 };
 
-/** The words under a ref in a reading: the ref's own name, or the first named child (a Finder row names itself in a cell). */
+/**
+ * The words under a ref in a reading: the ref's own name, or the first named child (a Finder row names itself in a cell).
+ * The same reading gives back the ref that owns a name: the control itself, or the row of a named cell (whose own cell
+ * is what takes AXOpen). For a name both forms count: the title form `- button "X" [ref=e1]` and the value form
+ * `- cell [ref=e2]: "X"`.
+ */
 export const childNameIn = (snapshot: string, ref: string): string | undefined => {
   const lines = snapshot.split("\n");
   const at = lines.findIndex((l) => l.includes("[ref=" + ref + "]"));
@@ -126,19 +104,37 @@ export const childNameIn = (snapshot: string, ref: string): string | undefined =
   const indent = (/^\s*/.exec(lines[at] ?? "")?.[0] ?? "").length;
   for (const line of lines.slice(at + 1)) {
     if ((/^\s*/.exec(line)?.[0] ?? "").length <= indent) break;
-    const m = /- \w+ (?:"[^"]*" )?(?:\[[^\]]*\])?: "([^"]+)"/.exec(line.replace(/^\s*- /, "- "));
     const named = /^\s*- [a-z]+ "([^"]+)" \[ref=e\d+\]/.exec(line);
     if (named?.[1]) return named[1];
-    if (m?.[1]) return m[1];
+    const value = /^\s*- [a-z]+ [^\n]*?: "([^"]+)"/.exec(line);
+    if (value?.[1]) return value[1];
   }
   return undefined;
 };
 
-/** Every ref a reading gives the name to (a press by name needs exactly one). */
+/** Every ref a reading names: the title form, and the row that owns a cell in the value form. */
 export const refsNamed = (snapshot: string, name: string): string[] => {
   const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp('^\\s*- [a-z]+ "' + n + '" \\[ref=(e\\d+)\\]', "gm");
-  return [...snapshot.matchAll(re)].map((m) => m[1] ?? "");
+  const lines = snapshot.split("\n");
+  const out: string[] = [];
+  const title = new RegExp('^\\s*- [a-z]+ "' + n + '" \\[ref=(e\\d+)\\]');
+  const value = new RegExp(': "' + n + '"$');
+  lines.forEach((line, i) => {
+    const t = title.exec(line);
+    if (t?.[1]) {
+      out.push(t[1]);
+      return;
+    }
+    if (!value.test(line.trim())) return;
+    const indent = (/^\s*/.exec(line)?.[0] ?? "").length;
+    const owner = lines
+      .slice(0, i)
+      .map((l) => ({ indent: (/^\s*/.exec(l)?.[0] ?? "").length, ref: /^\s*- [a-z]+ \[ref=(e\d+)\]/.exec(l)?.[1] }))
+      .filter((x) => x.ref && x.indent < indent)
+      .at(-1)?.ref;
+    out.push(owner ?? /\[ref=(e\d+)\]/.exec(line)?.[1] ?? "");
+  });
+  return out.filter(Boolean);
 };
 
 /**
@@ -156,6 +152,15 @@ export const pressRef = async (
   name?: string,
 ): Promise<Replay> => {
   const tried = new Set<string>();
+  let inputs: string[] | undefined | null = null;
+  const confirmOk = async (node?: Node): Promise<boolean> => {
+    if (node && INPUT_ROLE.test(node.role)) return false;
+    if (inputs === null) inputs = await roles(e, windowId);
+    if (inputs) return !inputs.includes(at);
+    return !new RegExp(`^\\s*- (?:text ?field|text ?area|search ?field|combo ?box)\\b[^\\n]*\\[ref=${at}\\]`, "m").test(
+      await textSnapshot(e, windowId),
+    );
+  };
   let at: string = (await refOf(e, windowId, ref, name)) ?? ref;
   let node = await nodeOf(e, at);
   let last: Reply = { error: NOTHING };
@@ -163,7 +168,7 @@ export const pressRef = async (
     // A ref the window never knew is pressed once by that ref alone and its answer decides; a control with nothing on
     // the ladder still gets AXPress; otherwise its advertised actions, in the ladder's order.
     for (const next of node ? (pressable(node).length ? pressable(node) : ["AXPress"]) : ["AXPress"]) {
-      if (next === "AXConfirm" && (await seenInput(e, windowId, at, node))) continue;
+      if (next === "AXConfirm" && !(await confirmOk(node))) continue;
       const r = await e.call("ax.perform", { ref: at, action: next });
       tried.add(next);
       if (!r.error) {
@@ -172,8 +177,12 @@ export const pressRef = async (
         return { reply: r, action: next, tried: [...tried] };
       }
       last = r;
-      if (owned(r) || guardUnchanged(r, next) || !(unsupported(r) || notDone(r)))
+      // A press on a ref the window did not know that comes back "not found" or "invalid element" (-25202) is the
+      // stale-ref case: the fresh reading below looks for the control by name instead of stopping here.
+      const stale = (!node || !pressable(node).length) && /-25202\b/.test(r.error?.message ?? "");
+      if (owned(r) || guardUnchanged(r, next) || !(stale || unsupported(r) || notDone(r)))
         return { reply: r, action: next, tried: [...tried] };
+      if (stale) break;
     }
     const found = await again?.(() => textSnapshot(e, windowId), name);
     if (!found || found === at) break;
@@ -182,3 +191,10 @@ export const pressRef = async (
   }
   return { reply: last, action: [...tried].at(-1) ?? "AXPress", tried: [...tried] };
 };
+
+/**
+ * Presses a control's ref with the ladder: the control's own AX actions in the ladder's order (AXPress, AXOpen,
+ * AXConfirm), the next one only after -25206 or a -25204 the engine calls safe, AXConfirm never on an input. A ref the
+ * window no longer knows, or a press that landed on nothing, reads the window again (again()) and finds the control by
+ * name, up to two more readings. A control the engine answers for with nothing on the ladder still gets AXPress.
+ */

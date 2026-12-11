@@ -52,31 +52,30 @@ test("a runTask press by name rereads the window and finds the control under ano
   expect(tried).toEqual(["e12/AXOpen", "e99/AXPress"]);
 });
 
-test("doAct by ref takes the control's name from its cell only when the engine lost the ref, and presses the one match", async () => {
+test("doAct by ref whose row lost its ref finds the row again from an identically shaped reading", async () => {
+  const reading = '- row [ref=e51]\n  - cell [ref=e52]: "새삥"';
   const tried: string[] = [];
-  const debug: string[] = [];
   const engine: Engine = {
-    call: async (method, params = {}) => {
-      debug.push(method + ":" + String(params["ref"] ?? ""));
+    call: async (method: string, params: Record<string, unknown> = {}) => {
       if (method === "ax.node")
-        return String(params["ref"]) === "e52"
-          ? { result: { ref: "e52", role: "button", actions: ["AXPress"] } }
-          : { error: { code: -32001, message: "the ref is gone" } };
-      if (method === "ax.snapshot") return { result: { text: '- button "새삥" [ref=e52]' } };
+        return String(params["ref"]) === "e51"
+          ? { result: { ref: "e51", role: "row" } }
+          : String(params["ref"]) === "e52"
+            ? { result: { ref: "e52", role: "cell", actions: ["AXOpen"] } }
+            : { error: { code: -32001, message: "the ref is gone" } };
+      if (method === "ax.snapshot") return { result: { text: reading } };
       if (method === "ax.query") return { result: [] };
       if (method === "ax.children") return { result: [] };
       if (method === "ax.perform") {
         tried.push(String(params["ref"]) + "/" + String(params["action"]));
-        return String(params["ref"]) === "e52"
+        return String(params["ref"]) === "e51"
           ? { result: {} }
-          : {
-              error: { code: -32005, message: "AX action failed (AXError(-25206))", data: { code: "AxActionFailed" } },
-            };
+          : { error: { code: -32005, message: "AX action failed (AXError(-25202))", data: { code: "AxStaleRef" } } };
       }
       return { result: {} };
     },
     close: async () => undefined,
-  };
+  } as Engine;
   const shown = { id: "77", app: "Finder", title: "최근 항목", focused: false };
   const r = await doAct(
     engine,
@@ -92,7 +91,7 @@ test("doAct by ref takes the control's name from its cell only when the engine l
     },
   );
   expect(r.result).toBe("눌렀음");
-  expect(tried).toEqual(["e340/AXPress", "e52/AXPress"]);
+  expect(tried).toEqual(["e340/AXPress", "e51/AXPress"]);
 });
 
 test("doAct by ref does not swap a live ref for a name, and holds words that pay or delete", async () => {
