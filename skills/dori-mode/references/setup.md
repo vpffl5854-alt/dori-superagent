@@ -71,6 +71,8 @@ mkdir -p ~/.dori && cp ../references/config.example.json ~/.dori/config.json
 
 Then edit `~/.dori/config.json`: at least `runtime` (`"herdr"` or `"hc"`), `leadPane` (your own session: `herdr pane current` on herdr, `echo $HC_TERMINAL_ID` on hc), `laneWorkspace` (a herdr workspace; on hc, the `dori.group` label the lane terminals get), `defaultCwd`, and the two hooks if you want lane threads updated automatically. `references/scripts.md` explains every field.
 
+Secrets that must not live in `config.json` or the repository — bot tokens, the Devin org slug — go in the secrets directory as `0600` files owned by you, never world-readable and never a symlink (this deployment: `~/.dori-superagent/secrets/`). `ops/recipes/devin-usage` reads the org slug from `devin-org` there and refuses anything looser, so create it at install time: `printf '%s' <org-slug> > ~/.dori-superagent/secrets/devin-org && chmod 600 ~/.dori-superagent/secrets/devin-org`.
+
 ## 5. Monitors
 
 Arm these as persistent monitors in your own session:
