@@ -40,6 +40,22 @@ const run = (opts: {
 
 const noDorim = { DORI_CONFIG: undefined, DORI_HOME: undefined };
 
+test("DORI_CONFIG is final: a config without an owner drops the report instead of reading another store", () => {
+  const home = mkdtempSync(join(tmpdir(), "cost-monthly-cfg-ownerless-"));
+  roots.push(home);
+  const custom = join(home, "custom.json");
+  writeFileSync(custom, JSON.stringify({ dorichat: {} }));
+  const r = run({
+    configs: {
+      "~/.dori/config.json": "default-owner",
+      "~/.dori-superagent/config.json": "superagent-owner",
+    },
+    env: { DORI_CONFIG: custom },
+  });
+  expect(r.out).toContain("no telegram recipient");
+  expect(r.code).toBe(1);
+});
+
 test("DORI_CONFIG wins over every other config", () => {
   const home = mkdtempSync(join(tmpdir(), "cost-monthly-cfg-"));
   roots.push(home);

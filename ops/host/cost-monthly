@@ -9,12 +9,14 @@ month=$(basename "$file" .md); month=${month#cost-}
 # config is the skill's (config.ts configPath: DORI_CONFIG, else ~/.dori/config.json), so a run without DORI_* reads the
 # same file the skill does. A host that keeps no id there falls back to its own home (DORI_HOME/config.json, then the
 # host's existing ~/.dori-superagent/config.json) only when that file yields an owner; the report is dropped loudly
-# rather than sent nowhere if none does.
+# rather than sent nowhere if none does. DORI_CONFIG is the skill's own override, so when it is set it is the only
+# file read: a host that names a config with no owner gets the loud drop, not an owner from some other store.
 owner=${DORI_TELEGRAM_CHAT_ID:-}
 if [ -z "$owner" ]; then
   owner_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dorichat"]["ownerId"])' "$1" 2>/dev/null; }
   candidate_configs() {
-    printf '%s\n' "${DORI_CONFIG:-$HOME/.dori/config.json}"
+    if [ -n "${DORI_CONFIG:-}" ]; then printf '%s\n' "$DORI_CONFIG"; return; fi
+    printf '%s\n' "$HOME/.dori/config.json"
     if [ -n "${DORI_HOME:-}" ]; then printf '%s\n' "$DORI_HOME/config.json"; else printf '%s\n' "$HOME/.dori-superagent/config.json"; fi
   }
   while IFS= read -r config; do
