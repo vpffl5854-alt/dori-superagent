@@ -1,5 +1,5 @@
 /** What the vault holds and what a migrate may move: keychain metadata (never a password) and the secrets directory's files. */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNT, SERVICE_PREFIX, type Security } from "./vault.ts";
 
@@ -50,11 +50,13 @@ export const keychainItems = (dump: string): Array<[string, string]> => {
   return items;
 };
 
-/** A file of a secrets directory that `migrate` may move: a regular file, not a backup or a half-written temp. */
+/** A file of a secrets directory that `migrate` may move: a regular file, not a backup or a half-written temp. A link is
+ * listed too, so migrate names it as refused (the read check rejects it) rather than leaving it out of the report. */
 export const migratable = (path: string): boolean => {
   const skip = [".bak-vault", ".bak", ".tmp"];
   const name = path.split("/").pop() ?? "";
-  return !skip.some((suffix) => name.endsWith(suffix)) && statSync(path).isFile();
+  const st = lstatSync(path);
+  return !skip.some((suffix) => name.endsWith(suffix)) && (st.isFile() || st.isSymbolicLink());
 };
 
 /** The names a migrate would store under `dir`: every regular file directly in it, sorted. */

@@ -8,7 +8,6 @@ import {
   hasSecret,
   keychainVault,
   parseFindPassword,
-  readSecretPath,
   readSecretValue,
   SecretFileError,
   secretCandidates,
@@ -152,16 +151,19 @@ test("a file open to others or owned by someone else is refused, not read as a s
   expect(readSecretValue(dir, "discord-token", vault, dir)).toBe(FAKE);
 });
 
-test("a linked secret is followed to its target, and the target's own 0600 is what is checked", () => {
+test("a linked secret is refused like the shell check refuses it, and so is one this user cannot open", () => {
   const home = mkdtempSync(join(tmpdir(), "vault-link-"));
   const vault = keychainVault(fakeSecurity(), "darwin");
   writeFileSync(join(home, "real"), FAKE, { mode: 0o600 });
   symlinkSync(join(home, "real"), join(home, "discord-token"));
-  expect(readSecretPath(join(home, "discord-token"), vault, home)).toBe(FAKE);
-  chmodSync(join(home, "real"), 0o644);
-  expect(() => readSecretPath(join(home, "discord-token"), vault, home)).toThrow("mode 644");
   symlinkSync(join(home, "absent"), join(home, "dangling"));
-  expect(readSecretPath(join(home, "dangling"), vault, home)).toBeUndefined();
+  for (const name of ["discord-token", "dangling"]) {
+    expect(() => readSecretValue(home, name, vault, home)).toThrow(SecretFileError);
+    expect(() => readSecretValue(home, name, vault, home)).toThrow("symbolic link");
+  }
+  writeFileSync(join(home, "locked"), FAKE);
+  chmodSync(join(home, "locked"), 0o000);
+  expect(readSecretValue(home, "locked", vault, home)).toBeUndefined();
 });
 
 test("DORI_VAULT=off, 0, false or no keeps reads to the files", () => {

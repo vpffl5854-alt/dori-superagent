@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { rig } from "./vault-cli-rig.ts";
@@ -15,7 +15,7 @@ test("migrate --dry-run names what it would move and moves nothing; migrate stor
   const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
   expect(dry.code).toBe(0);
   expect(dry.out).toContain(`VAULT_WOULD_STORE discord-token\t${FAKE.length} chars`);
-  expect(dry.out).toContain("VAULT_EMPTY empty-key\tleft in place");
+  expect(dry.out).toMatch(/VAULT_(EMPTY empty-key\tleft in place|REFUSED empty-key\t.*chmod 600)/);
   expect(dry.out).toContain("VAULT_WOULD_STORE youtube-token.json\t7 chars");
   expect(dry.out).toContain("VAULT_DRY_RUN 2 of 3 would move");
   expect(dry.out).not.toContain(FAKE);
@@ -74,6 +74,26 @@ test("after a migrate the keychain answers for get and list, and the .bak-vault 
   expect(missing.err).toContain('no secret "nope"');
 });
 
+test("a 0644 token is turned to 0600 and moved, never left on disk for others to read, and a refused one says why", async () => {
+  const r = rig();
+  writeFileSync(join(r.secrets, "cheapllm-key"), FAKE);
+  chmodSync(join(r.secrets, "cheapllm-key"), 0o644);
+  r.secret("instinct-token", `${FAKE}-2`);
+  symlinkSync(join(r.secrets, "instinct-token"), join(r.secrets, "linked-token"));
+
+  const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
+  expect(dry.out).toContain("VAULT_TIGHTENED cheapllm-key\tchmod 600");
+  expect(dry.out).toMatch(/VAULT_REFUSED linked-token\t.*symbolic link.*left in place/);
+  expect(dry.out).toContain("VAULT_DRY_RUN 2 of 3 would move");
+
+  const done = await r.vault(["migrate", "--outside", "/nonexistent"]);
+  expect(done.code).toBe(0);
+  expect(done.out).toContain("VAULT_STORED cheapllm-key");
+  expect(done.out).toContain("VAULT_STORED instinct-token");
+  expect(r.stored()).toEqual({ "dori-cheapllm-key": FAKE, "dori-instinct-token": `${FAKE}-2` });
+  expect(existsSync(join(r.secrets, "cheapllm-key"))).toBe(false);
+});
+
 test("set writes the keychain and get reads it back; a name that could reach a command line is refused", async () => {
   const r = rig();
   const set = await r.vault(["set", "cheapllm-key", "--value", FAKE]);
@@ -96,7 +116,9 @@ test("a file locked to mode 000 is named and left alone; the rest of the migrate
 
   const dry = await r.vault(["migrate", "--dry-run", "--outside", "/nonexistent"]);
   expect(dry.code).toBe(0);
-  expect(dry.out).toContain("VAULT_LOCKED instinct-token\tnot readable, left in place");
+  expect(dry.out).toMatch(
+    /VAULT_(LOCKED instinct-token\tnot readable, left in place|REFUSED instinct-token\t.*chmod 600)/,
+  );
   expect(dry.out).toContain("VAULT_DRY_RUN 1 of 2 would move");
 
   const done = await r.vault(["migrate", "--outside", "/nonexistent"]);

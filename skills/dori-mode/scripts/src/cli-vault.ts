@@ -1,7 +1,7 @@
 /** dori vault get|set|list|migrate: the Mac keychain as dori's one place for secrets (src/vault.ts). */
-import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { readSecretFile } from "../../../../src/secret-file.ts";
+import { SecretFileError, readSecretFile } from "../../../../src/secret-file.ts";
 import {
   type Security,
   keychainVault,
@@ -70,60 +70,90 @@ export const outsideReaders = (dirs: readonly string[]): Record<string, string[]
 export type Plan = {
   readonly name: string;
   readonly path: string;
-  readonly action: "store" | "same" | "conflict" | "keep" | "stay" | "empty" | "locked";
+  readonly action: "store" | "same" | "conflict" | "keep" | "stay" | "empty" | "refused";
   readonly readers: readonly string[];
+  /** Why the file cannot be moved (refused only): the permission check's own reason, e.g. its mode and the chmod. */
+  readonly reason?: string;
   /** The file's trimmed text as planned (store and same only): what goes in, and what must still be there to move. */
   readonly value?: string;
+  /** A file of this user whose group or other bits were still on (0644): the plan turns it to 0600 before reading, so a
+   * loose token is moved into the keychain as before, not left on disk for others to read. */
+  readonly repaired?: boolean;
 };
 
-/** The file's trimmed text, or undefined when there is nothing to move: a file this user may not read (locked to mode 000
- * on purpose) or one the permission check refuses (a link, another owner, mode 0644) is left where it is. */
-const readable = (path: string): string | undefined => {
+const tightMode = (path: string): boolean => {
+  if (process.platform === "win32") return false;
+  const mode = statSync(path).mode;
+  const loose = (mode & 0o077) !== 0;
+  if (loose) chmodSync(path, 0o600);
+  return loose;
+};
+
+/** The file's trimmed text after its mode is made 0600, or undefined when this user may not read it (a token locked to
+ * mode 000 on purpose). An owner or a link the check refuses is a SecretFileError with its own reason. */
+const readTight = (path: string): { readonly value: string; readonly repaired: boolean } | undefined => {
+  const repaired = tightMode(path);
   try {
-    const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-    closeSync(fd);
-  } catch {
-    return undefined;
-  }
-  try {
-    return readSecretFile(path) ?? "";
-  } catch {
-    return undefined;
+    const value = readSecretFile(path);
+    return value === undefined ? undefined : { value, repaired };
+  } catch (e) {
+    if (repaired && e instanceof SecretFileError) chmodSync(path, 0o644);
+    throw e;
   }
 };
 
 /**
- * What migrate would do with each file of `dir`: keep (--keep), stay (read outside the repo), locked, empty, store (not
- * in the keychain yet), same (the keychain already holds this value) or conflict (it holds another; nothing is overwritten).
+ * What migrate would do with each file of `dir`: keep (--keep), stay (read outside the repo), empty, store (not in the
+ * keychain yet), same (the keychain already holds this value), conflict (it holds another; nothing is overwritten) or
+ * refused (another owner, a link, or a file only that user may read, each with the check's reason).
  */
 export const migratePlan = (
   dir: string,
   outside: Record<string, string[]>,
   keep: readonly string[],
   inKeychain: (name: string) => string | undefined,
+  read: (path: string) => { readonly value: string; readonly repaired: boolean } | undefined = readTight,
 ): Plan[] =>
   vaultFiles(dir).map((name): Plan => {
     const path = join(dir, name);
     const readers = outside[name] ?? [];
     if (keep.includes(name)) return { name, path, action: "keep", readers };
     if (readers.length) return { name, path, action: "stay", readers };
-    const value = readable(path);
-    if (value === undefined) return { name, path, action: "locked", readers };
+    let got: ReturnType<typeof read>;
+    try {
+      got = read(path);
+    } catch (e) {
+      if (!(e instanceof SecretFileError)) throw e;
+      return refusedPlan(name, path, readers, e.message);
+    }
+    if (got === undefined) return refusedPlan(name, path, readers, "not readable by this user; chmod 600 it");
+    const { value, repaired } = got;
     if (!value) return { name, path, action: "empty", readers };
     const held = inKeychain(name);
     const action = held === undefined ? "store" : held === value ? "same" : "conflict";
-    return { name, path, action, readers, value };
+    return { name, path, action, readers, value, repaired };
   });
+
+const refusedPlan = (name: string, path: string, readers: readonly string[], reason: string): Plan => ({
+  name,
+  path,
+  action: "refused",
+  readers,
+  reason,
+});
 
 export const moves = (p: Plan): boolean => p.action === "store" || p.action === "same";
 
 /**
  * Moves one planned file: stores it (store), reads the keychain back, and only when it holds the planned value renames
- * the file to `.bak-vault`. A file that changed since the plan is left in place.
+ * the file to `.bak-vault`. A file that changed since the plan is left in place, and one whose mode was repaired and did
+ * not become private again is not moved at all.
  */
 export const migrateOne = (security: Security, p: Plan): string => {
   const value = p.value ?? "";
-  if (readable(p.path) !== value) return die(`${p.path} changed since the plan; left in place, run migrate again`);
+  if (tightMode(p.path)) return die(`${p.path} is open to group or others again; not moved, run migrate again`);
+  if ((readSecretFile(p.path) ?? "") !== value)
+    return die(`${p.path} changed since the plan; left in place, run migrate again`);
   if (p.action === "store") writeSecret(security, p.name, value);
   if (keychainVault(security, "darwin").get(`dori-${p.name}`) !== value)
     return die(`dori-${p.name} did not read back as stored; ${p.path} left in place`);
@@ -136,7 +166,8 @@ export const describePlan = (p: Plan): string => {
   if (p.action === "keep") return `VAULT_KEEP ${p.name}\t--keep`;
   if (p.action === "stay") return `VAULT_STAY ${p.name}\tread by ${p.readers.join(", ")}`;
   if (p.action === "empty") return `VAULT_EMPTY ${p.name}\tleft in place`;
-  if (p.action === "locked") return `VAULT_LOCKED ${p.name}\tnot readable, left in place`;
+  if (p.action === "refused") return `VAULT_REFUSED ${p.name}\t${p.reason}; left in place`;
+  if (p.repaired) return `VAULT_TIGHTENED ${p.name}\tchmod 600: it was open to group or others`;
   if (p.action === "conflict")
     return `VAULT_CONFLICT ${p.name}\tthe keychain holds a different value; nothing overwritten, file left in place`;
   if (p.action === "same") return `VAULT_WOULD_RENAME ${p.name}\talready in the keychain with this value`;
