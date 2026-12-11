@@ -17,7 +17,7 @@
  * edit is caught by.
  */
 import { expect, spyOn, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { runTelegramInbound } from "../src/cli-telegram.ts";
@@ -30,26 +30,29 @@ import {
   CWD,
   LEAD,
   noRunner,
+  offsetSaved,
   OWNER,
   paneRuntime,
   paneSession,
   recorder,
   telegramEnv,
-  TEST_TIMEOUT_MS,
   TOPIC,
   withState,
 } from "./telegram-fixtures.ts";
 
 /**
- * The pane that receives this run's message while the turn that will answer the seeded entry is still running: one answer
- * for the seeded message, and the run's own turn answering on top of it. The fixtures' pane ends that turn on its own; here
- * it ends when `stillAnswering()` says so, and reading a turn's answer faithfully costs a real second and a half per poll,
- * longer than the test may take. So this double reports only the moments the test is about.
+ * The pane that answers the seeded entry: a turn running when the run starts and over after a bound of its own reads. The
+ * bound is past the run's first hands: a run that wrongly hands the edit over runs the chained hand-overs, the drain and
+ * the reply loop in turn, and the turn must outlast them to stay the seeded entry's. Reading a turn's answer faithfully
+ * costs a real second and a half per poll, which this sequence does not.
  */
-const receivedPane = (delivered: string[], stillAnswering: () => boolean): ReturnType<typeof paneRuntime> => {
+const receivedPane = (delivered: string[]): ReturnType<typeof paneRuntime> => {
+  // Bounded, and not tied to a hand-over that must never happen: a turn ends on its own reads, then the pane is idle. Tied
+  // to a delivery instead, a correct run would wait out the whole drain budget on the clock.
+  let reads = 0;
   return {
     for: () => ({
-      list: async () => [{ ref: { runtime: "hc", id: LEAD }, status: stillAnswering() ? "working" : "idle" }],
+      list: async () => [{ ref: { runtime: "hc", id: LEAD }, status: ++reads < 200 ? "working" : "idle" }],
       deliver: async (_ref: unknown, text: string) => {
         delivered.push(text);
         return { kind: "delivered" as const };
@@ -64,28 +67,6 @@ const receivedPane = (delivered: string[], stillAnswering: () => boolean): Retur
     }),
   } as unknown as ChosenRuntimes;
 };
-
-/**
- * Resolves once the receiver persists the poll offset: it is under way and past its first message, before the run gets
- * to await the chained hand-over. The guard only bounds the wait, so a run that never settles fails the test plainly.
- */
-const handStarted = (stateDir: string): Promise<unknown> =>
-  new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("the receiver never saved its poll offset")), TEST_TIMEOUT_MS);
-    const tick = (): void => {
-      try {
-        if (Number(readFileSync(join(stateDir, "telegram-offset"), "utf8").trim()) > 0) {
-          clearTimeout(timer);
-          resolve(undefined);
-          return;
-        }
-      } catch {
-        // Not written yet.
-      }
-      setTimeout(tick, 2);
-    };
-    tick();
-  });
 
 const original = (updateId: number, messageId: number, text: string) => ({
   update_id: updateId,
@@ -140,7 +121,8 @@ const printedLines = async (run: () => Promise<void>): Promise<string[]> => {
  * Returning when the offset is saved is not enough to judge the hand-overs: the offset is written before the chained
  * hand-over runs, and a hand-over still in progress when the test ends is cut short by `withState` deleting the state
  * dir, so an edit handed over late is never seen. The run's own completion is the end of what it does, so the whole run
- * is awaited; `guard` is awaited beside it so a receiver that never settles fails on the guard's budget.
+ * is awaited. The fixtures' `offsetSaved` (the poll offset at the first message) bounds it with `TEST_TIMEOUT_MS` for a
+ * receiver that never gets going, and `finished` fails the test outright if the run rejects.
  */
 const oneShot =
   (
@@ -149,7 +131,6 @@ const oneShot =
     sessionLog: string,
     delivered: string[],
     rts: ReturnType<typeof paneRuntime> = paneRuntime(sessionLog, delivered),
-    guard: Promise<unknown> = handStarted(stateDir),
   ) =>
   async (): Promise<void> => {
     const { finished, settle } = crashFails();
@@ -168,7 +149,7 @@ const oneShot =
       },
       0,
     ).catch(settle);
-    await Promise.race([Promise.all([run, guard]), finished]);
+    await Promise.race([Promise.all([run, offsetSaved(stateDir)]), finished]);
   };
 
 /**
@@ -230,15 +211,14 @@ test("an edit of a message still waiting for its answer is not handed over eithe
     writeFileSync(join(stateDir, "telegram-reply-pending.json"), JSON.stringify([pendingEntry(sessionLog, "300", 0)]));
     const delivered: string[] = [];
     const { http } = recorder([edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로")]);
-    // A turn is already running when the run starts, and its first turn ends by answering the message it is handed; the
-    // seeded entry stops waiting then, so the run is waited out with it instead of the drain sleeping after a turn that
-    // never ends. A run waits for the pane to be idle before it hands a message over, so the turn ends after that.
-    const rts = receivedPane(delivered, () => delivered.length === 0);
+    // The turn ends by itself, so the seeded entry stops waiting and the run finishes; no delivery is needed from it.
+    const rts = receivedPane(delivered);
     const lines = await printedLines(oneShot(stateDir, http, sessionLog, delivered, rts));
     const line = lines.find((l) => l.startsWith("INBOUND edit:"));
 
-    // The edit, which arrived before its message's answer, was not asked for again; the answer itself is not what this
-    // test judges.
+    // Still waiting for its answer when the edit arrived, and the edit was not asked for a second time — the contract the
+    // test's name states.
+    expect(delivered).toEqual([]);
     expect(line).toContain(`INBOUND edit:topic ${CHAT} ${TOPIC}`);
     expect(line).toContain("mid=300");
   }));
