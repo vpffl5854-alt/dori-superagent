@@ -7,6 +7,7 @@
  * print together, so the contract "printed, never handed over" would read as satisfied while the owner's edit vanished
  * without a trace; the INBOUND line is the only place an edit is seen.
  */
+
 import { expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,6 +28,18 @@ import {
   TOPIC,
   withState,
 } from "./telegram-fixtures.ts";
+
+const message = (updateId: number, messageId: number, text: string) => ({
+  update_id: updateId,
+  message: {
+    message_id: messageId,
+    from: { id: OWNER, is_bot: false, username: "지브" },
+    chat: { id: CHAT, type: "supergroup" },
+    is_topic_message: true,
+    message_thread_id: TOPIC,
+    text,
+  },
+});
 
 const edited = (updateId: number, messageId: number, text: string) => ({
   update_id: updateId,
@@ -102,12 +115,44 @@ test("an edit of a message already answered is printed and never handed over", (
 test("an edit of a message still waiting for its answer is not handed over either", () =>
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
-    writeFileSync(join(stateDir, "telegram-reply-pending.json"), JSON.stringify([pendingEntry(sessionLog, "300", 0)]));
+    // The pending entry is the message's own, written by the pane's `deliver` right after the message and before the
+    // edit's turn: an edit that waits for the chain and then looks the entry up finds it, so only the `kind` gate keeps
+    // the edit off the pane. The old test seeded the entry before the run, where even that version would find it.
+    const pendingFile = join(stateDir, "telegram-reply-pending.json");
     const delivered: string[] = [];
-    const { http } = recorder([edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로")]);
-    const line = await printedEditLine(oneShot(stateDir, http, sessionLog, delivered));
+    const { http } = recorder([
+      message(700, 300, "빌드 다시 돌려봐"),
+      edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로"),
+    ]);
+    const plain = paneRuntime(sessionLog, delivered);
+    const answer = plain.for().deliver;
+    const runtime = Object.assign({}, plain, {
+      for: () =>
+        Object.assign({}, plain.for(), {
+          deliver: async (ref: unknown, text: string) => {
+            writeFileSync(pendingFile, JSON.stringify([pendingEntry(sessionLog, "300", 0)]));
+            return answer(ref, text);
+          },
+        }),
+    });
+    const { finished, settle } = crashFails();
+    void runTelegramInbound(
+      {
+        config: config(stateDir),
+        http,
+        clock: { now: () => Date.now(), sleep: async (ms) => void (await Bun.sleep(Math.min(ms, 5))) },
+        run: noRunner,
+        env: telegramEnv(),
+        rts: runtime,
+        pollMs: 5,
+        die: (m: string) => {
+          throw new Error(m);
+        },
+      },
+      0,
+    ).catch(settle);
+    await Promise.race([offsetSaved(stateDir), finished]);
 
-    expect(line).toContain(`INBOUND edit:topic ${CHAT} ${TOPIC}`);
-    expect(line).toContain("mid=300");
-    expect(delivered).toEqual([]);
+    expect(delivered.filter((t) => t.includes("node 22"))).toEqual([]);
+    expect(delivered.filter((t) => t.includes("빌드 다시 돌려봐"))).toHaveLength(1);
   }));
