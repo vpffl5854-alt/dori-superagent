@@ -153,7 +153,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
           history.push({ act: "맥 암호 창", result: "이전 요청에서 뜬 창이라 이번 일은 기다리지 않았어요" });
         }
       } else {
-        if (!d.waitPassword || !(await d.waitPassword(lock.app)))
+        if (!d.waitPassword || !(await d.waitPassword(lock.app, lock.id)))
           return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
         history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
         wins = await windows();
