@@ -47,6 +47,8 @@ export type WebPress = {
   readonly code?: { readonly since: number; readonly from: string; readonly ref: string } | undefined;
 };
 export const WEB_APP = "Safari";
+/** op code 의 "from"(문자 보낸 이 이름) 길이 상한 — 파싱에서 버리지 않고 여기서 재는 건 '너무 길다'를 따로 말하기 위해서. */
+const CODE_FROM_MAX = 40;
 /** The web actions as the head's question lists them (mac-brain.ts). */
 export const WEB_HELP: readonly string[] = [
   '"do":"web","op":"open","url":"https://..."   open a website in a background tab of the owner\'s Safari (도리 손): his',
@@ -80,7 +82,7 @@ export const parseWebAct = (o: Record<string, unknown>): WebAct | undefined => {
   if (op === "click") return ref ? web({ ref }) : undefined;
   if (op === "code") {
     const from = typeof o["from"] === "string" ? o["from"].trim() : "";
-    return from && from.length <= 40 ? web({ from }) : web({});
+    return from ? web({ from }) : web({});
   }
   if (op === "type")
     return ref && typeof o["text"] === "string"
@@ -141,7 +143,7 @@ export type WebCtx = {
   readonly stopped: () => boolean;
   /** A login with the owner's Apple Passwords on that tab (mac-login.ts), and the verification code from the owner's SMS. */
   readonly login?: ((tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>) | undefined;
-  /** When this task started: a held code fill uses only texts that came after it (unset: no SMS tool). */
+  /** When this task started: a held code fill uses only texts from when the hold was placed (the later of the two). */
   readonly codeSince?: number | undefined;
 };
 export type WebResult = ActResult & { readonly tab?: number };
@@ -178,9 +180,11 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
     const item = c.page?.items.find((i) => i.ref === field.ref);
     if (c.codeSince === undefined) return { ok: false, result: "문자 도구가 연결돼 있지 않아요" };
     if (!act.from) return { ok: false, result: '"from" 에 로그인하는 서비스 이름(문자 보낸 이)을 넣어야 해요' };
+    if (act.from.length > CODE_FROM_MAX)
+      return { ok: false, result: `"from" 이 ${CODE_FROM_MAX}자를 넘어요 — 문자 보낸 이 이름만 짧게 넣어 주세요` };
     if (field.allFilled) return { ok: false, result: allFilledText() };
     if (!item || !c.page) return { ok: false, result: "이 페이지엔 인증번호 칸이 없어요" };
-    const code = { since: c.codeSince, from: act.from, ref: item.ref };
+    const code = { since: Math.max(c.codeSince, Date.now()), from: act.from, ref: item.ref };
     const steps = [`인증번호 넣기: ${item.label}`];
     await c.hold({ app: WEB_APP, steps, web: { tabId, url: c.page.url, label: item.label, kind: item.kind, code } });
     const text = `"${act.from}" 문자 속 인증번호를 "${item.label}" 칸에 넣는 건 도리방 승인을 기다려요`;
