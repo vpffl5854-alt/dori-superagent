@@ -30,7 +30,8 @@ export function backlogAdd(
   const cwd = resolve(opts.cwd ?? process.cwd());
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
   const old = d.store.item(id);
-  if (old && (old.status === "open" || old.status === "running"))
+  // An approved item is still an open one the loop will start: the day's re-registration must not fail on it.
+  if (old && (old.status === "open" || old.status === "approved" || old.status === "running"))
     throw new Refusal(`item ${id} is already ${old.status}`);
   // A closed item is not silently reopened: the daily hunt re-registers the same issue every day, and a done/dropped
   // verdict would be thrown away each morning. Reopening is explicit (--reopen) and keeps the old log for the reason.
@@ -64,9 +65,33 @@ function knownItem(d: Deps, id: string): Item {
   return item;
 }
 
+/** An item may be answered while open, or while already approved but not yet started (the owner changed their mind). */
 function openItem(d: Deps, id: string): Item {
   const item = knownItem(d, id);
-  if (item.status !== "open") throw new Refusal(`item ${id} is ${item.status}, not open`);
+  if (item.status !== "open" && item.status !== "approved") throw new Refusal(`item ${id} is ${item.status}, not open`);
+  return item;
+}
+
+/**
+ * The owner's yes on a backlog item. The item leaves the question queue at once (status approved, no decision) so the
+ * morning briefing stops asking and the loop may start it; the brief keeps the answer for the lane to read. A press
+ * on an item the loop already started or finished, or that the owner dropped, refuses: the answer there is not a start.
+ */
+export function backlogApprove(d: Deps, id: string, how: string): Item {
+  const item = knownItem(d, id);
+  // Nothing is written: a stale button must not clear a question on an item that is already under way.
+  if (item.status === "running" || item.status === "done") throw new Refusal(`item ${id} is already ${item.status}`);
+  // A closed verdict is not reopened by a stale button: only --reopen brings a dropped item back.
+  if (item.status === "dropped") throw new Refusal(`item ${id} is dropped`);
+  const answer = item.decision;
+  appendFileSync(item.brief, `\n\nApproved${answer ? ` (answer: ${answer})` : ""} (${how})\n`);
+  delete item.decision;
+  delete item.askedAt;
+  delete item.remindedAt;
+  item.status = "approved";
+  item.attempts = 0;
+  item.startFailures = 0;
+  log(d, item, "approve", answer ?? how);
   return item;
 }
 
@@ -80,13 +105,24 @@ export function backlogDecide(d: Deps, id: string, answer: string): void {
   delete item.remindedAt;
   item.attempts = 0;
   item.startFailures = 0;
+  // An item approved before the answer could be given starts with it already in its brief.
+  if (item.status === "approved") item.status = "open";
   log(d, item, "decide", answer);
 }
 
+/** 버리기: the owner changes their mind about a yes that has not started yet; a running lane must be closed first. */
 export function backlogDrop(d: Deps, id: string, why = "dropped"): void {
   const item = knownItem(d, id);
+  // Already closed by the source issue or an earlier button: the owner's answer is the same and is kept.
+  if (item.status === "dropped" || item.status === "done") {
+    log(d, item, "drop", `${why} (이미 ${item.status})`);
+    return;
+  }
   if (item.status === "running") throw new Refusal(`item ${id} is running as a lane; close the lane first`);
   item.status = "dropped";
+  delete item.decision;
+  delete item.askedAt;
+  delete item.remindedAt;
   log(d, item, "drop", why);
 }
 

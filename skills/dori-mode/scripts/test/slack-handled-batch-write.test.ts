@@ -14,12 +14,13 @@ import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import * as handledSet from "../src/messenger/handled-set.ts";
 import { readHandled } from "../src/messenger/handled-set.ts";
 import { thisBootAtMs } from "../src/messenger/session-log.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import { ownerFrom } from "../src/messenger/slack-identity.ts";
 import { ThreadLedger } from "../src/messenger/thread-ledger.ts";
 import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
 
 const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
-const CWD = "/Users/jib/.dori-superagent";
+const CWD = "/Users/example/.dori-superagent";
 const LEAD = "t99";
 const CHANNEL = "C1";
 const OWNER = "U0OWNER01";
@@ -44,7 +45,7 @@ const config = (stateDir: string): DoriConfig => ({
 
 const paneSession = (sessionsDir: string): void => {
   const id = "01234567-89ab-cdef-0123-456789abcdef";
-  const dir = join(sessionsDir, "--Users-jib-.dori-superagent--");
+  const dir = sessionDirFor(sessionsDir, CWD);
   mkdirSync(join(dir, "session-holders", id), { recursive: true });
   writeFileSync(join(dir, `2026-12-04T06-21-20-145Z_${id}.jsonl`), "");
   writeFileSync(

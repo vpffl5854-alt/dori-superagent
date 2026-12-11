@@ -90,8 +90,12 @@ export class World {
     for (const table of [this.panes, this.gets, this.getHook, this.paneTab]) table.delete(id);
   }
 
+  /** Every exec's options: a test can see the reviewer flag the gate passes and a hook does not. */
+  readonly execOptions: { cmd: string; options: unknown }[] = [];
+
   exec: Exec = async (cmd, argv, options) => {
     this.calls.push({ cmd, argv, ...(options?.cwd === undefined ? {} : { cwd: options.cwd }) });
+    this.execOptions.push({ cmd, options });
     if (cmd === "slow-hook" && this.hang) {
       let killed = false;
       const kill = new Promise<void>((resolve) =>

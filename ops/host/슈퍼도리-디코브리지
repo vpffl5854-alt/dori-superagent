@@ -11,7 +11,53 @@ set -u
 LOG="${SUPERDORI_INBOUND_LOG:-$HOME/.dori-superagent/logs/discord-inbound.log}"
 STATE="${SUPERDORI_BRIDGE_STATE:-$HOME/.dori-superagent/state/bridge-offset}"
 POLL="${SUPERDORI_BRIDGE_POLL:-2}"
-OWNER="${SUPERDORI_OWNER:-sseritwo_51107}"
+
+# 누구 글이 리드에게 갈지: 주인의 디스코드 이름은 이 호스트의 개인정보라 저장소에 두지 않는다. SUPERDORI_OWNER 가 있으면
+# 그것을, 없으면 이 홈의 config.json 이 이미 가진 discordOwner 를 읽는다(cost-monthly 와 같은 방식). 둘 다 없으면
+# 아무 글도 넘기지 않고 이유를 남긴 뒤 멈춘다 — [수신 | ] 로 조용히 아무것도 안 맞는 것이 제일 나쁘다.
+config_owner() {
+  # A config that cannot be read, or has no discordOwner, prints nothing here: the caller names the file it tried once,
+  # in one line. A Python traceback under that line told the operator nothing and hid the reason (2026-12-10 review).
+  python3 -c 'import json,sys
+try:
+    print(str(json.load(open(sys.argv[1])).get("discordOwner", "") or "").strip())
+except Exception:
+    sys.exit(0)' "$(config_path)" 2>/dev/null
+}
+# The product's jobs run in ~/.dori-superagent (the live host), so that file comes before ~/.dori: DORI_CONFIG, then
+# DORI_HOME, then ~/.dori-superagent/config.json when it is readable, else ~/.dori/config.json (#29 review).
+config_path() {
+  if [ -n "${DORI_CONFIG:-}" ]; then printf '%s' "$DORI_CONFIG"; return; fi
+  if [ -n "${DORI_HOME:-}" ]; then printf '%s' "$DORI_HOME/config.json"; return; fi
+  if [ -r "$HOME/.dori-superagent/config.json" ]; then printf '%s' "$HOME/.dori-superagent/config.json"; return; fi
+  printf '%s' "$HOME/.dori/config.json"
+}
+# Surrounding whitespace (a plist env value, a trailing newline in the config) never belongs to the name.
+OWNER="$(printf '%s' "${SUPERDORI_OWNER:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+[ -n "$OWNER" ] || OWNER="$(config_owner)"
+case "$OWNER" in
+  *" "*)
+    printf '%s\n' "디코브리지: 주인 디스코드 이름에 공백이 있어 맞출 수 없다: '$OWNER' (SUPERDORI_OWNER 또는 config.json 의 discordOwner)." >&2
+    exit 1
+    ;;
+esac
+if [ -z "$OWNER" ]; then
+  config="$(config_path)"
+  if [ ! -r "$config" ]; then
+    printf '%s\n' "디코브리지: 설정 파일을 읽을 수 없어 아무 글도 넘기지 않는다: $config" >&2
+  else
+    printf '%s\n' "디코브리지: $config 에 discordOwner 가 없어 아무 글도 넘기지 않는다 (SUPERDORI_OWNER 또는 그 키)." >&2
+  fi
+  exit 1
+fi
+# The store `dori send lead` files into is the directory of the config this script just read. It is made absolute here:
+# with a relative DORI_HOME or DORI_CONFIG the inbox would be resolved against whatever cwd this job happens to have,
+# and nothing would land in the lead's real one (2026-12-11 review).
+STORE="$(cd "$(dirname -- "$(config_path)")" 2>/dev/null && pwd -P)" || STORE=""
+if [ -z "$STORE" ]; then
+  printf '%s\n' "디코브리지: 설정 디렉터리를 절대경로로 만들 수 없어 아무 글도 넘기지 않는다: $(dirname -- "$(config_path)")" >&2
+  exit 1
+fi
 
 mkdir -p "$(dirname "$STATE")"
 [ -f "$STATE" ] || printf '0\n' > "$STATE"
@@ -23,12 +69,24 @@ mkdir -p "$(dirname "$STATE")"
 # 결과(DELIVERED/QUEUED/HELD)는 logs/superagent-bridge.log 에 남는다. HELD 는 다시 보내지 않는다(중복 방지).
 # 리포 원본으로 돈다(duty 루프와 같은 코드). 번들 bin/dori.js 는 11-21 빌드라 그 뒤 고친 전달 코드가 없다.
 DORI=("$HOME/.bun/bin/bun" "$HOME/dori-superagent/src/cli.ts")
-BRIDGE_LOG="$HOME/.dori-superagent/logs/superagent-bridge.log"
+# This job's own log and state: the host home it is launched from (its plist's WorkingDirectory), not the store.
+host_home="${DORI_HOST_HOME:-$HOME/.dori-superagent}"
+BRIDGE_LOG="$host_home/logs/superagent-bridge.log"
 send_line() {
-  local line="$1" id out
-  id=$(printf '%s' "$line" | awk '{print $6}')
-  out=$(printf '%s' "$line" | DORI_HOME="$HOME/.dori-superagent" DORI_RUNTIME=hc "${DORI[@]}" send lead 2>&1 | tail -1)
+  local line="$1" id="${2:-}" out
+  out=$(printf '%s' "$line" | DORI_HOME="$STORE" DORI_RUNTIME=hc "${DORI[@]}" send lead 2>&1 | tail -1)
   printf '[%s] %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$id" "$out" >> "$BRIDGE_LOG"
+}
+
+# 리드에는 지브가 '리드'를 넣어 시킨 글만 넣는다(decisions.md 2026-11-24). 나머지(봇 글, 잡담, '리드' 없는 지브 글)는
+# 디코도리 판(discord-chat)이 맡는다. 예전엔 route=chat 만 뺐더니 리드에 넘어간 30건 중 28건이 봇 글이었다(2026-11-26 실측).
+# 메시지 id 는 여섯째 필드다: formatInbound 는 column 0 의 `INBOUND discord <source> <channel> <guild> <id> ...` 로 쓰인다.
+deliver() {
+  case "$1" in
+    INBOUND\ *"[수신 | $OWNER]"*리드*) ;;
+    *) return ;;
+  esac
+  send_line "$1" "$(printf '%s' "$1" | awk '{print $6}')"
 }
 
 while :; do
@@ -42,12 +100,7 @@ while :; do
     chunk=$(tail -c +$((offset + 1)) "$LOG")
     printf '%s' "$size" > "$STATE"
     while IFS= read -r line; do
-      # 리드에는 지브가 '리드'를 넣어 시킨 글만 넣는다(decisions.md 2026-11-24). 나머지(봇 글, 잡담, '리드' 없는
-      # 지브 글)는 디코도리 판(discord-chat)이 맡는다. 예전엔 route=chat 만 뺐더니 리드에 넘어간 30건 중 28건이
-      # 봇 글이었다(2026-11-26 실측).
-      case "$line" in
-        INBOUND\ *"[수신 | $OWNER]"*리드*) send_line "$line" ;;
-      esac
+      deliver "$line"
     done <<< "$chunk"
   fi
   sleep "$POLL"

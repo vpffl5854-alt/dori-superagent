@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnExec, ToolError } from "../src/runtime/exec.ts";
+import { childEnv, spawnExec, ToolError } from "../src/runtime/exec.ts";
 import { groupId } from "../src/runtime/group.ts";
 
 describe("groupId", () => {
@@ -46,5 +46,15 @@ describe("exec", () => {
   test("spawnExec runs the process in the given cwd", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "dori-exec-cwd-")));
     expect((await spawnExec("pwd", [], { cwd: dir })).stdout.trim()).toBe(dir);
+  });
+});
+
+describe("childEnv", () => {
+  test("a reviewer drops Bun's marker and the parent engine's trust handshake; every other child keeps them", () => {
+    // 2026-12-07: under BUN_BE_BUN=1 the compiled omo ran as bun and every review died with no VERDICT; the inherited
+    // trust variables made another engine binary exit 78 (2026-12-10 review: the drop must not be global).
+    const env = { PATH: "/bin", BUN_BE_BUN: "1", SENPI_ENGINE_TRUST: "x", SENPI_ENGINE_TRUST_HOP: "2", HOME: "/h" };
+    expect(childEnv(true, env)).toEqual({ PATH: "/bin", HOME: "/h" });
+    expect(childEnv(false, env)).toBe(env);
   });
 });

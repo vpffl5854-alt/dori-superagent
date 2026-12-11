@@ -13,12 +13,13 @@
     "fmt": "biome format --write .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p skills/dori-mode/scripts/tsconfig.json",
     "lint:loc": "bun scripts/check-loc.ts",
+    "lint:pii": "bun scripts/check-personal-data.ts",
     "lint:ratchet": "bun scripts/lint-ratchet.ts",
     "lint:ratchet:update": "bun scripts/lint-ratchet.ts --update",
     "knip": "knip",
     "test": "bun test ./test/ ./scripts/",
     "test:skill": "cd skills/dori-mode/scripts && bun test",
-    "ci": "bun run check && bun run typecheck && bun run knip && bun run lint:loc && bun run lint:ratchet && bun run test && bun run test:skill"
+    "ci": "bun run check && bun run lint:pii && bun run typecheck && bun run knip && bun run lint:loc && bun run lint:ratchet && bun run test && bun run test:skill"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",

@@ -9,6 +9,24 @@ OMO="$(ls -d "$HOME"/.omo/binary-runtime/*/omo 2>/dev/null | sort -V | tail -1)"
 [ -x "$OMO" ] || exit 0
 python3 - "$HOME_DIR" "$OMO" <<'PY'
 import glob, json, os, re, shlex, subprocess, sys
+
+# The shells src/runtime/foreground.ts accepts (SHELLS there): one list, so a pane revived as `-bash` or `dash` is not
+# skipped forever by a fourth-name whitelist. Keep in step when that file's list grows.
+SHELLS = {
+    "sh", "ash", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh",
+    "pwsh", "powershell", "busybox",
+}
+# Idle means a prompt: no argument at all, or a lone `-`. Any other argument is either a command flag (`-c`, and any
+# short flag carrying c, as runsCommand in src/runtime/foreground.ts:28 reads it; PowerShell's -Command/-File/-Encoded
+# Command too), a script or a value (`bash launch.sh`, `bash -l` with a login name after it), or a shell that already
+# consumed its input — none is a bare prompt, so the pane is skipped rather than typed into. The caller runs every 5
+# minutes, so an unknown shape is refused, not guessed at (2026-12-10 review).
+COMMAND_FLAG = re.compile(r"^-[A-Za-z]*[cC][A-Za-z]*$")
+POWERSHELL_COMMAND = {"-c", "-command", "-f", "-file", "-e", "-ec", "-encodedcommand"}
+
+def idle_args(argv, name):
+    return not argv or argv == ["-"]
+
 home, omo = sys.argv[1], sys.argv[2]
 cfg = json.load(open(os.path.join(home, "config.json")))
 chat = set(cfg.get("chatLanes", []))
@@ -31,7 +49,26 @@ for path in sorted(glob.glob(os.path.join(home, "lanes", "*.json"))):
     if key in chat or status != "working" or ref.get("runtime") != "hc": continue
     t = hc("get", ref.get("id", ""))
     if not t or t.get("state") != "live": continue
-    if (t.get("foreground") or {}).get("name") == "omo": continue
+    fg = (t.get("foreground") or {})
+    if fg.get("name") == "omo": continue
+    # `hc send` types into whatever runs in the pane. Only a bare interactive shell accepts a command line: a pane
+    # whose foreground is `sh -c "… devin …"` reports name=bash yet runs Devin, and the caller runs every 5 minutes —
+    # one mis-send became five "resume" prompts typed into a Devin pane (2026-12-07). So the shell must also be idle:
+    # argv is exactly the shell, and that shell is not already running the session's omo.
+    argv = fg.get("argv") or []
+    # A bare interactive shell: argv[0] and only the shell's own options; see idle_args.
+    # The name is normalized the way src/runtime/foreground.ts does (`-zsh` is a login zsh) and the shell list is that
+    # file's SHELLS: a pane revived as `-bash` or `dash` must not be skipped forever.
+    # The same evidence rules as interactiveShellInFront (src/runtime/foreground.ts): a runtime that named nothing is
+    # unknown, a record with no argv is read by its name, busybox's applet stands for the shell, and argv is positional
+    # (only the arguments after the program count).
+    rest = [str(a) for a in argv[1:]]
+    name = os.path.basename(str(fg.get("name") or "")).lstrip("-").lower()
+    if name == "busybox" and rest:
+        name, rest = os.path.basename(rest[0]).lstrip("-").lower(), rest[1:]
+    idle_shell = bool(fg.get("name")) and name in SHELLS and idle_args(rest, name)
+    if not idle_shell:
+        print(f"LANE_REVIVE_SKIP {key} {ref['id']}: foreground is {fg.get('name') or 'unknown'}, not an idle shell"); continue
     f = session_file(key, lane.get("cwd", ""))
     if not f:
         print(f"LANE_REVIVE_SKIP {key} {ref['id']}: no session file"); continue

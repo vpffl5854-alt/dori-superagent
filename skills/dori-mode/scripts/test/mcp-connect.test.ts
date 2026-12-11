@@ -117,8 +117,9 @@ test("the catalog names each verified service once and an unknown id resolves to
   expect(catalogEntry("airtable")).toBeUndefined();
 });
 
-test("the child omo keeps the lane's environment but loses the engine-trust pair that kills it", () => {
+test("the child omo keeps the lane's environment but loses the engine-trust pair and BUN_BE_BUN that kill it", () => {
   const env = omoEnvironment("/agent", {
+    BUN_BE_BUN: "1",
     HOME: "/home/me",
     PATH: "/bin",
     SENPI_ENGINE_TRUST: '{"v":1}',
@@ -127,6 +128,7 @@ test("the child omo keeps the lane's environment but loses the engine-trust pair
   });
   expect(env["SENPI_ENGINE_TRUST"]).toBeUndefined();
   expect(env["SENPI_ENGINE_TRUST_HOP"]).toBeUndefined();
+  expect(env["BUN_BE_BUN"]).toBeUndefined();
   expect(env["HOME"]).toBe("/home/me");
   expect(env["OMO_CODING_AGENT_DIR"]).toBe("/agent");
   expect(env["SENPI_CODING_AGENT_DIR"]).toBe("/agent");

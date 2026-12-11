@@ -80,6 +80,13 @@ test("a plain-Korean rewrite is used only when every link, amount and count surv
   expect(keepsFacts(raw, "")).toBe(false);
 });
 
+test("a rewrite may reword the approved line but not drop it, and the counts stay as they were", () => {
+  const raw = "[승인됨, 시작 대기] 7개 — fix-a, fix-b\n[문제] 3건";
+  expect(keepsFacts(raw, "[승인됨, 시작 대기] 7개 — fix-a, fix-b 외 5\n[문제] 3건 발생")).toBe(true);
+  expect(keepsFacts(raw, "[문제] 3건 발생")).toBe(false);
+  expect(keepsFacts(raw, "[승인됨, 시작 대기] 7개 — fix-a\n[문제] 5건")).toBe(false);
+});
+
 test("alerts that could wait show up in their own section", () => {
   const text = renderBriefing({
     now,
@@ -93,4 +100,24 @@ test("alerts that could wait show up in their own section", () => {
   });
   expect(text).toContain("[알림] 1건\n- SNS: 유튜브 셀렉터를 자동으로 고침");
   expect(text).not.toContain("밤사이 새로 생긴 일 없음");
+});
+
+test("what the owner already approved is one line with a count and a few names, never section lines", () => {
+  const text = renderBriefing({
+    now,
+    finished: [],
+    working: [],
+    lost: [],
+    faults: [],
+    shorts: [],
+    approvals: ["hunt-bun-1: oven-sh/bun#1"],
+    approved: ["fix-a", "fix-b", "fix-c", "fix-d", "fix-e", "fix-f", "fix-g"],
+  });
+  expect(text).toContain("[승인됨, 시작 대기] 7개 — fix-a, fix-b, fix-c, fix-d, fix-e 외 2");
+  expect(text).not.toContain("- fix-a");
+  expect(text.split("\n").filter((l) => l.startsWith("[승인됨"))).toHaveLength(1);
+  expect(text.indexOf("[승인 기다리는 것]")).toBeLessThan(text.indexOf("[승인됨"));
+  expect(
+    renderBriefing({ now, finished: [], working: [], lost: [], faults: [], shorts: [], approvals: [] }),
+  ).not.toContain("[승인됨");
 });

@@ -11,6 +11,9 @@ import type { DoriConfig } from "./config.ts";
 import { findWindow, type MacTask, type Win } from "./mac.ts";
 import { enginePath, foregroundGranted, openEngine } from "./mac-engine.ts";
 import { type GoalResult, runGoal } from "./mac-goal.ts";
+import { goalReport } from "./mac-goal-report.ts";
+
+export { goalReport };
 import { sendCmd } from "./browser-bridge.ts";
 import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.ts";
 import type { Browser } from "./mac-web.ts";
@@ -25,7 +28,7 @@ import { run } from "./run.ts";
 
 type Learned = Record<string, MacTask>;
 const loginHelpers = { activate: safariToFront, frontApp: frontBundle, click: handClick };
-const learnedPath = (config: DoriConfig): string => macDir(config, "learned.json");
+const learnedPath = (config: DoriConfig) => macDir(config, "learned.json");
 const readLearned = (config: DoriConfig): Learned =>
   existsSync(learnedPath(config)) ? (JSON.parse(readFileSync(learnedPath(config), "utf8")) as Learned) : {};
 /** The same request in other spacing or punctuation is the same request. */
@@ -35,7 +38,6 @@ export const goalKey = (goal: string): string =>
     .replace(/[\s.,!?~]+/g, "")
     .toLowerCase();
 
-/** Opens an app in the background; a Korean name ("계산기") is found through Spotlight's localized names. */
 /** The name the Mac shows for an app (its display name, "TextEdit" -> "텍스트 편집기"); the name itself otherwise. */
 export const shownAppName = async (app: string): Promise<string> => {
   const q = (field: string) =>
@@ -156,7 +158,10 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       appName: shownAppName,
       autoSend: c.autoSend ?? false,
       settingsFree: c.settingsFree ?? false,
-      waitPassword: (app, inWindow) => waitPassword(config, engine, app, undefined, inWindow),
+      // The window id travels with the app: with two SecurityAgent sheets up, reading one sheet and pressing the other
+      // is the failure this pins (2026-12-10 review).
+      waitPassword: (app, inWindow) =>
+        waitPassword(config, engine, app, { ...(inWindow === undefined ? {} : { inWindow }) }),
       tips: (app) => tipsOf(macDir(config), app),
       learnTip: async (app, turns) => {
         const t = await ask("deepseek", c.think ?? {}, tipPrompt(goal, app, turns), run, macDir(config));
@@ -187,16 +192,6 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
   }
 };
 
-export const goalReport = (goal: string, g: GoalResult & { replayed: boolean }): string =>
-  [
-    `${g.ok ? "맥 작업 끝" : g.held ? "맥 작업 승인 대기" : "맥 작업 실패"}: ${goal}`,
-    g.text,
-    ...(g.history.length ? ["한 일:", ...g.history.map((h, i) => `${i + 1}. ${h.act} → ${h.result}`)] : []),
-    g.replayed ? "모델: 안 씀 (배운 순서)" : `모델: ${g.tiers.join(" → ") || "-"}`,
-    ...(g.ok && g.recipe ? ["다음엔 이 순서를 그대로 해요 (모델 없이)"] : []),
-  ].join("\n");
-
-/** Hands the result to the asker's own command too (`reply`, e.g. doritalk-say for a 도리톡 room): `… [--photo F] "<text>"`. */
 const replyWith = async (
   reply: readonly string[] | undefined,
   text: string,
@@ -238,6 +233,7 @@ export const doAndReport = async (
     held: g.held,
     text: g.text,
     turns: g.history,
+    ...(g.intent ? { intent: g.intent } : {}),
   });
   console.log(`MAC_DO ${id} ok=${g.ok} tiers=${g.tiers.join(">") || "recipe"}\n${text}`);
   if (bot && chatId) {

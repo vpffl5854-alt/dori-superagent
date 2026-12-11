@@ -29,6 +29,7 @@ const invokeInbound = async (stateDir: string, ownerId: string) => {
       `DORI_SLACK_OWNER_ID=${ownerId}`,
       "DORI_SLACK_TOKEN=xoxp-not-a-real-token",
       `DORI_TEST_FETCH_LOG=${log}`,
+      `DORI_SENT_LOG=${join(stateDir, "state", "sent.log")}`,
       process.execPath,
       "--preload",
       recorder,
