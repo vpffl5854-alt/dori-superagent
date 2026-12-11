@@ -72,8 +72,11 @@ test("a refused owner id stops `dori inbound slack` before it calls Slack", asyn
 
 test("with no token, a refused owner id still answers with its own line, not a missing token", async () => {
   // The gate is read before the dependencies are built: the operator who pasted the wrong id must hear about that id, not
-  // about a token that may well be missing too.
+  // about a token that may well be missing too. Both token sources are cleared, or a shell with DORI_SLACK_TOKEN_FILE set
+  // would hand the child a token and the test would pass without the reorder it exists to pin (review LOW).
   const state = withState();
+  const saved = process.env["DORI_SLACK_TOKEN_FILE"];
+  delete process.env["DORI_SLACK_TOKEN_FILE"];
   try {
     const r = await invokeInbound(state.dir, "A0AB12CD3", undefined);
     expect(r.code).toBe(1);
@@ -81,6 +84,7 @@ test("with no token, a refused owner id still answers with its own line, not a m
     expect(r.err).not.toContain("DORI_SLACK_TOKEN is not set");
     expect(r.calls).toEqual([]);
   } finally {
+    if (saved !== undefined) process.env["DORI_SLACK_TOKEN_FILE"] = saved;
     state.done();
   }
 });
