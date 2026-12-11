@@ -12,7 +12,7 @@ import type { Engine, Reply } from "./mac-engine.ts";
  */
 
 export type Press = { readonly reply: Reply; readonly action: string };
-export type Replay = Press & { readonly tried: readonly string[] };
+export type Replay = Press & { readonly tried: readonly string[]; readonly reread?: boolean };
 export type Node = {
   readonly ref: string;
   readonly role: string;
@@ -55,7 +55,10 @@ export const guardUnchanged = (r: Reply, action: string): boolean =>
 
 export const SETTLE_MS = 1_200;
 
-const LADDER = (a: readonly string[]): string[] => AX_ACTIONS.filter((x) => a.includes(x));
+/** AXOpen is only tried where opening is the press (the Finder sidebar: a volume, a device); a file row would run its
+ * file. Everywhere else the ladder stops at AXPress/AXConfirm, and an open-only control is left for the owner's call. */
+const LADDER = (a: readonly string[], open: boolean): string[] =>
+  AX_ACTIONS.filter((x) => a.includes(x) && (x !== "AXOpen" || open));
 
 export const textSnapshot = async (e: Engine, windowId: string): Promise<string> =>
   ((await e.call("ax.snapshot", { target: windowId, opts: { all: true, maxNodes: 3000 } })).result as { text?: string })
@@ -70,9 +73,7 @@ export const nodeOf = async (e: Engine, ref: string): Promise<Node | undefined> 
 export const INPUT_ROLE = /^(?:ax)?(?:text ?field|text ?area|search ?field|combo ?box|secure ?text ?field)$/i;
 
 /** The steps 맥손 may try on a control: what it advertises, in the ladder's order, without AXPick. */
-export const pressable = (node: Node): string[] => LADDER(node.actions ?? []);
-
-/** Whether a ref is an input: its node's role, else the snapshot, else one role query. */
+export const pressable = (node: Node, open = true): string[] => LADDER(node.actions ?? [], open);
 
 /** The input refs in one role query round, or undefined when the engine answers none of them. */
 const roles = async (e: Engine, windowId: string): Promise<string[] | undefined> => {
@@ -112,7 +113,11 @@ export const childNameIn = (snapshot: string, ref: string): string | undefined =
   return undefined;
 };
 
-/** Every ref a reading names: the title form, and the row that owns a cell in the value form. */
+/**
+ * Every control a reading names, in order: the title form (`- button "X" [ref=eN]`) and the value form
+ * (`- cell [ref=eN]: "X"`) - the latter as the cell itself first, then the row that owns it, since a Finder row lists
+ * no action while its cell is what takes AXOpen.
+ */
 export const refsNamed = (snapshot: string, name: string): string[] => {
   const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const lines = snapshot.split("\n");
@@ -126,15 +131,17 @@ export const refsNamed = (snapshot: string, name: string): string[] => {
       return;
     }
     if (!value.test(line.trim())) return;
+    const cell = /\[ref=(e\d+)\]/.exec(line)?.[1];
+    if (cell) out.push(cell);
     const indent = (/^\s*/.exec(line)?.[0] ?? "").length;
     const owner = lines
       .slice(0, i)
       .map((l) => ({ indent: (/^\s*/.exec(l)?.[0] ?? "").length, ref: /^\s*- [a-z]+ \[ref=(e\d+)\]/.exec(l)?.[1] }))
       .filter((x) => x.ref && x.indent < indent)
       .at(-1)?.ref;
-    out.push(owner ?? /\[ref=(e\d+)\]/.exec(line)?.[1] ?? "");
+    if (owner) out.push(owner);
   });
-  return out.filter(Boolean);
+  return [...new Set(out)];
 };
 
 /**
@@ -148,8 +155,9 @@ export const pressRef = async (
   windowId: string,
   ref: string,
   settle: () => Promise<void>,
-  again?: (read: () => Promise<string>, name?: string) => Promise<string | undefined>,
+  listAgain?: (read: () => Promise<string>, name?: string) => Promise<string[]>,
   name?: string,
+  open = true,
 ): Promise<Replay> => {
   const tried = new Set<string>();
   let inputs: string[] | undefined | null = null;
@@ -164,10 +172,12 @@ export const pressRef = async (
   let at: string = (await refOf(e, windowId, ref, name)) ?? ref;
   let node = await nodeOf(e, at);
   let last: Reply = { error: NOTHING };
+  let reFound = false;
   for (let readings = 1; readings <= READINGS; readings++) {
     // A ref the window never knew is pressed once by that ref alone and its answer decides; a control with nothing on
     // the ladder still gets AXPress; otherwise its advertised actions, in the ladder's order.
-    for (const next of node ? (pressable(node).length ? pressable(node) : ["AXPress"]) : ["AXPress"]) {
+    const options: string[] = node ? (pressable(node, open).length ? pressable(node, open) : ["AXPress"]) : ["AXPress"];
+    for (const next of options) {
       if (next === "AXConfirm" && !(await confirmOk(node))) continue;
       const r = await e.call("ax.perform", { ref: at, action: next });
       tried.add(next);
@@ -179,22 +189,26 @@ export const pressRef = async (
       last = r;
       // A press on a ref the window did not know that comes back "not found" or "invalid element" (-25202) is the
       // stale-ref case: the fresh reading below looks for the control by name instead of stopping here.
-      const stale = (!node || !pressable(node).length) && /-25202\b/.test(r.error?.message ?? "");
-      if (owned(r) || guardUnchanged(r, next) || !(stale || unsupported(r) || notDone(r)))
-        return { reply: r, action: next, tried: [...tried] };
+      const stale = (!node || !pressable(node, open).length) && /-25202\b/.test(r.error?.message ?? "");
       if (stale) break;
+      if (owned(r) || guardUnchanged(r, next) || !(unsupported(r) || notDone(r)))
+        return { reply: r, action: next, tried: [...tried] };
+      if (next === options.at(-1)) break;
     }
-    const found = await again?.(() => textSnapshot(e, windowId), name);
+    let found: string | undefined;
+    const list = (await listAgain?.(() => textSnapshot(e, windowId), name)) ?? [];
+    for (const candidate of list) {
+      if (candidate === at) continue;
+      if ((await nodeOf(e, candidate))?.actions?.length) {
+        found = candidate;
+        break;
+      }
+    }
+    if (!found && list.length === 1) found = list[0];
     if (!found || found === at) break;
     at = found;
     node = await nodeOf(e, at);
+    reFound = reFound || Boolean(node);
   }
-  return { reply: last, action: [...tried].at(-1) ?? "AXPress", tried: [...tried] };
+  return { reply: last, action: [...tried].at(-1) ?? "AXPress", tried: [...tried], reread: reFound };
 };
-
-/**
- * Presses a control's ref with the ladder: the control's own AX actions in the ladder's order (AXPress, AXOpen,
- * AXConfirm), the next one only after -25206 or a -25204 the engine calls safe, AXConfirm never on an input. A ref the
- * window no longer knows, or a press that landed on nothing, reads the window again (again()) and finds the control by
- * name, up to two more readings. A control the engine answers for with nothing on the ladder still gets AXPress.
- */

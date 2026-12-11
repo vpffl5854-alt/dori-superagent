@@ -52,25 +52,21 @@ test("a runTask press by name rereads the window and finds the control under ano
   expect(tried).toEqual(["e12/AXOpen", "e99/AXPress"]);
 });
 
-test("doAct by ref whose row lost its ref finds the row again from an identically shaped reading", async () => {
-  const reading = '- row [ref=e51]\n  - cell [ref=e52]: "새삥"';
+test("doAct by ref whose row lost its ref finds the cell again in an identically shaped reading", async () => {
   const tried: string[] = [];
   const engine: Engine = {
     call: async (method: string, params: Record<string, unknown> = {}) => {
       if (method === "ax.node")
-        return String(params["ref"]) === "e51"
-          ? { result: { ref: "e51", role: "row" } }
-          : String(params["ref"]) === "e52"
-            ? { result: { ref: "e52", role: "cell", actions: ["AXOpen"] } }
-            : { error: { code: -32001, message: "the ref is gone" } };
-      if (method === "ax.snapshot") return { result: { text: reading } };
+        return String(params["ref"]) === "e62"
+          ? { result: { ref: "e62", role: "cell", actions: ["AXOpen"] } }
+          : { error: { code: -32001, message: "the ref is gone" } };
+      if (method === "ax.snapshot") return { result: { text: '- row [ref=e61]\n  - cell [ref=e62]: "새삥"' } };
       if (method === "ax.query") return { result: [] };
       if (method === "ax.children") return { result: [] };
       if (method === "ax.perform") {
         tried.push(String(params["ref"]) + "/" + String(params["action"]));
-        return String(params["ref"]) === "e51"
-          ? { result: {} }
-          : { error: { code: -32005, message: "AX action failed (AXError(-25202))", data: { code: "AxStaleRef" } } };
+        if (String(params["ref"]) === "e62") return { result: {} };
+        return { error: { code: -32005, message: "AX action failed (AXError(-25202))", data: { code: "AxStaleRef" } } };
       }
       return { result: {} };
     },
@@ -90,8 +86,8 @@ test("doAct by ref whose row lost its ref finds the row again from an identicall
       windows: async () => [shown],
     },
   );
-  expect(r.result).toBe("눌렀음");
-  expect(tried).toEqual(["e340/AXPress", "e51/AXPress"]);
+  expect(r.result, JSON.stringify(tried)).toBe("눌렀음 (AXOpen)");
+  expect(tried).toEqual(["e340/AXPress", "e62/AXOpen"]);
 });
 
 test("doAct by ref does not swap a live ref for a name, and holds words that pay or delete", async () => {

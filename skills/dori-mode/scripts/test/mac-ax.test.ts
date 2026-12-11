@@ -120,7 +120,7 @@ test("when no action lands, the caller's again() finds the same control in a fre
   let calls = 0;
   const p = await pressRef(f.engine, "w", "e34", f.settle, async (read) => {
     expect(await read()).toBe("");
-    return ++calls === 1 ? "e399" : undefined;
+    return ++calls === 1 ? ["e399"] : [];
   });
   expect(p.reply.error?.message).toContain("AXError(-25204)");
   expect(f.tried).toEqual(["e34/AXOpen", "e399/AXOpen"]);

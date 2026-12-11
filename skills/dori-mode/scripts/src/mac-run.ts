@@ -1,5 +1,5 @@
 import type { Engine, Reply } from "./mac-engine.ts";
-import { AX_ERROR, owned, pressRef, SETTLE_MS, unsupported } from "./mac-ax.ts";
+import { AX_ERROR, owned, pressRef, refsNamed, SETTLE_MS, unsupported } from "./mac-ax.ts";
 import { findRef, findWindow, type MacTask, parseStep, shownValues, showsValue, type Win } from "./mac.ts";
 import {
   closesWindow,
@@ -64,8 +64,6 @@ export const photo = async (e: Engine, target: string): Promise<Uint8Array<Array
   return r?.data ? new Uint8Array(Buffer.from(r.data, "base64")) : undefined;
 };
 
-/** The engine held the input back for the owner: try again after a wait. */
-
 /** Why the engine refused a step that is not the owner's, in words the owner can act on. */
 const refused = (r: Reply): string =>
   (r.error?.data as { reason?: string } | undefined)?.reason === "occluded"
@@ -110,15 +108,17 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
     if (st.kind === "press" && !ref) return done(false, `"${step}" 버튼을 못 찾았어요`, [], w.id);
     // A press by name: a fresh reading may have the same control under another ref (Finder rebuilds its sidebar).
     const name = st.kind === "press" && !/^e\d+$/.test(step) ? step : undefined;
-    const byName = async (read: () => Promise<string>): Promise<string | undefined> =>
-      name ? findRef(await read(), name) : undefined;
+    const listNamed = async (read: () => Promise<string>): Promise<string[]> => {
+      const snap = await read();
+      return name ? refsNamed(snap, name) : [];
+    };
     let tried: readonly string[] = [];
     for (;;) {
       let r: Reply;
       if (st.kind === "menu") r = await e.call("menus.select", { windowId: w.id, path: st.path });
       else if (st.kind === "key") r = await e.call("keyChord", { target: w.id, keys: st.keys });
       else {
-        const pressed = await pressRef(e, w.id, ref ?? "", settle(o), byName, name);
+        const pressed = await pressRef(e, w.id, ref ?? "", settle(o), listNamed, name, /finder/i.test(t.app));
         tried = pressed.tried;
         r = pressed.reply;
       }
