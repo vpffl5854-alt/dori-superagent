@@ -1,5 +1,5 @@
 /** Where the nightly fixer works and keeps its files (cli-fixer.ts, cli-fixer-decide.ts, cli-incidents.ts). */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
@@ -22,31 +22,11 @@ export const readJson = <T>(path: string): T | undefined => {
     return undefined;
   }
 };
-/** The statuses of a lane that still works on something: anything else (done, lost) no longer holds a fault. */
-export const OPEN_LANE_STATUSES = ["working", "waiting", "ready"] as const;
-
-/** One lane's file: its key, its status, and the fault signature a fix lane carries. */
-export type LaneFile = {
-  readonly key: string;
-  readonly status: string;
-  readonly sig?: string;
+/** The skill registry's `statusOf` for one lane record: a lane with `closedAt` is closed, whatever its status says. */
+export const laneOpen = (home: string, key: string): boolean => {
+  const lane = readJson<{ status?: unknown; closedAt?: unknown }>(join(home, "lanes", `${key}.json`));
+  return lane !== undefined && !lane.closedAt && lane.status !== "closed" && lane.status !== "not-done";
 };
-
-/** Every lane file of this home, done and lost ones included: the scanner tells a starting lane from a finished one. */
-export const laneFiles = (home: string): LaneFile[] =>
-  (existsSync(join(home, "lanes")) ? readdirSync(join(home, "lanes")) : [])
-    .filter((f) => f.endsWith(".json"))
-    .flatMap((f) => {
-      const l = readJson<Partial<LaneFile>>(join(home, "lanes", f));
-      return l?.key ? [{ key: l.key, status: l.status ?? "", ...(l.sig ? { sig: l.sig } : {}) }] : [];
-    });
-
-/** Every lane this home has open: the scanner leaves a fault alone when one of them already holds it. */
-export const openLanes = (home: string): string[] =>
-  laneFiles(home).flatMap((l) => (l.key && isOpenLane(l.status) ? [l.key] : []));
-
-export const isOpenLane = (status: string | undefined): boolean =>
-  (OPEN_LANE_STATUSES as readonly string[]).includes(status ?? "");
 
 export const harnessOf = (config: DoriConfig): readonly string[] =>
   (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness ?? die("no incidents.harness");

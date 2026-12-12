@@ -126,19 +126,3 @@ export const issueTitle = (sig: string): string => `[자동 신고] ${sig.slice(
 /** The backlog brief for a reported fault. Placement: none: the fix is in Dori's own tools, not product code. */
 export const incidentBrief = (key: string, sig: string, url: string, body: string): string =>
   `# ${key}: ${issueTitle(sig)}\n\nPlacement: none\n\n이슈: ${url}\n\n${body}\n`;
-
-/**
- * A lane holds a fault by carrying its signature in its own lane file (`sig`), whether it is open, starting, filtering
- * what it found, or done. A fault whose lane is done or lost is not blocked here but "worked on" (see planScan):
- * occurrences up to that moment are not reported, one after it is.
- */
-export type Held = { readonly key: string; readonly status: string; readonly sig?: string };
-
-export const laneCarries = (
-  sig: string,
-  lanes: readonly Held[],
-  records: (key: string) => string | undefined,
-): Held | undefined => {
-  const night = lanes.filter((l) => l.key.startsWith("fix-self-") && l.status !== "done" && l.status !== "lost");
-  return night.find((l) => l.sig === sig) ?? lanes.find((l) => night.includes(l) && records(l.key) === sig);
-};

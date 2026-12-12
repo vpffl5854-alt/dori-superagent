@@ -13,9 +13,9 @@ import {
 import { dirname, join } from "node:path";
 import { type Cli, type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
-import { cfgOf, laneFiles } from "./fixer-places.ts";
+import { cfgOf, laneOpen } from "./fixer-places.ts";
 import { takenStore } from "./fixer-taken.ts";
-import { incidentBrief, incidentKey, issueBody, issueTitle, laneCarries } from "./incidents.ts";
+import { incidentBrief, incidentKey, issueBody, issueTitle } from "./incidents.ts";
 import { planScan } from "./incident-scan.ts";
 import { run } from "./run.ts";
 
@@ -53,14 +53,13 @@ const statOf = (path: string): { mtimeMs: number; size: number } => {
   return { mtimeMs: st.mtimeMs, size: st.size };
 };
 
-/** One scan, with every outside answer passed in: which logs, which lanes are open, which issues still stand. */
+/** One scan: the logs, and the night's taken records over the registry's lanes (a lane is open unless it has closedAt). */
 const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
   const home = cfgOf(ctx.config).home;
   const logDir = cfg.logDir ?? join(dirname(ctx.config.stateDir), "logs");
   const statePath = join(ctx.config.stateDir, "incidents.json");
   const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { offsets: {}, seen: {} };
   const taken = takenStore(cfgOf(ctx.config).dir, home);
-  const sigOf = (key: string) => taken.of(key);
   const plan = await planScan({
     state,
     logs: existsSync(logDir) ? readdirSync(logDir).filter((n) => n.endsWith(".log")) : [],
@@ -72,12 +71,8 @@ const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
     staleMs: STALE_MS,
     read: readFrom,
     stat: statOf,
-    held: (sig) => {
-      const lane = laneCarries(sig, laneFiles(home), sigOf);
-      if (lane) console.log(`INCIDENT_SKIP ${incidentKey(sig)} held by lane ${lane.key}`);
-      return lane;
-    },
-    finished: (sig) => taken.finished(sig),
+    taken,
+    open: (key) => laneOpen(home, key),
   });
   return { state: plan.state, due: plan.due, statePath };
 };
