@@ -1,7 +1,9 @@
 /**
- * The Mac keychain as dori's one place for secrets (지브 2026-12-06): `dori-<name>` for `secrets/<name>`, keychain first and
- * file second, nothing printed (errors name the service). Launchd jobs have no screen to unlock the keychain at, so a
- * lock (36) never ends the read: the one ask `lock` holds answers every later one.
+ * The Mac keychain as dori's one place for secrets (지브 2026-12-06). A secret is named by its file's name in a secrets
+ * directory (`secrets/discord-token` -> `discord-token`) and lives in the login keychain as the generic password whose
+ * service is `dori-<name>` and whose account is `dori`. Readers ask the keychain first and fall back to the file, so a
+ * half-done move never leaves a token unread; `security` never gets a secret on its command line (ps, logs), only a
+ * `security -i` line on its stdin. Nothing here prints a value: errors name the service and the path.
  */
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -58,46 +60,24 @@ export const vaultDir = (env: Readonly<Record<string, string | undefined>> = pro
 /** `security`'s exit code for an item that is not in the keychain; any other failure is a keychain that would not answer. */
 export const ITEM_NOT_FOUND = 44;
 
-/** 36: the login keychain is locked, and this session (a launchd job) has no screen to unlock it at. */
-export const KC_LOCKED = 36;
-
+/**
+ * One `security` answer for a secret: a value, undefined for a miss (exit 44, or an exit 0 whose output has no password
+ * line), and a throw for anything else, which the file beside it then answers for.
+ */
 const answerOf = (parse: (err: string) => string | undefined, service: string, r: Ran): string | undefined => {
-  if (r.code === ITEM_NOT_FOUND || r.code === KC_LOCKED) return undefined;
+  if (r.code === ITEM_NOT_FOUND) return undefined;
   if (r.code !== 0) throw new Error(`the keychain did not hand over ${service} (security exit ${r.code})`);
-  // Parsed but absent: exit 0 with no password line is a killed process, and a launchd job reads it as a miss.
   return parse(r.err);
 };
-/** What a process remembers about a locked keychain: that it is, and the one ask all later reads share. */
-export type KeychainLock = { locked?: boolean; asked?: Promise<void> };
 
-/** Keychain first, file second. A lock (36) is read once for all, then every read takes what the shared ask brought back. */
-export const keychainVault = (
-  security: Security,
-  platform: string = process.platform,
-  lock: KeychainLock = {},
-): Vault => {
-  const late = new Map<string, string>();
-  const ask = (service: string) => security.call(["find-generic-password", "-a", ACCOUNT, "-s", service, "-g"]);
-  const keep = (service: string) => {
-    const value = answerOf(parseFindPassword, service, ask(service));
-    if (value !== undefined) late.set(service, value);
-  };
-  const get = (service: string) => {
+export const keychainVault = (security: Security, platform: string = process.platform): Vault => ({
+  get: (service) => {
     if (platform !== "darwin") return undefined;
-    if (lock.asked !== undefined) return late.get(service);
-    const r = ask(service);
-    if (r.code === KC_LOCKED) {
-      lock.locked = true;
-      lock.asked = Promise.resolve().then(() => keep(service));
-      return undefined;
-    }
-    const value = answerOf(parseFindPassword, service, r);
-    // A value read after a lock stays for the process, past the cache's ttl: the shared ask never sees it.
-    if (value !== undefined && lock.locked) late.set(service, value);
-    return value;
-  };
-  return { get };
-};
+    const r = security.call(["find-generic-password", "-a", ACCOUNT, "-s", service, "-g"]);
+    return answerOf(parseFindPassword, service, r);
+  },
+});
+
 /** `-g`'s answer, on stderr: `"text"` for a printable value, `0x6162  "ab"` when it has anything else. */
 export const parseFindPassword = (out: string): string | undefined => {
   const line = out

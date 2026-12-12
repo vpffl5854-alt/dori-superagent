@@ -5,8 +5,6 @@ import { join } from "node:path";
 
 import {
   cachedVault,
-  ITEM_NOT_FOUND,
-  type KeychainLock,
   type Security,
   keychainVault,
   parseFindPassword,
@@ -92,55 +90,36 @@ test("security -g's real stderr (macOS, captured with fake values) parses, quote
   expect(parseFindPassword(`    ${hex}`)).toBe("fake\u0001가");
 });
 
-test("a refusal that wants the screen is never repeated, not within the ttl nor after it", () => {
+test("a keychain this Mac keeps its secrets in still answers: launchd jobs read it, they never skip it", () => {
+  // This Mac holds browser-bridge.token and the rest only in the keychain (the files are migrate leftovers), so a vault
+  // that stopped asking it would make launchd jobs mint new tokens (#93 review). With the real lookup, the value is there.
+  const security = fakeSecurity({ "dori-browser-bridge.token": "keychain-token" });
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  expect(readSecretValue(dir, "browser-bridge.token", keychainVault(security, "darwin"), dir)).toBe("keychain-token");
+  expect(readSecretValue(dir, "missing", keychainVault(security, "darwin"), dir)).toBeUndefined();
+});
+
+test("a refused keychain read is remembered for the process, not per ttl: one wait, never a second", () => {
+  // A locked login keychain does not answer with a code: \`security\` waits (107 s measured 2026-12-12, killed by hand), so
+  // realSecurity's 10 s timeout kills it and it reads 127. #42 LOW 2 is that wait coming back every cache ttl.
   let t = 0;
   let asked = 0;
-  const denied: Security = {
+  const refused: Security = {
     call: () => {
       asked += 1;
-      return { code: 51, out: "", err: "User interaction is not allowed." };
+      return { code: 127, out: "", err: "" };
     },
     script: () => ({ code: 0, out: "", err: "" }),
   };
-  const raw = keychainVault(denied, "darwin");
-  const vault = cachedVault(raw, 60_000, () => t);
-  expect(() => vault.get("dori-a")).toThrow("security exit 51");
-  expect(() => vault.get("dori-a")).toThrow("security exit 51");
+  const vault = cachedVault(keychainVault(refused, "darwin"), 60_000, () => t);
+  expect(() => vault.get("dori-a")).toThrow("security exit 127");
+  expect(() => vault.get("dori-a")).toThrow("security exit 127");
   expect(asked).toBe(1);
-  // Not asked again after the ttl either: a launchd job's bridgeToken read waited 10 s per /cmd that way (#42 LOW 2).
   t = 60_000;
-  expect(() => vault.get("dori-a")).toThrow("security exit 51");
-  t = 3_600_000;
-  expect(() => vault.get("dori-a")).toThrow("security exit 51");
+  expect(() => vault.get("dori-a")).toThrow("security exit 127");
+  t = 24 * 3_600_000;
+  expect(() => vault.get("dori-a")).toThrow("security exit 127");
   expect(asked).toBe(1);
-});
-
-test("a keychain this Mac keeps its secrets in still answers while its lock is remembered", async () => {
-  // This Mac holds browser-bridge.token and the rest only in the keychain (the files are migrate leftovers), so ending
-  // the keychain read on a remembered lock made launchd jobs mint new tokens (#93 review). The read that meets the lock
-  // misses; the one ask left behind is shared, and the value it brings back is kept for the rest of the process.
-  const asked: string[] = [];
-  const security = lockThenAnswers({ "dori-browser-bridge.token": "keychain-token" }, asked, false);
-  const dir = mkdtempSync(join(tmpdir(), "vault-"));
-  const lock: KeychainLock = {};
-  const vault = cachedVault(keychainVault(security, "darwin", lock), 60_000);
-  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBeUndefined();
-  expect(lock.locked).toBe(true);
-  await lock.asked;
-  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBe("keychain-token");
-  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBe("keychain-token");
-  expect(asked).toEqual(["dori-browser-bridge.token", "dori-browser-bridge.token"]);
-});
-
-test("a refused shared ask costs nothing more: a remembered lock never asks the keychain again", () => {
-  // The fix must not turn one wait into one per read: while the shared ask is still unsettled, the next reads never
-  // reach \`security\` on their own (they are answered from the lock's memory: nothing, or a value already fetched).
-  const asked: string[] = [];
-  const vault = keychainVault(lockThenAnswers({}, asked, true), "darwin");
-  expect(vault.get("dori-a")).toBeUndefined();
-  expect(vault.get("dori-b")).toBeUndefined();
-  expect(vault.get("dori-c")).toBeUndefined();
-  expect(asked).toEqual(["dori-a"]);
 });
 
 test("a killed ask is a refusal, not a secret: a launchd job reads it from the file, never as a new value", () => {
@@ -192,22 +171,3 @@ test("list reads only service and account: a dump with a password line never yie
   expect(JSON.stringify(listed)).not.toContain(FAKE);
   expect(JSON.stringify(keychainItems(dump))).not.toContain(FAKE);
 });
-
-/** A locked login keychain: the first ask (and every ask while `stillLocked`) answers 36, later ones hand the value over. */
-const lockThenAnswers = (stored: Record<string, string>, asked: string[], stillLocked: boolean): Security => {
-  const seen = new Set<string>();
-  return {
-    call: (args) => {
-      const service = args[args.indexOf("-s") + 1] ?? "";
-      asked.push(service);
-      const fresh = !seen.has(service);
-      seen.add(service);
-      if (stillLocked || fresh)
-        return { code: 36, out: "", err: "security: SecKeychainSearchCopyNext: The specified keychain is locked." };
-      const value = stored[service];
-      if (value === undefined) return { code: ITEM_NOT_FOUND, out: "", err: "The specified item could not be found" };
-      return { code: 0, out: "", err: `password: "${value}"\n` };
-    },
-    script: () => ({ code: 0, out: "", err: "" }),
-  };
-};
