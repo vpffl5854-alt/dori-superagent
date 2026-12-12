@@ -13,7 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import { type Cli, type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
-import { cfgOf, itemSource, openLanes } from "./fixer-places.ts";
+import { cfgOf, openLanes } from "./fixer-places.ts";
 import { takenStore } from "./fixer-taken.ts";
 import { incidentBrief, incidentKey, issueBody, issueTitle, laneHolds } from "./incidents.ts";
 import { planScan } from "./incident-scan.ts";
@@ -74,7 +74,7 @@ const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
     read: readFrom,
     stat: statOf,
     held: (sig) => {
-      const lane = laneHolds(sig, lanes, taken.of, (k) => itemSource(home, k), taken.keys());
+      const lane = laneHolds(sig, lanes, taken.of, taken.keys());
       if (lane) console.log(`INCIDENT_SKIP ${incidentKey(sig)} held by lane ${lane}`);
       return lane;
     },

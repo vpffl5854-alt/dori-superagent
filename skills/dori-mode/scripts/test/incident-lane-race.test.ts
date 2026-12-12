@@ -7,7 +7,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { cfgOf, itemSource, openLanes } from "../src/fixer-places.ts";
+import { cfgOf, openLanes } from "../src/fixer-places.ts";
 import { TAKEN_GRACE_MS, takenStore } from "../src/fixer-taken.ts";
 import { planScan, type Scan } from "../src/incident-scan.ts";
 import { incidentCandidates, pickCandidate, selfKey } from "../src/fixer.ts";
@@ -48,10 +48,7 @@ const scanOf = (dir: string, text: string, state: IncidentState = { offsets: {},
     staleMs: 2 * DAY,
     read: () => ({ text, size: 512 }),
     stat: () => ({ mtimeMs: NIGHT, size: 1 }),
-    held: (sig) => {
-      const lane = laneHolds(sig, openLanes(dir), taken.of, (k) => itemSource(dir, k), taken.keys());
-      return lane;
-    },
+    held: (sig) => laneHolds(sig, openLanes(dir), taken.of, taken.keys()),
   };
 };
 
@@ -133,31 +130,39 @@ test("a fixer that failed to open its lane forgets the record, and the next scan
   }
 });
 
-test("a hunted issue's lane key is never compared with a log signature", () => {
+test("a real logged fault is held between the record and the lane file, and its lane key says nothing about it", async () => {
   const dir = home();
   try {
-    mkdirSync(join(dir, "backlog"), { recursive: true });
-    writeFileSync(join(dir, "backlog", "repo-16.json"), JSON.stringify({ id: "repo-16", source: "owner/repo#16" }));
-    openLane(dir, "fix-repo-16", "waiting");
-    expect(itemSource(dir, "fix-repo-16")).toBe("owner/repo#16");
-    expect(
-      laneHolds(
-        FAULT,
-        openLanes(dir),
-        () => undefined,
-        (k) => itemSource(dir, k),
-        [],
-      ),
-    ).toBeUndefined();
-    expect(
-      laneHolds(
-        "owner/repo#16",
-        openLanes(dir),
-        () => undefined,
-        (k) => itemSource(dir, k),
-        [],
-      ),
-    ).toBe("fix-repo-16");
+    const line = "[2026-12-05T02:00:01Z] READY_CLOSE fix-self-20261204 failed in the pane (key fix-self-20261204)";
+    const sig = signature(line);
+    const two = scanText({ offsets: {}, seen: {} }, "duty.err.log", `${line}\n${line}`, "t0");
+    const three = scanText(two, "duty.err.log", line, "2026-12-05T02:30:01Z");
+    expect(dueIncidents(three, 3)).toEqual([sig]);
+    takenAt(dir, FIX_AT).record(KEY, sig);
+    expect(KEY).not.toBe(sig);
+    const plan = await planScan(scanOf(dir, `${line}\n`, three));
+    expect(plan.due).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("records of finished or expired lanes are swept instead of piling up", () => {
+  const dir = home();
+  try {
+    const done = selfKey(new Date("2026-12-04T02:30:00Z"));
+    const lost = selfKey(new Date("2026-12-03T02:30:00Z"));
+    const open = selfKey(new Date("2026-12-02T02:30:00Z"));
+    takenAt(dir, FIX_AT).record(done, FAULT);
+    takenAt(dir, FIX_AT).record(lost, FAULT);
+    takenAt(dir, FIX_AT).record(open, OTHER);
+    openLane(dir, done, "done");
+    openLane(dir, lost, "lost");
+    openLane(dir, open, "ready");
+    expect(takenStore(join(dir, "state", "fixer"), dir, () => FIX_AT).keys()).toEqual([open]);
+    expect(takenStore(join(dir, "state", "fixer"), dir, () => FIX_AT).keys()).toEqual([open]);
+    takenAt(dir, FIX_AT).record("fix-self-20261201", OTHER);
+    expect(takenStore(join(dir, "state", "fixer"), dir, () => FIX_AT + TAKEN_GRACE_MS).keys()).toEqual([open]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -170,7 +175,7 @@ test("a finished lane no longer holds, and the fixer never reads lanes back", ()
     openLane(dir, KEY, "done");
     expect(openLanes(dir)).toEqual([]);
     const taken = takenAt(dir, NIGHT);
-    expect(laneHolds(FAULT, openLanes(dir), taken.of, () => undefined, taken.keys())).toBeUndefined();
+    expect(laneHolds(FAULT, openLanes(dir), taken.of, taken.keys())).toBeUndefined();
     const seen = { [FAULT]: { count: 9, lastAt: "2026-12-05T02:50:00Z" } };
     expect(incidentCandidates(seen, FIX_AT - DAY).map((c) => c.sig)).toEqual([FAULT]);
   } finally {

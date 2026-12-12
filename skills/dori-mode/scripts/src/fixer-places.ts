@@ -3,7 +3,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
-import { FIX_PREFIX } from "./fixer.ts";
 
 export type FixerConfig = {
   /** Dori's own repository: the live folder the services run, the remote and branch fixes go to. */
@@ -31,12 +30,6 @@ export const openLanes = (home: string): string[] =>
     .flatMap((l) =>
       l?.key && (l.status === "working" || l.status === "waiting" || l.status === "ready") ? [l.key] : [],
     );
-
-/** The source issue of a backlog item (`owner/repo#n`), where a hunted issue's lane and the scanner's issue meet. */
-export const itemSource = (home: string, key: string): string | undefined => {
-  const id = key.startsWith(FIX_PREFIX) ? key.slice(FIX_PREFIX.length) : key;
-  return readJson<{ source?: string }>(join(home, "backlog", `${id}.json`))?.source;
-};
 
 export const harnessOf = (config: DoriConfig): readonly string[] =>
   (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness ?? die("no incidents.harness");

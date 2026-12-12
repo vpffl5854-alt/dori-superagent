@@ -3,10 +3,11 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { basename, join } from "node:path";
 
 /**
- * How long a taken record without a lane file holds its fault: a scan that runs while the worktree is made and the lane
- * starts must see it, but a lane that never opened (worktree or start failed) must not suppress the fault for good.
+ * How long a taken record without a lane file holds its fault: longer than the fixer's own steps before `dori start`
+ * (fetch 2m + worktree 2m + install 10m + start 3m), so a scan during a slow install still sees it; a lane that never
+ * opened (worktree or start failed, or nothing came of it) must not suppress the fault for good.
  */
-export const TAKEN_GRACE_MS = 15 * 60_000;
+export const TAKEN_GRACE_MS = 20 * 60_000;
 
 export type Taken = {
   /** Keys whose record still holds: its lane is open, or no lane file exists yet and the record is younger than grace. */
@@ -52,8 +53,15 @@ export const takenStore = (
     if (status !== undefined) return true;
     return now() - (entries.get(key)?.at ?? 0) < grace;
   };
+  // A finished, dropped or never-opened lane's record is swept once it stops holding: nightly keys otherwise pile up.
+  const sweep = (): void => {
+    for (const key of [...entries.keys()]) if (!holds(key)) entries.delete(key);
+  };
   return {
-    keys: () => [...entries.keys()].filter(holds),
+    keys: () => {
+      sweep();
+      return [...entries.keys()];
+    },
     of: (key) => entries.get(key)?.sig,
     record: (key, sig) => {
       mkdirSync(join(dir, "taken"), { recursive: true });
