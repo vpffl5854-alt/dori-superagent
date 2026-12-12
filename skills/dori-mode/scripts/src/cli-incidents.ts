@@ -78,6 +78,7 @@ const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
       if (lane) console.log(`INCIDENT_SKIP ${incidentKey(sig)} held by lane ${lane}`);
       return lane;
     },
+    handled: (sig) => taken.finished(sig),
   });
   return { state: plan.state, due: plan.due, statePath };
 };

@@ -49,6 +49,7 @@ const scanOf = (dir: string, text: string, state: IncidentState = { offsets: {},
     read: () => ({ text, size: 512 }),
     stat: () => ({ mtimeMs: NIGHT, size: 1 }),
     held: (sig) => laneHolds(sig, openLanes(dir), taken.of, taken.keys()),
+    handled: (sig) => taken.finished(sig),
   };
 };
 
@@ -100,14 +101,17 @@ test("a taken record holds through the lane-file gap until its grace runs out", 
   }
 });
 
-test("the lane-file gap holds the fault, and grace or a finished lane releases it", async () => {
+test("the lane-file gap holds the fault, and a finished lane ends it as worked on rather than reporting it", async () => {
   const dir = home();
   try {
     takenAt(dir, FIX_AT).record(KEY, FAULT);
-    expect((await planScan(scanOf(dir, `${FAULT}\n${FAULT}\n${FAULT}`))).due).not.toContain(FAULT);
+    const held = await planScan(scanOf(dir, `${FAULT}\n${FAULT}\n${FAULT}`));
+    expect(held.due).not.toContain(FAULT);
     for (const status of ["done", "lost"]) {
       openLane(dir, KEY, status);
-      expect((await planScan(scanOf(dir, `${FAULT}\n${FAULT}\n${FAULT}`))).due).toContain(FAULT);
+      const plan = await planScan(scanOf(dir, `${FAULT}\n${FAULT}\n${FAULT}`, held.state));
+      expect(plan.due).not.toContain(FAULT);
+      expect(plan.state.seen[FAULT]?.handledBy).toBe(KEY);
     }
     openLane(dir, KEY, "waiting");
     expect((await planScan(scanOf(dir, `${FAULT}\n${FAULT}\n${FAULT}`))).due).not.toContain(FAULT);
@@ -163,6 +167,49 @@ test("records of finished or expired lanes are swept instead of piling up", () =
     expect(takenStore(join(dir, "state", "fixer"), dir, () => FIX_AT).keys()).toEqual([open]);
     takenAt(dir, FIX_AT).record("fix-self-20261201", OTHER);
     expect(takenStore(join(dir, "state", "fixer"), dir, () => FIX_AT + TAKEN_GRACE_MS).keys()).toEqual([open]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fault held for a lane that then finished is marked worked on and never reported", async () => {
+  const dir = home();
+  try {
+    takenAt(dir, FIX_AT).record(KEY, FAULT);
+    openLane(dir, KEY, "working");
+    const held = await planScan(scanOf(dir, `${FAULT}\n${FAULT}\n${FAULT}`));
+    expect(held.due).toEqual([]);
+    expect(held.state.seen[FAULT]?.handledBy).toBeUndefined();
+
+    openLane(dir, KEY, "done");
+    const afterDone = await planScan(scanOf(dir, "", held.state));
+    expect(afterDone.due).toEqual([]);
+    expect(afterDone.state.seen[FAULT]?.handledBy).toBe(KEY);
+
+    const nextDay = await planScan({ ...scanOf(dir, "", afterDone.state), at: "2026-12-06T03:00:00Z" });
+    expect(nextDay.due).toEqual([]);
+    expect(nextDay.state.seen[FAULT]?.handledBy).toBe(KEY);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the offset key is the joined path, so a configured logDir with a trailing slash keeps its offsets", async () => {
+  const dir = home();
+  try {
+    const seen: string[] = [];
+    const state = (
+      await planScan({
+        ...scanOf(dir, `${FAULT}`),
+        logDir: `${join(dir, "state", "logs")}/`,
+        read: (path) => {
+          seen.push(path);
+          return { text: "", size: 7 };
+        },
+      })
+    ).state;
+    expect(seen).toEqual([join(dir, "state", "logs", "duty.err.log")]);
+    expect(state.offsets[join(dir, "state", "logs", "duty.err.log")]).toBe(7);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

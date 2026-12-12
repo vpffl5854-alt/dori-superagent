@@ -22,14 +22,18 @@ export const readJson = <T>(path: string): T | undefined => {
     return undefined;
   }
 };
+/** The statuses of a lane that still works on something: anything else (done, lost) no longer holds a fault. */
+export const OPEN_LANE_STATUSES = ["working", "waiting", "ready"] as const;
+
 /** Every lane this home has open: the scanner leaves a fault alone when one of them already holds it. */
 export const openLanes = (home: string): string[] =>
   (existsSync(join(home, "lanes")) ? readdirSync(join(home, "lanes")) : [])
     .filter((f) => f.endsWith(".json"))
     .map((f) => readJson<{ key?: string; status?: string }>(join(home, "lanes", f)))
-    .flatMap((l) =>
-      l?.key && (l.status === "working" || l.status === "waiting" || l.status === "ready") ? [l.key] : [],
-    );
+    .flatMap((l) => (l?.key && isOpenLane(l.status) ? [l.key] : []));
+
+export const isOpenLane = (status: string | undefined): boolean =>
+  (OPEN_LANE_STATUSES as readonly string[]).includes(status ?? "");
 
 export const harnessOf = (config: DoriConfig): readonly string[] =>
   (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness ?? die("no incidents.harness");

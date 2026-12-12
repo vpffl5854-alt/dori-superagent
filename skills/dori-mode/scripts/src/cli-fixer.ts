@@ -211,7 +211,7 @@ const night: Command = async ({ values, config }) => {
     timeoutMs: 180_000,
   });
   if (s.code !== 0) {
-    taken?.forget(key);
+    if (!existsSync(join(c.home, "lanes", `${key}.json`))) taken?.forget(key);
     return void console.log(`FIXER_FAILED start ${(s.err || s.out).trim().slice(0, 300)}`);
   }
   writeFileSync(triedPath, JSON.stringify({ ...tried, [tag]: now.toISOString() }, null, 2));
