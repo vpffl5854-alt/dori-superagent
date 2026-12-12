@@ -16,7 +16,7 @@ import { fill } from "./config.ts";
 import { cfgOf, itemSource, openLanes } from "./fixer-places.ts";
 import { takenStore } from "./fixer-taken.ts";
 import { incidentBrief, incidentKey, issueBody, issueTitle, laneHolds } from "./incidents.ts";
-import { type IncidentFile, issueSig, issueStands, planScan } from "./incident-scan.ts";
+import { planScan } from "./incident-scan.ts";
 import { run } from "./run.ts";
 
 export type IncidentsConfig = {
@@ -37,7 +37,7 @@ const FIRST_LOOK = 200_000;
 const MAX_REPORTS_PER_RUN = 3;
 const STALE_MS = 2 * 86_400_000;
 
-const readFrom = (path: string, offset: number, _at: number): { text: string; size: number } => {
+const readFrom = (path: string, offset: number): { text: string; size: number } => {
   const size = statSync(path).size;
   const start = offset > size ? 0 : offset;
   if (size === start) return { text: "", size };
@@ -48,9 +48,9 @@ const readFrom = (path: string, offset: number, _at: number): { text: string; si
   return { text: buf.toString("utf8"), size };
 };
 
-const readAfter = (path: string): IncidentFile => {
+const statOf = (path: string): { mtimeMs: number; size: number } => {
   const st = statSync(path);
-  return { offset: 0, mtimeMs: st.mtimeMs, size: st.size };
+  return { mtimeMs: st.mtimeMs, size: st.size };
 };
 
 /** One scan, with every outside answer passed in: which logs, which lanes are open, which issues still stand. */
@@ -72,14 +72,12 @@ const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
     firstLook: FIRST_LOOK,
     staleMs: STALE_MS,
     read: readFrom,
-    stat: readAfter,
+    stat: statOf,
     held: (sig) => {
-      const lane = laneHolds(sig, lanes, taken.of, (k) => itemSource(home, k), issueSig, taken.keys());
+      const lane = laneHolds(sig, lanes, taken.of, (k) => itemSource(home, k), taken.keys());
       if (lane) console.log(`INCIDENT_SKIP ${incidentKey(sig)} held by lane ${lane}`);
       return lane;
     },
-    issueOpen: async (issue: string) =>
-      !issueStands(await run(["gh", "issue", "view", issue, "--json", "state"], { timeoutMs: 30_000 })),
   });
   return { state: plan.state, due: plan.due, statePath };
 };

@@ -118,33 +118,27 @@ export const incidentBrief = (key: string, sig: string, url: string, body: strin
   `# ${key}: ${issueTitle(sig)}\n\nPlacement: none\n\n이슈: ${url}\n\n${body}\n`;
 
 /**
- * The signature an open fixer lane took, or undefined when none did. A night lane's key is `fix-self-<day>` and the
- * fault it chose is written beside it in `<stateDir>/fixer/taken/<key>.json`; a hunted issue's key is
- * `fix-<hunt key>` and the issue it fixes is the source of its backlog item. Read before a report so one fault never
- * gets a lane and an issue both (2026-12-05, LOW 2 on #22: the fixer skipped reported faults, the scanner knew nothing
- * of lanes). Only the scanner looks at lanes, the fixer never looks back, so neither waits on the other.
+ * The key of an open lane that already holds `sig`, or undefined. A night lane's key is `fix-self-<day>` and the fault
+ * it chose is written beside it in `<stateDir>/fixer/taken/<key>.json`; a hunted issue's key is `fix-<hunt key>` and
+ * the issue it fixes is the source of its backlog item. Read before a report so one fault never gets a lane and an
+ * issue both (2026-12-05, LOW 2 on #22: the fixer skipped reported faults, the scanner knew nothing of lanes). Only the
+ * scanner looks at lanes, the fixer never looks back, so neither waits on the other. `taken` also carries keys whose
+ * lane file does not exist yet (the fixer recorded the fault before it started the lane); finished keys are not in it.
  */
 export const laneHolds = (
   sig: string,
   lanes: readonly string[],
   night: (key: string) => string | undefined,
   itemSource: (key: string) => string | undefined,
-  issueSig?: (issue: string) => string | undefined,
   taken?: readonly string[],
 ): string | undefined => {
   for (const key of lanes) {
-    const held = key.startsWith("fix-self-")
-      ? night(key)
-      : itemSource(key)
-        ? issueSig?.(itemSource(key) ?? "")
-        : undefined;
-    if (held === sig) return key;
+    if (key.startsWith("fix-self-")) {
+      if (night(key) === sig) return key;
+    } else if (itemSource(key) === sig) return key;
   }
-  // A night lane records its fault before `dori start` writes the lane file: that window still counts, unless the
-  // lane's key names one that finished (done/lost), which covers a signature its closed lane had.
   for (const key of taken ?? []) {
-    if (!key.startsWith("fix-self-") || lanes.includes(key)) continue;
-    if (night(key) === sig) return key;
+    if (key.startsWith("fix-self-") && !lanes.includes(key) && night(key) === sig) return key;
   }
   return undefined;
 };

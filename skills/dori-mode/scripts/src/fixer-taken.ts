@@ -1,45 +1,69 @@
 /** Which fault each night lane took, beside its key under <stateDir>/fixer/taken/ (incidents.ts, cli-incidents.ts). */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
+/**
+ * How long a taken record without a lane file holds its fault: a scan that runs while the worktree is made and the lane
+ * starts must see it, but a lane that never opened (worktree or start failed) must not suppress the fault for good.
+ */
+export const TAKEN_GRACE_MS = 15 * 60_000;
+
 export type Taken = {
-  /** Every lane key with a taken record; a key whose lane `done`/`lost` already is not in it. */
+  /** Keys whose record still holds: its lane is open, or no lane file exists yet and the record is younger than grace. */
   readonly keys: () => string[];
   /** The signature `<key>` took, or undefined when that lane took none. */
   readonly of: (key: string) => string | undefined;
   readonly record: (key: string, sig: string) => void;
+  readonly forget: (key: string) => void;
 };
 
-const CLOSED = ["done", "lost"];
+type Entry = { readonly sig: string; readonly at: number };
+
+const laneStatus = (home: string | undefined, key: string): string | undefined => {
+  if (!home) return undefined;
+  try {
+    const lane = JSON.parse(readFileSync(join(home, "lanes", `${key}.json`), "utf8")) as { status?: unknown };
+    return typeof lane.status === "string" ? lane.status : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /**
- * A night lane opens after this is written, so a scan that passes while its worktree is made already leaves the fault.
- * A key whose `<home>/lanes/<key>.json` says done/lost is out of `keys`: that lane no longer holds anything.
+ * A night lane opens after `record`, so a scan passing while its worktree is made leaves the fault. A key whose lane is
+ * done/lost is out at once; a key with no lane file at all is out once its record is older than `grace`.
  */
-export const takenStore = (dir: string, home?: string): Taken => {
-  const byKey = new Map<string, string>();
+export const takenStore = (
+  dir: string,
+  home: string | undefined,
+  now: () => number = Date.now,
+  grace = TAKEN_GRACE_MS,
+): Taken => {
+  const entries = new Map<string, Entry>();
   try {
     for (const f of readdirSync(join(dir, "taken")).filter((n) => n.endsWith(".json"))) {
-      const sig = (JSON.parse(readFileSync(join(dir, "taken", f), "utf8")) as { sig?: unknown }).sig;
-      if (typeof sig === "string" && sig) byKey.set(basename(f, ".json"), sig);
+      const o = JSON.parse(readFileSync(join(dir, "taken", f), "utf8")) as { sig?: unknown; at?: unknown };
+      if (typeof o.sig === "string" && o.sig) entries.set(basename(f, ".json"), { sig: o.sig, at: Number(o.at) || 0 });
     }
   } catch {}
-  const finished = (key: string): boolean => {
-    if (!home) return false;
-    try {
-      const lane = JSON.parse(readFileSync(join(home, "lanes", `${key}.json`), "utf8")) as { status?: unknown };
-      return typeof lane.status === "string" && CLOSED.includes(lane.status);
-    } catch {
-      return false;
-    }
+  const holds = (key: string): boolean => {
+    const status = laneStatus(home, key);
+    if (status === "done" || status === "lost") return false;
+    if (status !== undefined) return true;
+    return now() - (entries.get(key)?.at ?? 0) < grace;
   };
   return {
-    keys: () => [...byKey.keys()].filter((key) => !finished(key)),
-    of: (key) => byKey.get(key),
+    keys: () => [...entries.keys()].filter(holds),
+    of: (key) => entries.get(key)?.sig,
     record: (key, sig) => {
       mkdirSync(join(dir, "taken"), { recursive: true });
-      writeFileSync(join(dir, "taken", `${key}.json`), JSON.stringify({ sig }, null, 2));
-      byKey.set(key, sig);
+      const at = now();
+      writeFileSync(join(dir, "taken", `${key}.json`), JSON.stringify({ sig, at }, null, 2));
+      entries.set(key, { sig, at });
+    },
+    forget: (key) => {
+      rmSync(join(dir, "taken", `${key}.json`), { force: true });
+      entries.delete(key);
     },
   };
 };
