@@ -1,6 +1,7 @@
 /** Which fault each night lane took, beside its key under <stateDir>/fixer/taken/ (incidents.ts, cli-incidents.ts). */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { laneEnded, laneFile } from "./fixer-places.ts";
 
 /**
  * How long a taken record with no lane file holds its fault: `dori start` is called only after the fixer's own steps
@@ -18,7 +19,7 @@ export type Taken = {
   /** Keys whose record holds its fault: the lane is open, or `dori start` has not been called yet within grace. */
   readonly keys: () => string[];
   readonly of: (key: string) => string | undefined;
-  /** The key whose record carries `sig` (ended or not): a fault is asked about by signature. */
+  /** The newest record (`at`) whose signature is `sig`: a later night's record is never hidden by an older one. */
   readonly ofKey: (sig: string) => string | undefined;
   readonly record: (key: string, sig: string) => void;
   readonly drop: (key: string) => void;
@@ -28,31 +29,10 @@ export type Taken = {
 
 type Entry = { readonly sig: string; readonly at: number; readonly ended?: string };
 
-/** The registry's lane file: `closedAt` and `status` are what this reader trusts (see `statusOf` in the skill registry). */
-export const laneFile = (home: string | undefined, key: string): { status: string; closedAt?: string } | undefined => {
-  if (!home) return undefined;
-  try {
-    const l = JSON.parse(readFileSync(join(home, "lanes", `${key}.json`), "utf8")) as {
-      status?: unknown;
-      closedAt?: unknown;
-    };
-    return {
-      status: typeof l.status === "string" ? l.status : "working",
-      ...(typeof l.closedAt === "string" ? { closedAt: l.closedAt } : {}),
-    };
-  } catch {
-    return undefined;
-  }
-};
-
-/** The skill registry's `statusOf`: a lane with `closedAt` is closed, whatever its status field still says; `not-done` is a failed claim. */
-export const laneEnded = (l: { status: string; closedAt?: string }): boolean =>
-  l.closedAt !== undefined || l.status === "closed" || l.status === "not-done";
-
 /**
  * The one record of what a night lane took; nothing here writes a lane file, since `dori start` refuses a key that has
  * one. A record holds the fault while `dori start` has not been called or the lane is still open; once the lane ended
- * the end time is kept beside it (they are swept together the next day), so a scan knows the fault was worked on.
+ * the end time is kept beside it (both are swept a day later), so a scan knows the fault was worked on.
  */
 export const takenStore = (
   dir: string,
@@ -61,9 +41,11 @@ export const takenStore = (
   grace = TAKEN_GRACE_MS,
 ): Taken => {
   const entries = new Map<string, Entry>();
-  try {
-    for (const f of readdirSync(join(dir, "taken")).filter((n) => n.endsWith(".json"))) {
-      const o = JSON.parse(readFileSync(join(dir, "taken", f), "utf8")) as {
+  const takenDir = join(dir, "taken");
+  for (const f of existsSync(takenDir) ? readdirSync(takenDir) : []) {
+    if (!f.endsWith(".json")) continue;
+    try {
+      const o = JSON.parse(readFileSync(join(takenDir, f), "utf8")) as {
         sig?: unknown;
         at?: unknown;
         ended?: unknown;
@@ -74,8 +56,10 @@ export const takenStore = (
           at: Number(o.at) || 0,
           ...(typeof o.ended === "string" ? { ended: o.ended } : {}),
         });
+    } catch {
+      console.log(`FIXER_TAKEN_UNREADABLE ${f}`);
     }
-  } catch {}
+  }
   const save = (key: string, e: Entry): void => {
     mkdirSync(join(dir, "taken"), { recursive: true });
     writeFileSync(join(dir, "taken", `${key}.json`), JSON.stringify(e, null, 2));
@@ -90,12 +74,12 @@ export const takenStore = (
       if (continues(key)) continue;
       const lane = laneFile(home, key);
       if (!e.ended && lane && laneEnded(lane)) {
-        const at = lane.closedAt ?? new Date(now()).toISOString();
-        entries.set(key, { ...e, ended: at });
-        save(key, { ...e, ended: at });
+        const ended = { ...e, ended: lane.closedAt ?? new Date(now()).toISOString() };
+        entries.set(key, ended);
+        save(key, ended);
         continue;
       }
-      if (now() - Date.parse(e.ended ?? "") >= HANDLED_MS) {
+      if (e.ended ? now() - Date.parse(e.ended) >= HANDLED_MS : lane === undefined) {
         try {
           rmSync(join(dir, "taken", `${key}.json`), { force: true });
         } catch {}
@@ -109,7 +93,7 @@ export const takenStore = (
       return [...entries].filter(([key]) => continues(key)).map(([key]) => key);
     },
     of: (key) => entries.get(key)?.sig,
-    ofKey: (sig) => [...entries].find(([, e]) => e.sig === sig)?.[0],
+    ofKey: (sig) => [...entries].filter(([, e]) => e.sig === sig).sort(([, a], [, b]) => b.at - a.at)[0]?.[0],
     record: (key, sig) => {
       const at = now();
       entries.set(key, { sig, at });

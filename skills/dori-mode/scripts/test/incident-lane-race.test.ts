@@ -100,7 +100,7 @@ test("a taken record with no lane file holds through the fixer's slow steps and 
     const keys = (t: number) => takenStore(join(dir, "state", "fixer"), dir, () => t).keys();
     expect(keys(at + TAKEN_GRACE_MS - 60_000)).toEqual([KEY]);
     expect(keys(at + TAKEN_GRACE_MS)).toEqual([]);
-    expect(existsSync(join(dir, "state", "fixer", "taken", `${KEY}.json`))).toBe(true);
+    expect(existsSync(join(dir, "state", "fixer", "taken", `${KEY}.json`))).toBe(false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -197,7 +197,44 @@ test("the offset key is the joined path, so a configured logDir with a trailing 
   }
 });
 
-test("the fault a broken log line makes is what the fixer takes, not the lane key", () => {
+test("a stale record is dropped and never hides a later night's record for the same fault", () => {
+  const dir = home();
+  try {
+    const day1 = Date.parse("2026-12-04T02:30:00Z");
+    const day2 = Date.parse("2026-12-05T02:30:00Z");
+    const stale = selfKey(new Date(day1));
+    takenStore(join(dir, "state", "fixer"), dir, () => day1).record(stale, SIG);
+    takenStore(join(dir, "state", "fixer"), dir, () => day2).record(KEY, SIG);
+    const store = takenStore(join(dir, "state", "fixer"), dir, () => day2);
+    expect(store.ofKey(SIG)).toBe(KEY);
+    expect(store.keys()).toEqual([KEY]);
+    expect(existsSync(join(dir, "state", "fixer", "taken", `${stale}.json`))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a corrupt taken file is named and skipped; the other records still count", () => {
+  const dir = home();
+  try {
+    const at = Date.parse("2026-12-05T02:35:00Z");
+    takenStore(join(dir, "state", "fixer"), dir, () => at).record(KEY, SIG);
+    writeFileSync(join(dir, "state", "fixer", "taken", "broken.json"), "{");
+    const said = console.log;
+    const lines: string[] = [];
+    console.log = (line?: unknown) => void lines.push(String(line));
+    try {
+      expect(takenStore(join(dir, "state", "fixer"), dir, () => at).keys()).toEqual([KEY]);
+    } finally {
+      console.log = said;
+    }
+    expect(lines.some((l) => l.startsWith("FIXER_TAKEN_UNREADABLE broken.json"))).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fault a broken log line makes is what the fixer takes, not the lane key", () => {
   expect(SIG).not.toBe(KEY);
   expect(dueIncidents(seenBefore(ROW, Date.parse("2026-12-05T03:00:00Z")), 3)).toEqual([SIG]);
   expect(incidentCandidates({ [SIG]: { count: 9, lastAt: "2026-12-05T02:50:00Z" } }, DAY).map((c) => c.sig)).toEqual([

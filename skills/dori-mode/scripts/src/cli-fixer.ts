@@ -158,7 +158,11 @@ const night: Command = async ({ values, config }) => {
   let brief: string;
   let cwd: string;
   let tag: string;
-  // Written before anything slow so the scanner sees the fault taken; both go if the worktree cannot be made.
+  let taken: ReturnType<typeof takenStore> | undefined;
+  const giveUp = (line: string): void => {
+    if (pick) taken?.drop(key);
+    console.log(line);
+  };
   if (pick) {
     key = selfKey(now);
     const p: BriefPlaces = {
@@ -174,15 +178,14 @@ const night: Command = async ({ values, config }) => {
     cwd = p.worktree;
     tag = pick.sig;
     if (!dry) {
-      const taken = takenStore(c.dir, c.home);
+      taken = takenStore(c.dir, c.home);
       taken.record(key, pick.sig);
       await run(["git", "-C", c.live, "fetch", c.remote, c.branch], { timeoutMs: 120_000 });
       const wt = await run(["git", "-C", c.live, "worktree", "add", "-B", p.branch, cwd, p.base], {
         timeoutMs: 120_000,
       });
-      if (wt.code !== 0) taken.drop(key);
-      else await run(["bun", "install", "--frozen-lockfile"], { cwd, timeoutMs: 600_000 });
-      if (wt.code !== 0) return void console.log(`FIXER_FAILED worktree ${wt.err.trim().slice(0, 200)}`);
+      if (wt.code !== 0) return giveUp(`FIXER_FAILED worktree ${wt.err.trim().slice(0, 200)}`);
+      await run(["bun", "install", "--frozen-lockfile"], { cwd, timeoutMs: 600_000 });
     }
   } else {
     const h = await huntPick(c, tried, config.stateDir);
@@ -209,7 +212,7 @@ const night: Command = async ({ values, config }) => {
   const s = await run([...h, "start", key, "--brief", briefPath, "--cwd", cwd, "--budget-min", String(c.budgetMin)], {
     timeoutMs: 180_000,
   });
-  if (s.code !== 0) return void console.log(`FIXER_FAILED start ${(s.err || s.out).trim().slice(0, 300)}`);
+  if (s.code !== 0) return giveUp(`FIXER_FAILED start ${(s.err || s.out).trim().slice(0, 300)}`);
   writeFileSync(triedPath, JSON.stringify({ ...tried, [tag]: now.toISOString() }, null, 2));
   await run(
     [

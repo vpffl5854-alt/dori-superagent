@@ -22,10 +22,31 @@ export const readJson = <T>(path: string): T | undefined => {
     return undefined;
   }
 };
-/** The skill registry's `statusOf` for one lane record: a lane with `closedAt` is closed, whatever its status says. */
+/** The skill registry's lane file: `closedAt` and `status` are what readers trust (`statusOf` in the skill registry). */
+export const laneFile = (home: string | undefined, key: string): { status: string; closedAt?: string } | undefined => {
+  if (!home) return undefined;
+  try {
+    const l = JSON.parse(readFileSync(join(home, "lanes", `${key}.json`), "utf8")) as {
+      status?: unknown;
+      closedAt?: unknown;
+    };
+    return {
+      status: typeof l.status === "string" ? l.status : "working",
+      ...(typeof l.closedAt === "string" ? { closedAt: l.closedAt } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+};
+
+/** `statusOf` as this code reads it: a lane with `closedAt` is closed, whatever its status field says. */
+export const laneEnded = (l: { status: string; closedAt?: string }): boolean =>
+  l.closedAt !== undefined || l.status === "closed" || l.status === "not-done";
+
+/** The one "lane is still open" rule: the lane file exists and is not ended by the registry's meaning. */
 export const laneOpen = (home: string, key: string): boolean => {
-  const lane = readJson<{ status?: unknown; closedAt?: unknown }>(join(home, "lanes", `${key}.json`));
-  return lane !== undefined && !lane.closedAt && lane.status !== "closed" && lane.status !== "not-done";
+  const lane = laneFile(home, key);
+  return lane !== undefined && !laneEnded(lane);
 };
 
 export const harnessOf = (config: DoriConfig): readonly string[] =>
