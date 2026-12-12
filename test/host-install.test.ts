@@ -184,14 +184,13 @@ test("a swap that fails before the first file leaves every installed copy as it 
     .map((name) => [name, readFileSync(join(b.agents, name), "utf8")]);
   const fake = join(b.home, "bin");
   mkdirSync(fake, { recursive: true });
-  const failure = join(b.home, "fail-once");
-  const first = templateNames()[0] ?? "";
-  // Only a swap out of the staging folder is the forward move: the stager also moves template -> stage, and a restore or
-  // backup move never leaves it. Keying on the template name alone let the stager fail and the assertion pass without a
-  // single swap being attempted (2026-12-12: this test stayed green with restore deleted).
+  // Only the move out of the staging folder is the forward swap: the stager moves template -> stage (emitted by the real
+  // script) and restore moves backup -> TARGET, so a stub keyed on $1 alone also fails the stager and lets the assertion
+  // pass with no swap attempted (2026-12-12: this test stayed green with restore deleted). Two plain `case` statements,
+  // not `;;&`: the stub's shebang is /bin/sh, and macOS bash 3.2 and dash both reject `;;&` outright.
   writeFileSync(
     join(fake, "mv"),
-    `#!/bin/sh\ncase "$1 $2" in */.dori-plists.*/${first} */.dori-plists.*/backup/*) ;;& */.dori-plists.*/${first} $*/.dori-plists.*/) [ -e '${failure}' ] || { touch '${failure}'; exit 1; };; esac\nexec /bin/mv "$@"\n`,
+    '#!/bin/sh\ncase "$1" in */.dori-plists.*) ;; *) exec /bin/mv "$@";; esac\ncase "$2" in */.dori-plists.*) exec /bin/mv "$@";; esac\nexit 1\n',
   );
   chmodSync(join(fake, "mv"), 0o755);
   try {
