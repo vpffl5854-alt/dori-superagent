@@ -58,7 +58,17 @@ export const redact = (text: string): string =>
     .replace(/((?:token|key|secret|password|cookie)["']?\s*[:=]\s*["']?)[^\s"',]+/gi, "$1[redacted]")
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[redacted]");
 
-export type Seen = { count: number; firstAt: string; lastAt: string; file: string; sample: string; issue?: string };
+export type Seen = {
+  count: number;
+  firstAt: string;
+  lastAt: string;
+  file: string;
+  sample: string;
+  issue?: string;
+  /** The lane that worked on this fault and when it finished (`<key>@<ISO>`): its issue is not reported for occurrences
+   *  up to that moment, and the fault comes back as due when it happens again after it. */
+  handledBy?: string;
+};
 export type IncidentState = { offsets: Record<string, number>; seen: Record<string, Seen> };
 
 export const scanText = (

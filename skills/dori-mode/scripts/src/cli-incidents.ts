@@ -11,17 +11,12 @@ import {
   readFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Command, die } from "./cli-context.ts";
+import { type Cli, type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
-import {
-  dueIncidents,
-  type IncidentState,
-  incidentBrief,
-  incidentKey,
-  issueBody,
-  issueTitle,
-  scanText,
-} from "./incidents.ts";
+import { cfgOf, laneOpen } from "./fixer-places.ts";
+import { takenStore } from "./fixer-taken.ts";
+import { incidentBrief, incidentKey, issueBody, issueTitle } from "./incidents.ts";
+import { planScan } from "./incident-scan.ts";
 import { run } from "./run.ts";
 
 export type IncidentsConfig = {
@@ -53,33 +48,49 @@ const readFrom = (path: string, offset: number): { text: string; size: number } 
   return { text: buf.toString("utf8"), size };
 };
 
-const incidents: Command = async ({ values, config }) => {
+const statOf = (path: string): { mtimeMs: number; size: number } => {
+  const st = statSync(path);
+  return { mtimeMs: st.mtimeMs, size: st.size };
+};
+
+/** One scan: the logs, and the night's taken records over the registry's lanes (a lane is open unless it has closedAt). */
+const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
+  const home = cfgOf(ctx.config).home;
+  const logDir = cfg.logDir ?? join(dirname(ctx.config.stateDir), "logs");
+  const statePath = join(ctx.config.stateDir, "incidents.json");
+  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { offsets: {}, seen: {} };
+  const taken = takenStore(cfgOf(ctx.config).dir, home);
+  const plan = await planScan({
+    state,
+    logs: existsSync(logDir) ? readdirSync(logDir).filter((n) => n.endsWith(".log")) : [],
+    logDir,
+    ...(cfg.noise ? { noise: cfg.noise } : {}),
+    threshold: cfg.threshold ?? 3,
+    now: Date.now(),
+    firstLook: FIRST_LOOK,
+    staleMs: STALE_MS,
+    read: readFrom,
+    stat: statOf,
+    taken,
+    open: (key) => laneOpen(home, key),
+  });
+  return { state: plan.state, due: plan.due, statePath };
+};
+
+const incidents: Command = async (ctx) => {
+  const { values, config } = ctx;
   const cfg = (config as { incidents?: IncidentsConfig }).incidents ?? {};
-  const logDir = cfg.logDir ?? join(dirname(config.stateDir), "logs");
-  const statePath = join(config.stateDir, "incidents.json");
-  let state: IncidentState = existsSync(statePath)
-    ? JSON.parse(readFileSync(statePath, "utf8"))
-    : { offsets: {}, seen: {} };
-  const at = new Date().toISOString();
-  for (const f of existsSync(logDir) ? readdirSync(logDir).filter((n) => n.endsWith(".log")) : []) {
-    const path = join(logDir, f);
-    const known = state.offsets[path];
-    const st = statSync(path);
-    // On a first look a log untouched for two days holds history, not a fault happening now: start at its end.
-    const firstAt = Date.now() - st.mtimeMs > STALE_MS ? st.size : Math.max(0, st.size - FIRST_LOOK);
-    const { text, size } = readFrom(path, known ?? firstAt);
-    state = { ...scanText(state, f, text, at, cfg.noise), offsets: { ...state.offsets, [path]: size } };
-  }
-  const due = dueIncidents(state, cfg.threshold ?? 3);
-  for (const sig of due)
+  const scan = await incidentScan(ctx, cfg);
+  let state = scan.state;
+  for (const sig of scan.due)
     console.log(
       `INCIDENT ${incidentKey(sig)} ${state.seen[sig]?.count}x ${state.seen[sig]?.file} ${JSON.stringify(sig)}`,
     );
-  if (values["report"] === true && due.length > 0) {
+  if (values["report"] === true && scan.due.length > 0) {
     const repo = cfg.repo ?? die("no incidents.repo configured");
     const briefs = join(config.stateDir, "incidents");
     mkdirSync(briefs, { recursive: true });
-    for (const sig of due.slice(0, MAX_REPORTS_PER_RUN)) {
+    for (const sig of scan.due.slice(0, MAX_REPORTS_PER_RUN)) {
       const seen = state.seen[sig];
       if (!seen) continue;
       const key = incidentKey(sig);
@@ -107,7 +118,7 @@ const incidents: Command = async ({ values, config }) => {
       console.log(`INCIDENT_REPORTED ${key} ${url}`);
     }
   }
-  writeFileSync(statePath, JSON.stringify(state, null, 2));
+  writeFileSync(scan.statePath, JSON.stringify(state, null, 2));
 };
 
 export const incidentsCommands: Readonly<Record<string, Command>> = { incidents };
