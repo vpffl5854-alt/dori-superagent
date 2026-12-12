@@ -110,6 +110,9 @@ test("a swap that fails after two files restores the first two", () => {
   expect(names.length).toBeGreaterThanOrEqual(3);
   for (const n of names) writeFileSync(join(b.agents, n), `installed ${n}\n`);
   const before = new Map(names.map((n) => [n, `installed ${n}\n`]));
+  // Those installed copies differ from what this run renders (the same case a --check on this home names as stale), so a
+  // swapped file cannot pass for its old copy by holding the new render.
+  expect(run(b.home, "--check").exitCode).toBe(1);
 
   const fake = join(b.home, "bin");
   mkdirSync(fake, { recursive: true });
@@ -169,21 +172,26 @@ test("a template that still holds the token after rendering is refused, never in
   }
 });
 
-test("a swap that fails after the first file puts every installed copy back", () => {
-  // The old copies are backed up as they are replaced, and a failure restores them (2026-12-10 review): a half install
-  // would leave launchd running a mix of old and new jobs.
+test("a swap that fails before the first file leaves every installed copy as it was", () => {
+  // The first swap fails, so nothing was replaced and the restore has nothing to put back. This is the case that passes
+  // whether or not restore exists: it can only prove the failure is reported over unchanged files (2026-12-10 review).
+  // The restore itself is covered by "after two files" below.
   const b = box();
   expect(run(b.home).exitCode).toBe(0);
+  // Installed copies answer --check, so an unchanged file here cannot hide a file this run rewrote with the same render.
   const before = readdirSync(b.agents)
     .sort()
     .map((name) => [name, readFileSync(join(b.agents, name), "utf8")]);
   const fake = join(b.home, "bin");
   mkdirSync(fake, { recursive: true });
   const failure = join(b.home, "fail-once");
-  const second = templateNames()[1] ?? "";
+  const first = templateNames()[0] ?? "";
+  // Only a swap out of the staging folder is the forward move: the stager also moves template -> stage, and a restore or
+  // backup move never leaves it. Keying on the template name alone let the stager fail and the assertion pass without a
+  // single swap being attempted (2026-12-12: this test stayed green with restore deleted).
   writeFileSync(
     join(fake, "mv"),
-    `#!/bin/sh\ncase "$*" in *${second}*) [ -e '${failure}' ] || { touch '${failure}'; exit 1; };; esac\nexec /bin/mv "$@"\n`,
+    `#!/bin/sh\ncase "$1 $2" in */.dori-plists.*/${first} */.dori-plists.*/backup/*) ;;& */.dori-plists.*/${first} $*/.dori-plists.*/) [ -e '${failure}' ] || { touch '${failure}'; exit 1; };; esac\nexec /bin/mv "$@"\n`,
   );
   chmodSync(join(fake, "mv"), 0o755);
   try {
