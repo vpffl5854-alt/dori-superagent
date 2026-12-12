@@ -1,7 +1,7 @@
 /** Which fault each night lane took, beside its key under <stateDir>/fixer/taken/ (incidents.ts, cli-incidents.ts). */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isOpenLane } from "./fixer-places.ts";
+import { isOpenLane, laneFiles } from "./fixer-places.ts";
 
 /**
  * How long a taken record without a lane file holds its fault: longer than the fixer's own steps before `dori start`
@@ -17,29 +17,35 @@ export type Taken = {
   readonly of: (key: string) => string | undefined;
   readonly record: (key: string, sig: string) => void;
   readonly forget: (key: string) => void;
+  readonly holds: (key: string) => boolean;
   /**
-   * The lane a dropped record belonged to, when that lane had opened and has now finished: the scan marks its fault as
-   * worked on so the fixed fault is not reported as a new issue the next morning.
+   * The lane that finished (`done` or `lost`) holding `sig`, as read from disk: a finished lane's file is never removed,
+   * so every later scan gets the same answer.
    */
-  readonly finished: (sig: string) => string | undefined;
+  readonly finished: (sig: string) => { lane: string; at: string } | undefined;
 };
 
 type Entry = { readonly sig: string; readonly at: number };
+type Lane = { readonly sig: string; readonly status: string };
 
-const laneStatus = (home: string | undefined, key: string): string | undefined => {
+const laneOf = (home: string | undefined, key: string): Lane | undefined => {
   if (!home) return undefined;
   try {
-    const lane = JSON.parse(readFileSync(join(home, "lanes", `${key}.json`), "utf8")) as { status?: unknown };
-    return typeof lane.status === "string" ? lane.status : undefined;
+    const l = JSON.parse(readFileSync(join(home, "lanes", `${key}.json`), "utf8")) as {
+      sig?: unknown;
+      status?: unknown;
+    };
+    return typeof l.status === "string" ? { sig: typeof l.sig === "string" ? l.sig : "", status: l.status } : undefined;
   } catch {
     return undefined;
   }
 };
 
 /**
- * A night lane opens after `record`, so a scan passing while its worktree is made leaves the fault. A key whose lane is
- * open holds it; one with no lane file holds only within `grace`; anything else (done, lost, never opened in time) is
- * dropped, and a dropped record whose lane had opened is reported through `finished`.
+ * A night lane records the fault it took before it starts, so a scan running while its worktree is made leaves the
+ * fault; the fixer also writes the lane's file (key and the signature) before anything slow runs, which is how the
+ * scanner maps a lane that is still starting to its fault. A key whose lane is open holds it; one with no lane file
+ * holds only within `grace`. A finished lane's file is kept: it is how a later scan knows the fault was worked on.
  */
 export const takenStore = (
   dir: string,
@@ -48,24 +54,37 @@ export const takenStore = (
   grace = TAKEN_GRACE_MS,
 ): Taken => {
   const entries = new Map<string, Entry>();
-  const finished = new Map<string, string>();
-  try {
-    for (const f of readdirSync(join(dir, "taken")).filter((n) => n.endsWith(".json"))) {
-      const o = JSON.parse(readFileSync(join(dir, "taken", f), "utf8")) as { sig?: unknown; at?: unknown };
-      if (typeof o.sig === "string" && o.sig) entries.set(basename(f, ".json"), { sig: o.sig, at: Number(o.at) || 0 });
-    }
-  } catch {}
-  const isOpen = (key: string): boolean => isOpenLane(laneStatus(home, key));
-  const holds = (key: string): boolean =>
-    isOpen(key) || (laneStatus(home, key) === undefined && now() - (entries.get(key)?.at ?? 0) < grace);
+  const seen = new Map<string, string>();
+  const load = (): void => {
+    try {
+      for (const f of readdirSync(join(dir, "taken")).filter((n) => n.endsWith(".json"))) {
+        const key = basename(f, ".json");
+        if (entries.has(key)) continue;
+        const o = JSON.parse(readFileSync(join(dir, "taken", f), "utf8")) as { sig?: unknown; at?: unknown };
+        if (typeof o.sig === "string" && o.sig) entries.set(key, { sig: o.sig, at: Number(o.at) || 0 });
+      }
+    } catch {}
+  };
+  load();
+  const holds = (key: string): boolean => {
+    const lane = laneOf(home, key);
+    if (lane && isOpenLane(lane.status)) return true;
+    return (lane === undefined || lane.status === "lost") && now() - (entries.get(key)?.at ?? 0) < grace;
+  };
   const sweep = (): void => {
-    for (const [key, e] of [...entries]) {
+    load();
+    for (const key of [...entries.keys()]) {
       if (holds(key)) continue;
-      if (laneStatus(home, key) !== undefined) finished.set(e.sig, key);
+      const lane = laneOf(home, key);
+      if (lane && !isOpenLane(lane.status)) seen.set(key, seen.get(key) ?? new Date(now()).toISOString());
+      try {
+        rmSync(join(dir, "taken", `${key}.json`), { force: true });
+      } catch {}
       entries.delete(key);
     }
   };
   return {
+    holds: (key) => holds(key),
     keys: () => {
       sweep();
       return [...entries.keys()];
@@ -74,13 +93,25 @@ export const takenStore = (
     record: (key, sig) => {
       mkdirSync(join(dir, "taken"), { recursive: true });
       const at = now();
+      entries.delete(key);
       writeFileSync(join(dir, "taken", `${key}.json`), JSON.stringify({ sig, at }, null, 2));
       entries.set(key, { sig, at });
     },
+    // Dropping a record for a lane that never opened: the file goes too, so its signature holds again at once.
     forget: (key) => {
-      rmSync(join(dir, "taken", `${key}.json`), { force: true });
+      try {
+        rmSync(join(dir, "taken", `${key}.json`), { force: true });
+      } catch {}
       entries.delete(key);
     },
-    finished: (sig) => finished.get(sig),
+    finished: (sig) => {
+      for (const l of laneFiles(home ?? "")) {
+        if (!l.key.startsWith("fix-self-") || l.sig !== sig || isOpenLane(l.status)) continue;
+        const at = seen.get(l.key) ?? new Date(now()).toISOString();
+        seen.set(l.key, at);
+        return { lane: l.key, at };
+      }
+      return undefined;
+    },
   };
 };

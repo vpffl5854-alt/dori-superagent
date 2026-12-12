@@ -2,7 +2,7 @@
  * dori fixer [--dry-run] | fixer pending | fixer go <key> | fixer drop <key>: the nightly fixer (fixer.ts). The night
  * run opens at most one lane; the morning briefing shows its result with buttons, and a press runs go or drop.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { decideFix, pendingFixes, startDeploy } from "./cli-fixer-decide.ts";
 import { type Command, die } from "./cli-context.ts";
@@ -158,8 +158,7 @@ const night: Command = async ({ values, config }) => {
   let brief: string;
   let cwd: string;
   let tag: string;
-  // Recorded before the lane opens so a scan meanwhile leaves the fault, and forgotten if no lane came of it.
-  let taken: ReturnType<typeof takenStore> | undefined;
+  // Written before anything slow so the scanner sees the fault taken; both go if the worktree cannot be made.
   if (pick) {
     key = selfKey(now);
     const p: BriefPlaces = {
@@ -175,14 +174,18 @@ const night: Command = async ({ values, config }) => {
     cwd = p.worktree;
     tag = pick.sig;
     if (!dry) {
-      taken = takenStore(c.dir, c.home);
+      const taken = takenStore(c.dir, c.home);
+      const lanePath = join(c.home, "lanes", `${key}.json`);
       taken.record(key, pick.sig);
+      writeFileSync(lanePath, JSON.stringify({ key, status: "working", sig: pick.sig }));
       await run(["git", "-C", c.live, "fetch", c.remote, c.branch], { timeoutMs: 120_000 });
       const wt = await run(["git", "-C", c.live, "worktree", "add", "-B", p.branch, cwd, p.base], {
         timeoutMs: 120_000,
       });
-      if (wt.code !== 0) taken.forget(key);
-      else await run(["bun", "install", "--frozen-lockfile"], { cwd, timeoutMs: 600_000 });
+      if (wt.code !== 0) {
+        taken.forget(key);
+        rmSync(lanePath, { force: true });
+      } else await run(["bun", "install", "--frozen-lockfile"], { cwd, timeoutMs: 600_000 });
       if (wt.code !== 0) return void console.log(`FIXER_FAILED worktree ${wt.err.trim().slice(0, 200)}`);
     }
   } else {
@@ -210,10 +213,7 @@ const night: Command = async ({ values, config }) => {
   const s = await run([...h, "start", key, "--brief", briefPath, "--cwd", cwd, "--budget-min", String(c.budgetMin)], {
     timeoutMs: 180_000,
   });
-  if (s.code !== 0) {
-    if (!existsSync(join(c.home, "lanes", `${key}.json`))) taken?.forget(key);
-    return void console.log(`FIXER_FAILED start ${(s.err || s.out).trim().slice(0, 300)}`);
-  }
+  if (s.code !== 0) return void console.log(`FIXER_FAILED start ${(s.err || s.out).trim().slice(0, 300)}`);
   writeFileSync(triedPath, JSON.stringify({ ...tried, [tag]: now.toISOString() }, null, 2));
   await run(
     [

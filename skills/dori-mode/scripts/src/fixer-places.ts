@@ -25,12 +25,25 @@ export const readJson = <T>(path: string): T | undefined => {
 /** The statuses of a lane that still works on something: anything else (done, lost) no longer holds a fault. */
 export const OPEN_LANE_STATUSES = ["working", "waiting", "ready"] as const;
 
-/** Every lane this home has open: the scanner leaves a fault alone when one of them already holds it. */
-export const openLanes = (home: string): string[] =>
+/** One lane's file: its key, its status, and the fault signature a fix lane carries. */
+export type LaneFile = {
+  readonly key: string;
+  readonly status: string;
+  readonly sig?: string;
+};
+
+/** Every lane file of this home, done and lost ones included: the scanner tells a starting lane from a finished one. */
+export const laneFiles = (home: string): LaneFile[] =>
   (existsSync(join(home, "lanes")) ? readdirSync(join(home, "lanes")) : [])
     .filter((f) => f.endsWith(".json"))
-    .map((f) => readJson<{ key?: string; status?: string }>(join(home, "lanes", f)))
-    .flatMap((l) => (l?.key && isOpenLane(l.status) ? [l.key] : []));
+    .flatMap((f) => {
+      const l = readJson<Partial<LaneFile>>(join(home, "lanes", f));
+      return l?.key ? [{ key: l.key, status: l.status ?? "", ...(l.sig ? { sig: l.sig } : {}) }] : [];
+    });
+
+/** Every lane this home has open: the scanner leaves a fault alone when one of them already holds it. */
+export const openLanes = (home: string): string[] =>
+  laneFiles(home).flatMap((l) => (l.key && isOpenLane(l.status) ? [l.key] : []));
 
 export const isOpenLane = (status: string | undefined): boolean =>
   (OPEN_LANE_STATUSES as readonly string[]).includes(status ?? "");

@@ -13,9 +13,9 @@ import {
 import { dirname, join } from "node:path";
 import { type Cli, type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
-import { cfgOf, openLanes } from "./fixer-places.ts";
+import { cfgOf, laneFiles } from "./fixer-places.ts";
 import { takenStore } from "./fixer-taken.ts";
-import { incidentBrief, incidentKey, issueBody, issueTitle, laneHolds } from "./incidents.ts";
+import { incidentBrief, incidentKey, issueBody, issueTitle, laneCarries } from "./incidents.ts";
 import { planScan } from "./incident-scan.ts";
 import { run } from "./run.ts";
 
@@ -60,25 +60,24 @@ const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
   const statePath = join(ctx.config.stateDir, "incidents.json");
   const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { offsets: {}, seen: {} };
   const taken = takenStore(cfgOf(ctx.config).dir, home);
-  const lanes = openLanes(home);
+  const sigOf = (key: string) => taken.of(key);
   const plan = await planScan({
     state,
     logs: existsSync(logDir) ? readdirSync(logDir).filter((n) => n.endsWith(".log")) : [],
     logDir,
     ...(cfg.noise ? { noise: cfg.noise } : {}),
     threshold: cfg.threshold ?? 3,
-    at: new Date().toISOString(),
     now: Date.now(),
     firstLook: FIRST_LOOK,
     staleMs: STALE_MS,
     read: readFrom,
     stat: statOf,
     held: (sig) => {
-      const lane = laneHolds(sig, lanes, taken.of, taken.keys());
-      if (lane) console.log(`INCIDENT_SKIP ${incidentKey(sig)} held by lane ${lane}`);
+      const lane = laneCarries(sig, laneFiles(home), sigOf);
+      if (lane) console.log(`INCIDENT_SKIP ${incidentKey(sig)} held by lane ${lane.key}`);
       return lane;
     },
-    handled: (sig) => taken.finished(sig),
+    finished: (sig) => taken.finished(sig),
   });
   return { state: plan.state, due: plan.due, statePath };
 };

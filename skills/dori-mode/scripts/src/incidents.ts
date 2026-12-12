@@ -65,7 +65,8 @@ export type Seen = {
   file: string;
   sample: string;
   issue?: string;
-  /** The lane key that worked on this fault: its issue is not reported (set by planScan when that lane finished). */
+  /** The lane that worked on this fault and when it finished (`<key>@<ISO>`): its issue is not reported for occurrences
+   *  up to that moment, and the fault comes back as due when it happens again after it. */
   handledBy?: string;
 };
 export type IncidentState = { offsets: Record<string, number>; seen: Record<string, Seen> };
@@ -127,23 +128,17 @@ export const incidentBrief = (key: string, sig: string, url: string, body: strin
   `# ${key}: ${issueTitle(sig)}\n\nPlacement: none\n\n이슈: ${url}\n\n${body}\n`;
 
 /**
- * The key of a lane or a taken record that already holds `sig`, or undefined. A night lane's key is `fix-self-<day>`
- * and the fault it chose is written beside it in `<stateDir>/fixer/taken/<key>.json`. Read before a report so one
- * fault never gets a lane and an issue both (2026-12-05, LOW 2 on #22: the fixer skipped reported faults, the scanner
- * knew nothing of lanes). Only the scanner looks at lanes, the fixer never looks back, so neither waits on the other.
- * `taken` also carries keys whose lane file does not exist yet; finished or expired keys are not in it.
+ * A lane holds a fault by carrying its signature in its own lane file (`sig`), whether it is open, starting, filtering
+ * what it found, or done. A fault whose lane is done or lost is not blocked here but "worked on" (see planScan):
+ * occurrences up to that moment are not reported, one after it is.
  */
-export const laneHolds = (
+export type Held = { readonly key: string; readonly status: string; readonly sig?: string };
+
+export const laneCarries = (
   sig: string,
-  lanes: readonly string[],
-  night: (key: string) => string | undefined,
-  taken?: readonly string[],
-): string | undefined => {
-  for (const key of lanes) {
-    if (night(key) === sig) return key;
-  }
-  for (const key of taken ?? []) {
-    if (!lanes.includes(key) && night(key) === sig) return key;
-  }
-  return undefined;
+  lanes: readonly Held[],
+  records: (key: string) => string | undefined,
+): Held | undefined => {
+  const night = lanes.filter((l) => l.key.startsWith("fix-self-") && l.status !== "done" && l.status !== "lost");
+  return night.find((l) => l.sig === sig) ?? lanes.find((l) => night.includes(l) && records(l.key) === sig);
 };
