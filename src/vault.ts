@@ -171,7 +171,7 @@ export const secretCandidates = (path: string, vault: Vault = defaultVault(), ho
   if (resolve(dirname(path)) === resolve(home)) {
     try {
       found.push(vault.get(`${SERVICE_PREFIX}${basename(path)}`));
-    } catch { }
+    } catch {}
   }
   return found.filter((v): v is string => !!v);
 };
@@ -218,7 +218,7 @@ export const writeSecret = (security: Security, name: string, value: string): vo
   if (bytes > SECURITY_LINE_MAX)
     throw new Error(
       `${service} is too long for security -i (${bytes} > ${SECURITY_LINE_MAX} bytes), not stored: a value this long has` +
-      ` to be deleted from the keychain (${service}) before migrate can finish`,
+        ` to be deleted from the keychain (${service}) before migrate can finish`,
     );
   const r = security.script(line);
   if (r.code !== 0) throw new Error(`security could not store ${service}: ${r.err.trim().slice(0, 160)}`);
