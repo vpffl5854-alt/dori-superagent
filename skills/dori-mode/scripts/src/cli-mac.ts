@@ -1,6 +1,6 @@
 /** dori mac …: 슈퍼도리 컴퓨터 유즈 on OmO's desktop engine (see mac-jobs.ts for where a task runs). */
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { type Command, die } from "./cli-context.ts";
+import { die, type Command } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 import { kstDay } from "./decisions.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
@@ -9,6 +9,7 @@ import { enginePath, openEngine } from "./mac-engine.ts";
 import { applyConsent, scanConsent } from "./mac-consent.ts";
 import { doAndReport } from "./mac-do.ts";
 import { isPowerJob, type PowerJob, power, powerDeps, powerOk, powerSay } from "./mac-power.ts";
+import { dropQueuedPower, reportQueuedPower } from "./mac-power-queue.ts";
 import {
   decidePending,
   dequeue,
@@ -87,16 +88,20 @@ export const selftest = async (config: DoriConfig, withReport: boolean): Promise
   if (!r.ok) process.exitCode = 1;
 };
 
-/** The 맥손 tab: works the queue, and runs the self-test once a day. */
-/** A queued power-off in the 맥손 tab: only what did not go out is told (a real one takes the Mac down). */
-const reportPower = async (config: DoriConfig, job: PowerJob): Promise<void> => {
-  const out = await power(job.power, powerDeps(config));
-  console.log(`MAC_POWER_JOB ${job.id} ${out}`);
-  const say = powerSay(out);
+/**
+ * A queued power-off in the 맥손 tab: only what did not go out is told (a real one takes the Mac down). One that waited
+ * past its TTL (a 멈춰, a long `mac do`) is dropped with a word to 도리방 instead of turning the Mac off hours late.
+ */
+const reportPower = async (config: DoriConfig, job: PowerJob, now = Date.now()): Promise<void> => {
   const bot = job.send ? dorichatBot(config) : undefined;
-  if (say && bot?.cfg.chatId) await bot.tg.send({ chatId: bot.cfg.chatId }, say);
+  const say = async (text: string) => {
+    if (bot?.cfg.chatId) await bot.tg.send({ chatId: bot.cfg.chatId }, text);
+  };
+  const out = await reportQueuedPower(job, now, { power: () => power(job.power, powerDeps(config)), say });
+  const missed = out === undefined ? undefined : powerSay(out);
+  if (missed) await say(missed);
 };
-
+/** The 맥손 tab: works the queue, and runs the self-test once a day. */
 const serve = async (config: DoriConfig): Promise<never> => {
   if (!inHerdr()) die("mac serve runs in a Herdr terminal (the 맥손 tab)");
   console.log("MAC_SERVE_READY");
@@ -161,7 +166,7 @@ const mac: Command = async ({ positionals, opt, values, config }) => {
   if (sub === "power") {
     if (values["queue"] === true && ["sleep", "restart", "shutdown"].includes(a ?? "")) {
       const id = newId();
-      enqueue(config, { id, goal: `mac power ${a}`, send, power: a } as PowerJob);
+      enqueue(config, { id, goal: `mac power ${a}`, send, power: a, at: Date.now() } as PowerJob);
       return void console.log(`MAC_QUEUED ${id} power ${a}`);
     }
     const out = await power(a, powerDeps(config));
@@ -196,7 +201,8 @@ const mac: Command = async ({ positionals, opt, values, config }) => {
     return printSubmitted(await submit(config, readRecipes(config)[b] ?? die(`no recipe ${b}`), send));
   if (sub === "stop") {
     writeFileSync(stopPath(config), new Date().toISOString());
-    return void console.log("MAC_STOPPED");
+    const dropped = dropQueuedPower(config);
+    return void console.log(`MAC_STOPPED${dropped.length ? ` dropped-power=${dropped.join(",")}` : ""}`);
   }
   if (sub === "resume") {
     rmSync(stopPath(config), { force: true });

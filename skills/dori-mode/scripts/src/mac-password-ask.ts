@@ -33,7 +33,7 @@ export const askPassword = async (
     const sealed = readFileSync(f, "utf8");
     rmSync(f, { force: true });
     const got = await openSealed(config, sealed).catch(() => ({}) as { id?: string; n?: string; pw?: string });
-    if (got.id === id && got.n === n && got.pw) {
+    if (got.id === id && got.n === n && typeof got.pw === "string" && got.pw.length > 0) {
       await say("암호를 받았어요", { remove_keyboard: true });
       return got.pw;
     }

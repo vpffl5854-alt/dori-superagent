@@ -82,11 +82,25 @@ export const powerDeps = (config: DoriConfig): PowerDeps => ({
   record: (line) => appendFileSync(macDir(config, "power.log"), `${line}\n`),
 });
 
+/** How long a queued power-off stays valid: a `mac do` or a 멈춰 that kept 맥손 busy must not turn the Mac off later. */
+export const POWER_JOB_TTL_MS = 5 * 60_000;
+/** A job with no `at` (queued before it was kept) is treated as long past, so it never fires hours later. */
+export const powerJobStale = (job: { readonly at?: number }, now: number): boolean =>
+  typeof job.at !== "number" || now - job.at > POWER_JOB_TTL_MS;
+/** 도리방 hears why an old queued power-off was dropped instead of run. */
+export const powerStaleSay = (action: string): string =>
+  `늦어서 맥을 안 껐어요 (${action} 요청이 ${POWER_JOB_TTL_MS / 60_000}분 넘게 기다렸어요). 다시 끄려면 말해 주세요`;
 /**
  * From 도리방 the lead queues the power-off for the 맥손 tab (`mac power X --queue`) and answers at once, so a 🔐 wait
  * never holds the lead's turn (#62 review, 지브 2026-12-10). The job rides the plain job shape with `power` set.
  */
-export type PowerJob = { readonly id: string; readonly goal: string; readonly send: boolean; readonly power: string };
+export type PowerJob = {
+  readonly id: string;
+  readonly goal: string;
+  readonly send: boolean;
+  readonly power: string;
+  readonly at: number;
+};
 export const isPowerJob = (job: object): job is PowerJob => typeof (job as { power?: unknown }).power === "string";
 /** What 도리방 hears when the queued power-off did not go out (one that did takes the Mac down with it). */
 export const powerSay = (out: string): string | undefined =>
