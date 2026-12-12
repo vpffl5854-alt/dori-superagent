@@ -4,8 +4,6 @@
 <dict>
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>DORI_VAULT</key>
-		<string>unattended</string>
 		<key>DORI_CONFIG</key>
 		<string>__STORE__/config.json</string>
 		<key>PATH</key>

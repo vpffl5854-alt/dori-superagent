@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import {
   cachedVault,
+  ITEM_NOT_FOUND,
+  type KeychainLock,
   type Security,
   keychainVault,
   parseFindPassword,
@@ -113,43 +115,40 @@ test("a refusal that wants the screen is never repeated, not within the ttl nor 
   expect(asked).toBe(1);
 });
 
-test("a locked keychain (exit 36) is read from the file and asked no more, for any service", () => {
-  let asked = 0;
-  const locked: Security = {
-    call: (args) => {
-      asked += 1;
-      // Like the real one: a search starting at the login keychain reads its password for every service, held or not.
-      return {
-        code: 36,
-        out: "",
-        err: `keychain: "login.keychain-db" (${args[0]?.toString()})\nsecurity: SecKeychainSearchCopyNext: The specified keychain is locked.`,
-      };
-    },
-    script: () => ({ code: 0, out: "", err: "" }),
-  };
-  const vault = cachedVault(keychainVault(locked, "darwin"), 60_000);
-  expect(vault.get("dori-a")).toBeUndefined();
-  expect(vault.get("dori-a")).toBeUndefined();
-  expect(vault.get("dori-cue-token")).toBeUndefined();
-  expect(asked).toBe(1);
+test("a keychain this Mac keeps its secrets in still answers while its lock is remembered", async () => {
+  // This Mac holds browser-bridge.token and the rest only in the keychain (the files are migrate leftovers), so ending
+  // the keychain read on a remembered lock made launchd jobs mint new tokens (#93 review). The read that meets the lock
+  // misses; the one ask left behind is shared, and the value it brings back is kept for the rest of the process.
+  const asked: string[] = [];
+  const security = lockThenAnswers({ "dori-browser-bridge.token": "keychain-token" }, asked, false);
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
-  writeFileSync(join(dir, "discord-token"), "file-value\n", { mode: 0o600 });
-  expect(readSecretValue(dir, "discord-token", vault, dir)).toBe("file-value");
-  expect(asked).toBe(1);
+  const lock: KeychainLock = {};
+  const vault = cachedVault(keychainVault(security, "darwin", lock), 60_000);
+  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBeUndefined();
+  expect(lock.locked).toBe(true);
+  await lock.asked;
+  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBe("keychain-token");
+  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBe("keychain-token");
+  expect(asked).toEqual(["dori-browser-bridge.token", "dori-browser-bridge.token"]);
 });
 
-test("a killed ask (signal 9) is a refusal, not a secret", () => {
-  // realSecurity's timeout kills `security` and reports the missing exit status as 127; a signal can never read as found.
-  const killed: Security = {
-    call: () => ({ code: 127, out: "", err: "" }),
-    script: () => ({ code: 127, out: "", err: "" }),
-  };
+test("a refused shared ask costs nothing more: a remembered lock never asks the keychain again", () => {
+  const asked: string[] = [];
+  const vault = keychainVault(lockThenAnswers({}, asked, true), "darwin");
+  expect(vault.get("dori-a")).toBeUndefined();
+  expect(asked).toEqual(["dori-a"]);
+});
+
+test("a killed ask is a refusal, not a secret: a launchd job reads it from the file, never as a new value", () => {
+  // realSecurity's timeout kills \`security\` and reports the missing status as 127; a signal can never read as found.
+  const killed: Security = { call: () => ({ code: 127, out: "", err: "" }), script: () => ({ code: 127, out: "", err: "" }) };
   expect(() => keychainVault(killed, "darwin").get("dori-a")).toThrow("security exit 127");
-  const looks: Security = {
-    call: () => ({ code: 0, out: "", err: "" }),
-    script: () => ({ code: 0, out: "", err: "" }),
-  };
-  expect(() => keychainVault(looks, "darwin").get("dori-a")).toThrow("security exit 0");
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  writeFileSync(join(dir, "a"), "file-a\n", { mode: 0o600 });
+  expect(readSecretValue(dir, "a", keychainVault(killed, "darwin"), dir)).toBe("file-a");
+  // An exit 0 with no password line is not a value either: never taken as found.
+  const looks: Security = { call: () => ({ code: 0, out: "", err: "" }), script: () => ({ code: 0, out: "", err: "" }) };
+  expect(keychainVault(looks, "darwin").get("dori-a")).toBeUndefined();
 });
 
 test("the Cue guard's candidates are the file and the keychain both; a refused keychain still leaves the file", () => {
@@ -183,3 +182,23 @@ test("list reads only service and account: a dump with a password line never yie
   expect(JSON.stringify(listed)).not.toContain(FAKE);
   expect(JSON.stringify(keychainItems(dump))).not.toContain(FAKE);
 });
+
+/** A locked login keychain: the first ask (and every ask while `stillLocked`) answers 36, later ones hand the value over. */
+const lockThenAnswers = (stored: Record<string, string>, asked: string[], stillLocked: boolean): Security => {
+  let first = true;
+  return {
+    call: (args) => {
+      const service = args[args.indexOf("-s") + 1] ?? "";
+      asked.push(service);
+      if (first) {
+        first = false;
+        return { code: 36, out: "", err: 'security: SecKeychainSearchCopyNext: The specified keychain is locked.' };
+      }
+      if (stillLocked) return { code: 36, out: "", err: 'security: SecKeychainSearchCopyNext: The specified keychain is locked.' };
+      const value = stored[service];
+      if (value === undefined) return { code: ITEM_NOT_FOUND, out: "", err: "The specified item could not be found" };
+      return { code: 0, out: "", err: `password: "${value}"\n` };
+    },
+    script: () => ({ code: 0, out: "", err: "" }),
+  };
+};
