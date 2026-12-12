@@ -40,6 +40,8 @@ const settings = (pressed: string[], o: LockOpts = {}) => {
       const sheet = o.sheet || (o.sheetAfterPress && acted) ? `\n${SHEET}` : "";
       return { result: { text: `- button "추가" [ref=e3]${sheet}` } };
     }
+    if (method === "ax.node") return { error: { code: -32001, message: "no node" } };
+    if (method === "ax.query") return { result: [] };
     if (method === "menus.items") return { result: [] };
     return { result: {} };
   };

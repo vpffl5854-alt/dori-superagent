@@ -18,10 +18,17 @@ const fakeEngine = (o: { focused?: boolean[]; held?: number } = {}) => {
       return { result: [{ id: "9", app: "계산기", title: "", focused: focus.shift() ?? false }] };
     if (method === "ax.snapshot") return { result: { text: snap() } };
     if (method === "capture") return { result: { data: Buffer.from("png").toString("base64") } };
+    if (method === "ax.node") return { error: { code: -32001, message: "no node" } };
     if (method === "ax.perform") {
       if (held > 0) {
         held--;
-        return { error: { code: -32010, message: "suspended", data: { code: "Suspended" } } };
+        return {
+          error: {
+            code: -32010,
+            message: "suspended",
+            data: { code: "Suspended", disposition: { delivery: "not_delivered", retry: "after_user" } },
+          },
+        };
       }
       shown = params["ref"] === "e3" ? "42" : params["ref"] === "e2" ? "6" : shown;
       return { result: {} };

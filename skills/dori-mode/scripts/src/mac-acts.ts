@@ -21,6 +21,7 @@ import {
   nameOf,
   type Win,
 } from "./mac.ts";
+import { childNameIn, pressRef, refsNamed, SETTLE_MS } from "./mac-ax.ts";
 import type { Engine } from "./mac-engine.ts";
 import { ownerUsing, type RunOpts, runTask } from "./mac-run.ts";
 
@@ -156,17 +157,45 @@ export const doAct = async (
     if (ownerUsing(c.shown, c))
       return { ok: false, result: "", end: { text: `지브가 ${act.app}을(를) 쓰는 중이라 멈췄어요`, held: false } };
     if (c.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
-    const r = await e.call("ax.perform", { ref: step, action: "AXPress" });
-    return r.error
+    const shownId = c.shown?.id ?? "";
+    // The ref belongs to the reading the model saw: its words (the control's own, or the one its child cell shows) are
+    // danger-checked like a press by name, and only a ref the engine has lost is looked up again by them.
+    const words = nameOf(c.snapshot, step) ?? childNameIn(c.snapshot, step);
+
+    if (words && dangerousSteps([words]).length) {
+      // The approved task keeps the ref: a control named by its cell (a Finder row) is pressed again by that ref.
+      await c.hold({ app: act.app, steps: [`${step}:${words}`] });
+      return {
+        ok: false,
+        result: "승인 대기",
+        end: { text: `"${words}"은(는) 되돌리기 어려운 동작이라 도리방 승인을 기다려요`, held: true },
+      };
+    }
+    const foundHere = async (read: () => Promise<string>): Promise<string[]> =>
+      words ? refsNamed(await read(), words) : [];
+    // Only the Finder sidebar opens its own rows by AXOpen; elsewhere the press stays a press.
+    const r = await pressRef(
+      e,
+      shownId,
+      step,
+      () => c.sleep(SETTLE_MS),
+      foundHere,
+      undefined,
+      /finder/i.test(c.shown?.app ?? ""),
+    );
+    if (!r.reply.error) return { ok: true, result: r.action === "AXPress" ? "눌렀음" : `눌렀음 (${r.action})` };
+    const reason = (r.reply.error.data as { reason?: string } | undefined)?.reason;
+    if (reason === "occluded")
+      return {
+        ok: false,
+        result: `"${step}" 못 눌렀어요: 다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요`,
+      };
+    return r.reread
       ? {
           ok: false,
-          result: `"${step}" 못 눌렀어요: ${
-            (r.error.data as { reason?: string } | undefined)?.reason === "occluded"
-              ? "다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요"
-              : r.error.message
-          }`,
+          result: `"${step}" 못 눌렀어요: 창을 다시 읽어 다시 찾아도 AX 누르기(${r.tried.join(", ")})가 안 먹어요: ${r.reply.error.message}. 그 행의 이름(사이드바면 장비 이름 칸)으로 눌러 보세요`,
         }
-      : { ok: true, result: "눌렀음" };
+      : { ok: false, result: `"${step}" 못 눌렀어요: ${r.reply.error.message}` };
   }
   const window = c.shown && c.shown.app === findWindow(c.wins, act.app)?.app ? c.shown.title : undefined;
   const r = await runTask(e, { app: act.app, steps: [step], ...(window ? { window } : {}) }, { ...c, photos: false });

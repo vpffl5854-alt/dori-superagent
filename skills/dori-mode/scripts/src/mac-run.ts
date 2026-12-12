@@ -1,4 +1,5 @@
 import type { Engine, Reply } from "./mac-engine.ts";
+import { AX_ERROR, owned, pressRef, refsNamed, SETTLE_MS, unsupported } from "./mac-ax.ts";
 import { findRef, findWindow, type MacTask, parseStep, shownValues, showsValue, type Win } from "./mac.ts";
 import {
   closesWindow,
@@ -12,9 +13,9 @@ import {
 
 /**
  * One Mac task on the engine: find the app's window, wait while the owner is using that app (its window is the
- * front one), photo before, press each step by its accessibility name (AXPress; the engine's background click
- * reports "ok" without the press landing), check the expected value, photo after. The stop switch is read before
- * every step.
+ * front one), photo before, press each step by its accessibility name (the control's own AX actions, in the ladder's
+ * order: AXPress, AXOpen, AXConfirm - mac-ax.ts), check the expected value, photo after. The stop switch is read
+ * before every step.
  */
 export type RunOpts = {
   readonly stopped: () => boolean;
@@ -31,6 +32,11 @@ export type RunOpts = {
    */
   readonly foregroundGrant?: () => Promise<boolean>;
 };
+
+const settle =
+  (o: Pick<RunOpts, "sleep">): (() => Promise<void>) =>
+  () =>
+    o.sleep(SETTLE_MS);
 
 /** An app can put itself in front (TextEdit's open panel does): the owner is using it only with recent input. */
 export const OWNER_IDLE_MS = 60_000;
@@ -56,14 +62,6 @@ export const photo = async (e: Engine, target: string): Promise<Uint8Array<Array
     | { data?: string | null }
     | undefined;
   return r?.data ? new Uint8Array(Buffer.from(r.data, "base64")) : undefined;
-};
-
-/** The engine held the input back for the owner: try again after a wait. */
-const heldForOwner = (r: Reply): boolean => {
-  const d = r.error?.data as { code?: string; disposition?: { delivery?: string; retry?: string } } | undefined;
-  return (
-    d?.code === "Suspended" || (d?.disposition?.delivery === "not_delivered" && d.disposition.retry === "after_user")
-  );
 };
 
 /** Why the engine refused a step that is not the owner's, in words the owner can act on. */
@@ -105,17 +103,27 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
     // A menu or shortcut may have opened a new window of the app: each step works in the app's current window.
     w = (await windowNow()) ?? w;
     const st = parseStep(step);
-    const ref =
-      st.kind === "press" ? (findRef(await snapshotOf(e, w.id), step) ?? (await frameRef(e, w.id, step))) : undefined;
+    const stale = st.kind === "press" ? await snapshotOf(e, w.id) : "";
+    const ref = st.kind === "press" ? (findRef(stale, step) ?? (await frameRef(e, w.id, step))) : undefined;
     if (st.kind === "press" && !ref) return done(false, `"${step}" 버튼을 못 찾았어요`, [], w.id);
+    // A press by name: a fresh reading may have the same control under another ref (Finder rebuilds its sidebar).
+    const name = st.kind === "press" && !/^e\d+$/.test(step) ? step : undefined;
+    const listNamed = async (read: () => Promise<string>): Promise<string[]> => {
+      const snap = await read();
+      return name ? refsNamed(snap, name) : [];
+    };
+    let tried: readonly string[] = [];
     for (;;) {
-      const r =
-        st.kind === "menu"
-          ? await e.call("menus.select", { windowId: w.id, path: st.path })
-          : st.kind === "key"
-            ? await e.call("keyChord", { target: w.id, keys: st.keys })
-            : await e.call("ax.perform", { ref, action: "AXPress" });
+      let r: Reply;
+      if (st.kind === "menu") r = await e.call("menus.select", { windowId: w.id, path: st.path });
+      else if (st.kind === "key") r = await e.call("keyChord", { target: w.id, keys: st.keys });
+      else {
+        const pressed = await pressRef(e, w.id, ref ?? "", settle(o), listNamed, name, /finder/i.test(t.app));
+        tried = pressed.tried;
+        r = pressed.reply;
+      }
       if (!r.error) break;
+
       // Safari > 설정… and 보기 > 개발자용 > … go through the Mac's own menu bar, and cmd+, opens Preferences: with
       // another window of the app behind the owner's front app the engine sends neither (BackgroundUnavailable),
       // or refuses the raise (ControlRequired; tested 2026-12-08). With the foreground grant it raises the target
@@ -130,8 +138,7 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
               : await e.call("keyChord", { target: w.id, keys: st.keys, deliveryMode: "foreground" });
           if (!f.error) break;
           if (severalWindows(f)) return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
-          if (!heldForOwner(f) || waited >= o.maxWaits)
-            return done(false, `"${step}" 못 했어요: ${refused(f)}`, [], w.id);
+          if (!owned(f) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(f)}`, [], w.id);
           waited++;
           await o.sleep(o.waitMs);
           continue;
@@ -140,11 +147,18 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
       if (severalWindows(r)) {
         // The window's own close button lands where a chord or a menu cannot (see mac-frame.ts).
         const close = closesWindow(st) ? await frameRef(e, w.id, "창 닫기") : undefined;
-        if (close && !(await e.call("ax.perform", { ref: close, action: "AXPress" })).error) break;
+        if (close && !(await pressRef(e, w.id, close, settle(o))).reply.error) break;
         return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
       }
       if (needsFront(r)) return done(false, `"${step}" 못 했어요: ${FRONT_NEEDED_NOTE}`, [], w.id);
-      if (!heldForOwner(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);
+      // A press that no advertised action of the control could carry is not a wait for the owner: the next try is the
+      // same. A -25206 of the last action also lands here.
+      if (st.kind === "press" && !unsupported(r) && !owned(r)) {
+        const ax = tried.length > 0 && AX_ERROR.test(r.error?.message ?? "");
+        const why = ax ? `AX 누르기가 안 먹어요(시도: ${tried.join(", ")}): ${refused(r)}` : refused(r);
+        return done(false, `"${step}" 못 했어요: ${why}`, [], w.id);
+      }
+      if (!owned(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);
       waited++;
       await o.sleep(o.waitMs);
     }
