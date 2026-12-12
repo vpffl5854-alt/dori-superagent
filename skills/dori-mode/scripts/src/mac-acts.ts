@@ -21,8 +21,9 @@ import {
   nameOf,
   type Win,
 } from "./mac.ts";
-import { childNameIn, pressRef, refsNamed, SETTLE_MS } from "./mac-ax.ts";
+import { childNameIn, pressRef, refsNamed, type Replay, SETTLE_MS } from "./mac-ax.ts";
 import type { Engine } from "./mac-engine.ts";
+import { axPermissionDenied, pressRefusal } from "./mac-frame.ts";
 import { ownerUsing, type RunOpts, runTask } from "./mac-run.ts";
 
 type MenuItem = {
@@ -174,7 +175,7 @@ export const doAct = async (
     const foundHere = async (read: () => Promise<string>): Promise<string[]> =>
       words ? refsNamed(await read(), words) : [];
     // Only the Finder sidebar opens its own rows by AXOpen; elsewhere the press stays a press.
-    const r = await pressRef(
+    const pressed = await pressRef(
       e,
       shownId,
       step,
@@ -183,6 +184,13 @@ export const doAct = async (
       undefined,
       /finder/i.test(c.shown?.app ?? ""),
     );
+    let r: Replay = pressed;
+    // With the owner's grant a press that died on the permission (-25211, not -25206: mac-frame.ts) is tried once more
+    // in front, the only re-press.
+    if (r.reply.error && axPermissionDenied(r.reply, false) && (await c.foregroundGrant?.())) {
+      const f = await e.call("ax.perform", { ref: step, action: "AXPress", deliveryMode: "foreground" });
+      r = { ...r, reply: f, action: "AXPress" };
+    }
     if (!r.reply.error) return { ok: true, result: r.action === "AXPress" ? "눌렀음" : `눌렀음 (${r.action})` };
     const reason = (r.reply.error.data as { reason?: string } | undefined)?.reason;
     if (reason === "occluded")
@@ -190,12 +198,13 @@ export const doAct = async (
         ok: false,
         result: `"${step}" 못 눌렀어요: 다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요`,
       };
+    const why = pressRefusal(r.reply);
     return r.reread
       ? {
           ok: false,
-          result: `"${step}" 못 눌렀어요: 창을 다시 읽어 다시 찾아도 AX 누르기(${r.tried.join(", ")})가 안 먹어요: ${r.reply.error.message}. 그 행의 이름(사이드바면 장비 이름 칸)으로 눌러 보세요`,
+          result: `"${step}" 못 눌렀어요: 창을 다시 읽어 다시 찾아도 AX 누르기(${r.tried.join(", ")})가 안 먹어요: ${why}. 그 행의 이름(사이드바면 장비 이름 칸)으로 눌러 보세요`,
         }
-      : { ok: false, result: `"${step}" 못 눌렀어요: ${r.reply.error.message}` };
+      : { ok: false, result: `"${step}" 못 눌렀어요: ${why}` };
   }
   const window = c.shown && c.shown.app === findWindow(c.wins, act.app)?.app ? c.shown.title : undefined;
   const r = await runTask(e, { app: act.app, steps: [step], ...(window ? { window } : {}) }, { ...c, photos: false });
