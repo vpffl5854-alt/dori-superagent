@@ -46,13 +46,13 @@ export const realSecurity: Security = {
   },
 };
 
-/** The keychain a process reads through: keychain first, file second. DORI_VAULT=off (tests) keeps it to the file. */
+/** Keychain first, file second. DORI_VAULT=off keeps it to the file, and so does DORI_VAULT=unattended (launchd jobs). */
 export type Vault = {
   readonly get: (service: string) => string | undefined;
 };
 
 export const vaultOff = (env: Readonly<Record<string, string | undefined>>): boolean =>
-  ["off", "0", "false", "no"].includes((env["DORI_VAULT"] ?? "").trim().toLowerCase());
+  ["off", "0", "false", "no", "unattended"].includes((env["DORI_VAULT"] ?? "").trim().toLowerCase());
 
 /**
  * The one secrets directory whose files the keychain stands in for (`DORI_VAULT_DIR`, else `~/.dori-superagent/secrets`).
@@ -64,16 +64,26 @@ export const vaultDir = (env: Readonly<Record<string, string | undefined>> = pro
 /** `security`'s exit code for an item that is not in the keychain; any other failure is a keychain that would not answer. */
 export const ITEM_NOT_FOUND = 44;
 
-export const keychainVault = (security: Security, platform: string = process.platform): Vault => ({
-  get: (service) => {
-    if (platform !== "darwin") return undefined;
-    const r = security.call(["find-generic-password", "-a", ACCOUNT, "-s", service, "-g"]);
-    if (r.code === ITEM_NOT_FOUND) return undefined;
-    const value = r.code === 0 ? parseFindPassword(r.err) : undefined;
-    if (value === undefined) throw new Error(`the keychain did not hand over ${service} (security exit ${r.code})`);
-    return value;
-  },
-});
+/** 36: the login keychain is locked, and this session (a launchd job) cannot unlock it, held item or not. */
+export const KC_LOCKED = 36;
+
+export const keychainVault = (security: Security, platform: string = process.platform): Vault => {
+  let locked = false;
+  return {
+    get: (service) => {
+      if (platform !== "darwin" || locked) return undefined;
+      const r = security.call(["find-generic-password", "-a", ACCOUNT, "-s", service, "-g"]);
+      if (r.code === KC_LOCKED) {
+        locked = true;
+        return undefined;
+      }
+      if (r.code === ITEM_NOT_FOUND) return undefined;
+      const value = r.code === 0 ? parseFindPassword(r.err) : undefined;
+      if (value === undefined) throw new Error(`the keychain did not hand over ${service} (security exit ${r.code})`);
+      return value;
+    },
+  };
+};
 
 /** `-g`'s answer, on stderr: `"text"` for a printable value, `0x6162  "ab"` when it has anything else. */
 export const parseFindPassword = (out: string): string | undefined => {
@@ -94,15 +104,15 @@ const unescapeC = (s: string): string =>
 
 /**
  * A vault that keeps each value it found for `ttlMs`, so a loop asking for the same token several times a tick spawns
- * `security` once; a refusal is kept as long (a keychain that wants someone at the screen costs one wait, not one per
- * read); a miss is never kept, and a rotated value is picked up within `ttlMs`.
+ * `security` once; a refusal is kept for the process's life (a keychain that wants someone at the screen costs one wait,
+ * not one per read or per ttl); a miss is never kept, and a rotated value is picked up within `ttlMs`.
  */
 export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Date.now): Vault => {
   const kept = new Map<string, { value?: string; error?: unknown; at: number }>();
   return {
     get: (service) => {
       const hit = kept.get(service);
-      if (hit && now() - hit.at < ttlMs) {
+      if (hit && (hit.error !== undefined || now() - hit.at < ttlMs)) {
         if (hit.error !== undefined) throw hit.error;
         return hit.value;
       }
@@ -112,6 +122,7 @@ export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Dat
         else kept.set(service, { value, at: now() });
         return value;
       } catch (error) {
+        // Outlives the ttl: asking again after a refusal is another wait for the same no.
         kept.set(service, { error, at: now() });
         throw error;
       }
@@ -164,7 +175,7 @@ export const secretCandidates = (path: string, vault: Vault = defaultVault(), ho
   if (resolve(dirname(path)) === resolve(home)) {
     try {
       found.push(vault.get(`${SERVICE_PREFIX}${basename(path)}`));
-    } catch {}
+    } catch { }
   }
   return found.filter((v): v is string => !!v);
 };
@@ -226,7 +237,7 @@ export const writeSecret = (security: Security, name: string, value: string): vo
   if (bytes > SECURITY_LINE_MAX)
     throw new Error(
       `${service} is too long for security -i (${bytes} > ${SECURITY_LINE_MAX} bytes), not stored: a value this long has` +
-        ` to be deleted from the keychain (${service}) before migrate can finish`,
+      ` to be deleted from the keychain (${service}) before migrate can finish`,
     );
   const r = security.script(line);
   if (r.code !== 0) throw new Error(`security could not store ${service}: ${r.err.trim().slice(0, 160)}`);

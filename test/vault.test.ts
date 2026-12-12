@@ -166,7 +166,8 @@ test("a linked secret is refused like the shell check refuses it, and so is one 
   expect(readSecretValue(home, "locked", vault, home)).toBeUndefined();
 });
 
-test("DORI_VAULT=off, 0, false or no keeps reads to the files", () => {
-  for (const v of ["off", "OFF", "0", "false", "no"]) expect(vaultOff({ DORI_VAULT: v })).toBe(true);
+test("DORI_VAULT=off, 0, false, no or unattended keeps reads to the files", () => {
+  for (const v of ["off", "OFF", "0", "false", "no", "unattended", " Unattended "])
+    expect(vaultOff({ DORI_VAULT: v })).toBe(true);
   for (const v of ["", "on", undefined]) expect(vaultOff({ DORI_VAULT: v })).toBe(false);
 });

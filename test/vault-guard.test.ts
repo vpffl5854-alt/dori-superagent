@@ -90,7 +90,7 @@ test("security -g's real stderr (macOS, captured with fake values) parses, quote
   expect(parseFindPassword(`    ${hex}`)).toBe("fake\u0001가");
 });
 
-test("a refusal is kept for the ttl too: a keychain that wants the screen costs one wait, not one per read", () => {
+test("a refusal that wants the screen is never repeated, not within the ttl nor after it", () => {
   let t = 0;
   let asked = 0;
   const denied: Security = {
@@ -100,13 +100,56 @@ test("a refusal is kept for the ttl too: a keychain that wants the screen costs 
     },
     script: () => ({ code: 0, out: "", err: "" }),
   };
-  const vault = cachedVault(keychainVault(denied, "darwin"), 60_000, () => t);
+  const raw = keychainVault(denied, "darwin");
+  const vault = cachedVault(raw, 60_000, () => t);
   expect(() => vault.get("dori-a")).toThrow("security exit 51");
   expect(() => vault.get("dori-a")).toThrow("security exit 51");
   expect(asked).toBe(1);
+  // Not asked again after the ttl either: a launchd job's bridgeToken read waited 10 s per /cmd that way (#42 LOW 2).
   t = 60_000;
-  expect(() => vault.get("dori-a")).toThrow();
-  expect(asked).toBe(2);
+  expect(() => vault.get("dori-a")).toThrow("security exit 51");
+  t = 3_600_000;
+  expect(() => vault.get("dori-a")).toThrow("security exit 51");
+  expect(asked).toBe(1);
+});
+
+test("a locked keychain (exit 36) is read from the file and asked no more, for any service", () => {
+  let asked = 0;
+  const locked: Security = {
+    call: (args) => {
+      asked += 1;
+      // Like the real one: a search starting at the login keychain reads its password for every service, held or not.
+      return {
+        code: 36,
+        out: "",
+        err: `keychain: "login.keychain-db" (${args[0]?.toString()})\nsecurity: SecKeychainSearchCopyNext: The specified keychain is locked.`,
+      };
+    },
+    script: () => ({ code: 0, out: "", err: "" }),
+  };
+  const vault = cachedVault(keychainVault(locked, "darwin"), 60_000);
+  expect(vault.get("dori-a")).toBeUndefined();
+  expect(vault.get("dori-a")).toBeUndefined();
+  expect(vault.get("dori-cue-token")).toBeUndefined();
+  expect(asked).toBe(1);
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  writeFileSync(join(dir, "discord-token"), "file-value\n", { mode: 0o600 });
+  expect(readSecretValue(dir, "discord-token", vault, dir)).toBe("file-value");
+  expect(asked).toBe(1);
+});
+
+test("a killed ask (signal 9) is a refusal, not a secret", () => {
+  // realSecurity's timeout kills `security` and reports the missing exit status as 127; a signal can never read as found.
+  const killed: Security = {
+    call: () => ({ code: 127, out: "", err: "" }),
+    script: () => ({ code: 127, out: "", err: "" }),
+  };
+  expect(() => keychainVault(killed, "darwin").get("dori-a")).toThrow("security exit 127");
+  const looks: Security = {
+    call: () => ({ code: 0, out: "", err: "" }),
+    script: () => ({ code: 0, out: "", err: "" }),
+  };
+  expect(() => keychainVault(looks, "darwin").get("dori-a")).toThrow("security exit 0");
 });
 
 test("the Cue guard's candidates are the file and the keychain both; a refused keychain still leaves the file", () => {

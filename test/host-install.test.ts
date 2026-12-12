@@ -139,6 +139,27 @@ test("a swap that fails after two files restores the first two", () => {
   }
 });
 
+test("--check names a job rendered before DORI_VAULT=unattended as stale, so the keychain wait is taken off it", () => {
+  // Without it a launchd job asks the locked login keychain once per secret per ttl, 10 s each (#42 LOW 2).
+  const b = box();
+  try {
+    expect(run(b.home).exitCode).toBe(0);
+    for (const name of ["com.dori.browser-bridge.plist", "com.dori.dorichat.plist"]) {
+      expect(readFileSync(join(b.agents, name), "utf8")).toContain("<string>unattended</string>");
+    }
+    const bridge = join(b.agents, "com.dori.browser-bridge.plist");
+    writeFileSync(
+      bridge,
+      readFileSync(bridge, "utf8").replace(/\t\t<key>DORI_VAULT<\/key>\n\t\t<string>unattended<\/string>\n/, ""),
+    );
+    const r = run(b.home, "--check");
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout.toString()).toContain("PLIST_STALE com.dori.browser-bridge.plist");
+  } finally {
+    after(roots);
+  }
+});
+
 test("--check passes when the installed copy is the rendered template, and names the one that differs", () => {
   const b = box();
   try {

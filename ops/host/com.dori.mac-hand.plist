@@ -4,6 +4,8 @@
 <dict>
 	<key>EnvironmentVariables</key>
 	<dict>
+		<key>DORI_VAULT</key>
+		<string>unattended</string>
 		<key>HOME</key>
 		<string>__HOME__</string>
 		<key>PATH</key>
