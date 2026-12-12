@@ -47,6 +47,18 @@ export const frontOnly = (st: Step): boolean =>
  */
 export const foregroundRetry = (st: Step): boolean => st.kind === "menu" || frontOnly(st);
 
+/**
+ * A press that died inside macOS's accessibility call with "not permitted" (AXError -25206) and this process has no
+ * control grant: the control is fine and nothing in this window's tree will take the press, so it is tried once more in
+ * front — the engine raises the window and engages the app on the way — and never a third time by the same ref.
+ */
+export const axOffScreenDenied = (r: Reply, granted: boolean): boolean =>
+  !granted && (r.error?.code === -25206 || /AXError\(-25206\)/.test(r.error?.message ?? ""));
+
+/** Presses that land nowhere near their window: the window's own frame buttons belong to the window server (mac.ts). */
+export const outsideEveryWindow = (st: Step): boolean =>
+  st.kind === "press" && FRAME_BUTTONS.some((b) => st.name.split("|").some((n) => n.trim() === b));
+
 /** The engine refused a chord or a menu because the app has several windows (nothing was sent). */
 export const severalWindows = (r: Reply): boolean =>
   (r.error?.data as { code?: string } | undefined)?.code === "BackgroundUnavailable" ||
