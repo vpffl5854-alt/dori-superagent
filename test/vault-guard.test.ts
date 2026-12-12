@@ -133,9 +133,13 @@ test("a keychain this Mac keeps its secrets in still answers while its lock is r
 });
 
 test("a refused shared ask costs nothing more: a remembered lock never asks the keychain again", () => {
+  // The fix must not turn one wait into one per read: while the shared ask is still unsettled, the next reads never
+  // reach \`security\` on their own (they are answered from the lock's memory: nothing, or a value already fetched).
   const asked: string[] = [];
   const vault = keychainVault(lockThenAnswers({}, asked, true), "darwin");
   expect(vault.get("dori-a")).toBeUndefined();
+  expect(vault.get("dori-b")).toBeUndefined();
+  expect(vault.get("dori-c")).toBeUndefined();
   expect(asked).toEqual(["dori-a"]);
 });
 
@@ -191,16 +195,14 @@ test("list reads only service and account: a dump with a password line never yie
 
 /** A locked login keychain: the first ask (and every ask while `stillLocked`) answers 36, later ones hand the value over. */
 const lockThenAnswers = (stored: Record<string, string>, asked: string[], stillLocked: boolean): Security => {
-  let first = true;
+  const seen = new Set<string>();
   return {
     call: (args) => {
       const service = args[args.indexOf("-s") + 1] ?? "";
       asked.push(service);
-      if (first) {
-        first = false;
-        return { code: 36, out: "", err: "security: SecKeychainSearchCopyNext: The specified keychain is locked." };
-      }
-      if (stillLocked)
+      const fresh = !seen.has(service);
+      seen.add(service);
+      if (stillLocked || fresh)
         return { code: 36, out: "", err: "security: SecKeychainSearchCopyNext: The specified keychain is locked." };
       const value = stored[service];
       if (value === undefined) return { code: ITEM_NOT_FOUND, out: "", err: "The specified item could not be found" };
