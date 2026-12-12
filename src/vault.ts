@@ -21,7 +21,6 @@ export type Security = {
 
 const text = (b: Uint8Array | null): string => (b ? new TextDecoder().decode(b) : "");
 
-
 /** `security` is killed after this long: a keychain that asks the screen never holds a loop. */
 const SECURITY_TIMEOUT_MS = 10_000;
 const SECURITY_BIN = "/usr/bin/security";
