@@ -40,8 +40,10 @@ const scanOf = (dir: string, state: IncidentState, text: string, extra: Partial<
   staleMs: 2 * DAY,
   read: (): { text: string; size: number } => ({ text, size: 512 }),
   stat: (): IncidentFile => ({ mtimeMs: NIGHT, size: 1 }),
-  held: (sig) =>
-    laneHolds(sig, openLanes(dir), takenStore(join(dir, "state", "fixer")).of, (k) => itemSource(dir, k), issueSig),
+  held: (sig) => {
+    const taken = takenStore(join(dir, "state", "fixer"), dir);
+    return laneHolds(sig, openLanes(dir), taken.of, (k) => itemSource(dir, k), issueSig, taken.keys());
+  },
   ...extra,
 });
 
@@ -127,16 +129,35 @@ test("the scanner also sees a hunted issue's lane, through its backlog item's so
   }
 });
 
+test("the window between the taken record and the lane file is still held, and a finished lane releases it", async () => {
+  const dir = home();
+  try {
+    const key = selfKey(new Date("2026-12-05T02:30:00Z"));
+    takenStore(join(dir, "state", "fixer"), dir).record(key, FAULT);
+    expect(openLanes(dir)).toEqual([]);
+    const inFlight = await planScan(scanOf(dir, { offsets: {}, seen: {} }, `${FAULT}\n${FAULT}\n${FAULT}`));
+    expect(inFlight.due.map(incidentKey)).not.toContain(incidentKey(FAULT));
+
+    openLane(dir, key, "done");
+    const afterDone = await planScan(scanOf(dir, { offsets: {}, seen: {} }, `${FAULT}\n${FAULT}\n${FAULT}`));
+    expect(afterDone.due).toContain(FAULT);
+    openLane(dir, key, "lost");
+    const afterLost = await planScan(scanOf(dir, { offsets: {}, seen: {} }, `${FAULT}\n${FAULT}\n${FAULT}`));
+    expect(afterLost.due).toContain(FAULT);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a fixer lane that closed no longer holds its fault, and the fixer never reads lanes back", () => {
   const dir = home();
   try {
     const key = selfKey(new Date("2026-12-05T02:30:00Z"));
-    takenStore(join(dir, "state", "fixer")).record(key, FAULT);
+    takenStore(join(dir, "state", "fixer"), dir).record(key, FAULT);
     openLane(dir, key, "done");
     expect(openLanes(dir)).toEqual([]);
-    expect(
-      laneHolds(FAULT, openLanes(dir), takenStore(join(dir, "state", "fixer")).of, () => undefined),
-    ).toBeUndefined();
+    const taken = takenStore(join(dir, "state", "fixer"), dir);
+    expect(laneHolds(FAULT, openLanes(dir), taken.of, () => undefined, undefined, taken.keys())).toBeUndefined();
     const seen = { [FAULT]: { count: 9, lastAt: "2026-12-05T02:50:00Z" } };
     expect(incidentCandidates(seen, Date.parse("2026-12-04T02:00:00Z")).map((c) => c.sig)).toEqual([FAULT]);
   } finally {
@@ -152,6 +173,7 @@ test("the fixer's lanes and taken signatures live under the state directory of t
     const key = selfKey(new Date("2026-12-05T02:30:00Z"));
     takenStore(c.dir).record(key, FAULT);
     expect(takenStore(c.dir).of(key)).toBe(FAULT);
+    expect(takenStore(c.dir, c.home).keys()).toEqual([key]);
     openLane(dir, key);
     expect(openLanes(c.home)).toEqual([key]);
   } finally {

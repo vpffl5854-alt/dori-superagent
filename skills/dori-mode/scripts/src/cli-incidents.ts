@@ -59,7 +59,7 @@ const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
   const logDir = cfg.logDir ?? join(dirname(ctx.config.stateDir), "logs");
   const statePath = join(ctx.config.stateDir, "incidents.json");
   const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { offsets: {}, seen: {} };
-  const taken = takenStore(cfgOf(ctx.config).dir);
+  const taken = takenStore(cfgOf(ctx.config).dir, home);
   const lanes = openLanes(home);
   const plan = await planScan({
     state,
@@ -74,7 +74,7 @@ const incidentScan = async (ctx: Cli, cfg: IncidentsConfig) => {
     read: readFrom,
     stat: readAfter,
     held: (sig) => {
-      const lane = laneHolds(sig, lanes, taken.of, (k) => itemSource(home, k), issueSig);
+      const lane = laneHolds(sig, lanes, taken.of, (k) => itemSource(home, k), issueSig, taken.keys());
       if (lane) console.log(`INCIDENT_SKIP ${incidentKey(sig)} held by lane ${lane}`);
       return lane;
     },

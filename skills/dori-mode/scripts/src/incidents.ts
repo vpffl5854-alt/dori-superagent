@@ -130,6 +130,7 @@ export const laneHolds = (
   night: (key: string) => string | undefined,
   itemSource: (key: string) => string | undefined,
   issueSig?: (issue: string) => string | undefined,
+  taken?: readonly string[],
 ): string | undefined => {
   for (const key of lanes) {
     const held = key.startsWith("fix-self-")
@@ -138,6 +139,12 @@ export const laneHolds = (
         ? issueSig?.(itemSource(key) ?? "")
         : undefined;
     if (held === sig) return key;
+  }
+  // A night lane records its fault before `dori start` writes the lane file: that window still counts, unless the
+  // lane's key names one that finished (done/lost), which covers a signature its closed lane had.
+  for (const key of taken ?? []) {
+    if (!key.startsWith("fix-self-") || lanes.includes(key)) continue;
+    if (night(key) === sig) return key;
   }
   return undefined;
 };
