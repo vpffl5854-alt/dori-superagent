@@ -21,6 +21,7 @@ export type Security = {
 
 const text = (b: Uint8Array | null): string => (b ? new TextDecoder().decode(b) : "");
 
+
 /** `security` is killed after this long: a keychain that asks the screen never holds a loop. */
 const SECURITY_TIMEOUT_MS = 10_000;
 const SECURITY_BIN = "/usr/bin/security";
@@ -71,7 +72,11 @@ const answerOf = (parse: (err: string) => string | undefined, service: string, r
 export type KeychainLock = { locked?: boolean; asked?: Promise<void> };
 
 /** Keychain first, file second. A lock (36) is read once for all, then every read takes what the shared ask brought back. */
-export const keychainVault = (security: Security, platform: string = process.platform, lock: KeychainLock = {}): Vault => {
+export const keychainVault = (
+  security: Security,
+  platform: string = process.platform,
+  lock: KeychainLock = {},
+): Vault => {
   const late = new Map<string, string>();
   const ask = (service: string) => security.call(["find-generic-password", "-a", ACCOUNT, "-s", service, "-g"]);
   const keep = (service: string) => {
