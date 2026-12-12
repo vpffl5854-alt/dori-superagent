@@ -141,13 +141,19 @@ test("a refused shared ask costs nothing more: a remembered lock never asks the 
 
 test("a killed ask is a refusal, not a secret: a launchd job reads it from the file, never as a new value", () => {
   // realSecurity's timeout kills \`security\` and reports the missing status as 127; a signal can never read as found.
-  const killed: Security = { call: () => ({ code: 127, out: "", err: "" }), script: () => ({ code: 127, out: "", err: "" }) };
+  const killed: Security = {
+    call: () => ({ code: 127, out: "", err: "" }),
+    script: () => ({ code: 127, out: "", err: "" }),
+  };
   expect(() => keychainVault(killed, "darwin").get("dori-a")).toThrow("security exit 127");
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
   writeFileSync(join(dir, "a"), "file-a\n", { mode: 0o600 });
   expect(readSecretValue(dir, "a", keychainVault(killed, "darwin"), dir)).toBe("file-a");
   // An exit 0 with no password line is not a value either: never taken as found.
-  const looks: Security = { call: () => ({ code: 0, out: "", err: "" }), script: () => ({ code: 0, out: "", err: "" }) };
+  const looks: Security = {
+    call: () => ({ code: 0, out: "", err: "" }),
+    script: () => ({ code: 0, out: "", err: "" }),
+  };
   expect(keychainVault(looks, "darwin").get("dori-a")).toBeUndefined();
 });
 
@@ -192,9 +198,10 @@ const lockThenAnswers = (stored: Record<string, string>, asked: string[], stillL
       asked.push(service);
       if (first) {
         first = false;
-        return { code: 36, out: "", err: 'security: SecKeychainSearchCopyNext: The specified keychain is locked.' };
+        return { code: 36, out: "", err: "security: SecKeychainSearchCopyNext: The specified keychain is locked." };
       }
-      if (stillLocked) return { code: 36, out: "", err: 'security: SecKeychainSearchCopyNext: The specified keychain is locked.' };
+      if (stillLocked)
+        return { code: 36, out: "", err: "security: SecKeychainSearchCopyNext: The specified keychain is locked." };
       const value = stored[service];
       if (value === undefined) return { code: ITEM_NOT_FOUND, out: "", err: "The specified item could not be found" };
       return { code: 0, out: "", err: `password: "${value}"\n` };
