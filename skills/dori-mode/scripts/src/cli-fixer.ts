@@ -22,6 +22,7 @@ import {
   sigOf,
 } from "./fixer.ts";
 import { cfgOf, harnessOf, readJson, resultPath } from "./fixer-places.ts";
+import { takenStore } from "./fixer-taken.ts";
 import { fixableFailure, readHistory } from "./mac-learn.ts";
 import { run } from "./run.ts";
 
@@ -172,6 +173,7 @@ const night: Command = async ({ values, config }) => {
     cwd = p.worktree;
     tag = pick.sig;
     if (!dry) {
+      takenStore(c.dir).record(key, pick.sig);
       await run(["git", "-C", c.live, "fetch", c.remote, c.branch], { timeoutMs: 120_000 });
       const wt = await run(["git", "-C", c.live, "worktree", "add", "-B", p.branch, cwd, p.base], {
         timeoutMs: 120_000,

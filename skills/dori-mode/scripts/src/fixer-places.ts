@@ -1,8 +1,9 @@
-/** Where the nightly fixer works and keeps its files (cli-fixer.ts, cli-fixer-decide.ts). */
-import { readFileSync } from "node:fs";
+/** Where the nightly fixer works and keeps its files (cli-fixer.ts, cli-fixer-decide.ts, cli-incidents.ts). */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
+import { FIX_PREFIX } from "./fixer.ts";
 
 export type FixerConfig = {
   /** Dori's own repository: the live folder the services run, the remote and branch fixes go to. */
@@ -22,6 +23,21 @@ export const readJson = <T>(path: string): T | undefined => {
     return undefined;
   }
 };
+/** Every lane this home has open: the scanner leaves a fault alone when one of them already holds it. */
+export const openLanes = (home: string): string[] =>
+  (existsSync(join(home, "lanes")) ? readdirSync(join(home, "lanes")) : [])
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => readJson<{ key?: string; status?: string }>(join(home, "lanes", f)))
+    .flatMap((l) =>
+      l?.key && (l.status === "working" || l.status === "waiting" || l.status === "ready") ? [l.key] : [],
+    );
+
+/** The source issue of a backlog item (`owner/repo#n`), where a hunted issue's lane and the scanner's issue meet. */
+export const itemSource = (home: string, key: string): string | undefined => {
+  const id = key.startsWith(FIX_PREFIX) ? key.slice(FIX_PREFIX.length) : key;
+  return readJson<{ source?: string }>(join(home, "backlog", `${id}.json`))?.source;
+};
+
 export const harnessOf = (config: DoriConfig): readonly string[] =>
   (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness ?? die("no incidents.harness");
 export const cfgOf = (config: DoriConfig) => {
