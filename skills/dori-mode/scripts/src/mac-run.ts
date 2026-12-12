@@ -2,13 +2,15 @@ import type { Engine, Reply } from "./mac-engine.ts";
 import { owned, pressRef, refsNamed, SETTLE_MS, unsupported } from "./mac-ax.ts";
 import { findRef, findWindow, type MacTask, parseStep, shownValues, showsValue, type Win } from "./mac.ts";
 import {
-  axOffScreenDenied,
+  axPermissionDenied,
+  AX_PERMISSION_NOTE,
   closesWindow,
   foregroundRetry,
   FRONT_NEEDED_NOTE,
   frameRef,
   needsFront,
   outsideEveryWindow,
+  pressRefusal,
   SEVERAL_WINDOWS_NOTE,
   severalWindows,
 } from "./mac-frame.ts";
@@ -72,10 +74,6 @@ const refused = (r: Reply): string =>
     ? "다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요"
     : (r.error?.message ?? "");
 
-/** A press that died on macOS's accessibility permission: another ref or a menu will not change that, the owner can. */
-export const AX_PERMISSION_NOTE =
-  "macOS의 손쉬운 사용 권한을 확인해 달라고 (이 앱은 맥손에게 권한이 없으면 누를 수 없어요)";
-
 export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunResult> => {
   let waited = 0;
   let before: Uint8Array<ArrayBuffer> | undefined;
@@ -127,12 +125,11 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
         const pressed = await pressRef(e, w.id, ref ?? "", settle(o), listNamed, name, /finder/i.test(t.app));
         tried = pressed.tried;
         r = pressed.reply;
-        // With the owner's grant a refused press is tried once in front, where the engine raises the window and
-        // engages the app on the way; without it a -25206 is read as AX not permitted (mac-frame.ts), not as a control
-        // action the engine can try again.
-        if (r.error && axOffScreenDenied(r, false) && (await o.foregroundGrant?.()))
+        // With the owner's grant a press that died on the permission is tried once in front (the engine raises the
+        // window and engages the app); -25211, not -25206, is that permission (mac-frame.ts).
+        if (r.error && axPermissionDenied(r, false) && (await o.foregroundGrant?.()))
           r = await e.call("ax.perform", { ref, action: "AXPress", deliveryMode: "foreground" });
-        if (r.error && axOffScreenDenied(r, false))
+        if (r.error && r.error.code === -25211)
           return done(false, `"${step}" 못 눌렀어요: ${AX_PERMISSION_NOTE}`, [], w.id);
       }
       if (!r.error) break;
@@ -168,13 +165,11 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
         return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
       }
       if (needsFront(r)) return done(false, `"${step}" 못 했어요: ${FRONT_NEEDED_NOTE}`, [], w.id);
-      // A press that no advertised action of the control could carry is not a wait for the owner: the next try is the
-      // same. A -25206 of the last action also lands here: every retry the control and a fresh reading allowed failed.
-      if (st.kind === "press" && !unsupported(r) && !owned(r)) {
-        const why =
-          tried.length > 0 && /AXError\(-?\d+\)/.test(r.error?.message ?? "")
-            ? `AX 누르기가 안 먹어요(시도: ${tried.join(", ")}) - ${AX_PERMISSION_NOTE}`
-            : refused(r);
+      // Every action the control offered, and a fresh reading, failed: the owner hears which of them it holds, or that
+      // the Mac withholds the permission (-25211). -25206 alone says "not this action", never "no permission" (mac-ax.ts).
+      if (st.kind === "press" && (unsupported(r) || (tried.length > 0 && !owned(r)))) {
+        const told = pressRefusal(r);
+        const why = tried.length > 0 ? `AX 누르기가 안 먹어요(시도: ${tried.join(", ")}): ${told}` : told;
         return done(false, `"${step}" 못 했어요: ${why}`, [], w.id);
       }
       if (!owned(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);

@@ -5,6 +5,7 @@
  * land in the app's key window), but a press on the window's own button does land: so "cmd+w" or a 닫기 menu falls
  * back to "창 닫기".
  */
+import { unsupported } from "./mac-ax.ts";
 import type { Engine, Reply } from "./mac-engine.ts";
 import type { Step } from "./mac.ts";
 
@@ -48,12 +49,22 @@ export const frontOnly = (st: Step): boolean =>
 export const foregroundRetry = (st: Step): boolean => st.kind === "menu" || frontOnly(st);
 
 /**
- * A press that died inside macOS's accessibility call with "not permitted" (AXError -25206) and this process has no
- * control grant: the control is fine and nothing in this window's tree will take the press, so it is tried once more in
- * front — the engine raises the window and engages the app on the way — and never a third time by the same ref.
+ * A press macOS refused for want of accessibility permission (AXError -25211, kAXErrorAPIDisabled): nothing in this
+ * window will take it, only the owner can grant it. -25206 is something else (mac-ax.ts: the control has no such action).
  */
-export const axOffScreenDenied = (r: Reply, granted: boolean): boolean =>
-  !granted && (r.error?.code === -25206 || /AXError\(-25206\)/.test(r.error?.message ?? ""));
+export const AX_PERMISSION_NOTE =
+  "macOS의 손쉬운 사용 권한을 확인해 달라고 (이 앱은 맥손에게 권한이 없으면 누를 수 없어요)";
+
+export const axPermissionDenied = (r: Reply, granted: boolean): boolean =>
+  !granted && (r.error?.code === -25211 || /AXError\(-25211\)/.test(r.error?.message ?? ""));
+
+/** What a press that never landed leaves the owner with: the permission to grant, or the actions the control offered. */
+export const pressRefusal = (r: Reply): string =>
+  axPermissionDenied(r, false)
+    ? AX_PERMISSION_NOTE
+    : unsupported(r)
+      ? "이 컨트롤은 내놓는 동작(AXOpen·AXConfirm 등)으로도 눌리지 않아요(액션 미지원, AXError(-25206))"
+      : (r.error?.message ?? "");
 
 /** Presses that land nowhere near their window: the window's own frame buttons belong to the window server (mac.ts). */
 export const outsideEveryWindow = (st: Step): boolean =>

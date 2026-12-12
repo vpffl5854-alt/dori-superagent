@@ -23,8 +23,8 @@ import {
 } from "./mac.ts";
 import { childNameIn, pressRef, refsNamed, type Replay, SETTLE_MS } from "./mac-ax.ts";
 import type { Engine } from "./mac-engine.ts";
-import { axOffScreenDenied } from "./mac-frame.ts";
-import { ownerUsing, type RunOpts, runTask, AX_PERMISSION_NOTE } from "./mac-run.ts";
+import { axPermissionDenied, pressRefusal } from "./mac-frame.ts";
+import { ownerUsing, type RunOpts, runTask } from "./mac-run.ts";
 
 type MenuItem = {
   readonly title: string;
@@ -185,8 +185,9 @@ export const doAct = async (
       /finder/i.test(c.shown?.app ?? ""),
     );
     let r: Replay = pressed;
-    // With the owner's grant a refused press is tried once in front, the only re-press.
-    if (r.reply.error && axOffScreenDenied(r.reply, false) && (await c.foregroundGrant?.())) {
+    // With the owner's grant a press that died on the permission (-25211, not -25206: mac-frame.ts) is tried once more
+    // in front, the only re-press.
+    if (r.reply.error && axPermissionDenied(r.reply, false) && (await c.foregroundGrant?.())) {
       const f = await e.call("ax.perform", { ref: step, action: "AXPress", deliveryMode: "foreground" });
       r = { ...r, reply: f, action: "AXPress" };
     }
@@ -197,7 +198,7 @@ export const doAct = async (
         ok: false,
         result: `"${step}" 못 눌렀어요: 다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요`,
       };
-    const why = axOffScreenDenied(r.reply, false) ? AX_PERMISSION_NOTE : r.reply.error.message;
+    const why = pressRefusal(r.reply);
     return r.reread
       ? {
           ok: false,
