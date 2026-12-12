@@ -13,8 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-// The real ops/hooks/pre-push against a stub `ps` and a stub `bun` on PATH, so each launch shape is exercised without a
-// real review, and in a throwaway checkout, so its ps-warning cache never lands in this repository's .git.
+// The real ops/hooks/pre-push against stub ps/bun on PATH, in a throwaway checkout so its ps-warning cache never lands in .git.
 const hook = resolve(import.meta.dir, "../ops/hooks/pre-push");
 const opsHooks = resolve(import.meta.dir, "../ops/hooks");
 const realGit = Bun.which("git") ?? "/usr/bin/git";

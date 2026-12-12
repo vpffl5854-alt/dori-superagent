@@ -5,9 +5,9 @@ import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import { hidIdleMs } from "../src/mac-jobs.ts";
+import type { Engine, Reply } from "../src/mac-engine.ts";
 import { sheetMark } from "../src/mac-password-choices.ts";
 import { helperPath, keepSealed, passwordChoices, publicKey, sheetAsks, waitPassword } from "../src/mac-password.ts";
-import type { Engine, Reply } from "../src/mac-engine.ts";
 
 export const cfg = (): DoriConfig => {
   const d = mkdtempSync(join(tmpdir(), "mac-pw-"));

@@ -23,15 +23,14 @@ export type MacConfig = {
   readonly maxWaits?: number;
   /** The models the head asks (mac-think.ts). */
   readonly think?: ThinkConfig;
-  /**
-   * A request's own message goes out without the 진행 button: a send (Return or a 보내기 button) whose field shows exactly
-   * what the task typed. Pay, delete, post and upload are still held (지브 결정 2026-11-26).
-   */
+  /** A request's own message goes out without 진행: a send whose field shows exactly what the task typed; pay, delete,
+   * post and upload stay held (지브 결정 2026-11-26). */
   readonly autoSend?: boolean;
   /** An owner's request may press inside System Settings without 진행 (지브 2026-12-02); passwords stay the owner's. */
   readonly settingsFree?: boolean;
   /** How long a task waits for the owner to type the Mac password (ms, 1 min by default; then the sheet is closed with Escape). */
   readonly passwordWaitMs?: number;
+  readonly powerPasswordWaitMs?: number; // `mac power`'s 🔐 wait (default 3 min), not the sheet wait above
   readonly passwordPollMs?: number;
   /** The page inside Telegram where the owner types the Mac password (mac-password.ts). */
   readonly passwordPage?: string;

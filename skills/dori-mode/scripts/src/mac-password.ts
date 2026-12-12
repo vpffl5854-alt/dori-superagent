@@ -71,15 +71,33 @@ const sheetUp = async (engine: Engine, inWindow?: string, sheet?: string): Promi
   const w = wins.find((x) => x.id === inWindow);
   return w && sheetPassword(await snapshotText(engine, w.id)) ? w : undefined;
 };
-type Tell = (text: string, markup?: unknown) => Promise<void>;
+export type Tell = (text: string, markup?: unknown) => Promise<void>;
 
-const tellDorichat =
+export const tellDorichat =
   (config: DoriConfig): Tell =>
   async (text, reply_markup) => {
     const bot = dorichatBot(config);
     if (bot?.cfg.chatId)
       await bot.tg.call("sendMessage", { chat_id: bot.cfg.chatId, text, ...(reply_markup ? { reply_markup } : {}) });
   };
+
+/** One 🔐 request: its id, a nonce, and the button. The button hides after one use, so "try again" sends it again. */
+export const request = async (config: DoriConfig) => {
+  const id = newId()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  const n = b64u(crypto.getRandomValues(new Uint8Array(12)));
+  const url = pageUrl(macConfig(config).passwordPage ?? PAGE, id, n, await publicKey(config));
+  return {
+    id,
+    n,
+    button: {
+      keyboard: [[{ text: "🔐 맥 암호 넣기", web_app: { url } }]],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    },
+  };
+};
 
 /** The task waits here while the sheet is up; true once it is gone (the password went in, or the owner typed it). */
 export const waitPassword = async (
