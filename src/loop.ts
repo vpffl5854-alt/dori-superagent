@@ -1,6 +1,7 @@
 // The hourly loop: sync the backlog with live lanes, audit for missed work, start the next item
 // that needs no decision, ask the lead the open questions, and record the run. It never merges,
-// never pushes, never closes a pane and never edits a lane record. See docs/hourly-loop.md.
+// never pushes, and never closes a working or blocked pane. Reopening a finished lane (done/lost/dropped) closes
+// that lane's idle or dead session first, as a person's `dori start` does. See docs/hourly-loop.md.
 import { log } from "./backlog.ts";
 import { chatLanes, type Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
@@ -50,7 +51,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           item.status = "open";
           item.decision = `lane dropped; reopen it, fix the brief, or drop the item?`;
           run.findings.push(`${item.id} 는 레인이 dropped 라 멈췄다 (running 아님)`);
-          log(d, item, "drop", "lane dropped");
+          log(d, item, "reopen", "lane dropped");
         } else if (lane?.status === ("blocked" as LaneStatus)) {
           run.findings.push(`${item.id} 는 running 인데 레인이 blocked 다 (사람 결정 대기)`);
           run.named.push(item.id);
@@ -66,6 +67,9 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           }
         }
       } else if ((item.status === "open" || item.status === "approved") && lane && isOpenLane(lane.status)) {
+        delete item.decision;
+        delete item.askedAt;
+        delete item.remindedAt;
         item.status = "running";
         log(d, item, "reopen", `lane ${lane.status}: a run picks it up again`);
         run.synced.push(`${item.id} running again (lane ${lane.status})`);
@@ -133,7 +137,7 @@ async function pull(
       break;
     }
     try {
-      await startLane(d, item.id, item.brief, { cwd: item.cwd, closeFinished: false });
+      await startLane(d, item.id, item.brief, { cwd: item.cwd });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       const lane = d.store.lane(item.id);

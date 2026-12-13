@@ -46,7 +46,7 @@ describe("the hourly loop's lock", () => {
       d.runtimes.for = () =>
         Object.assign(Object.create(real) as typeof real, { close: () => Promise.reject(new Error("pane busy")) });
 
-      const fresh = await startLane(d, "done", brief, { group: "w1", closeFinished: true });
+      const fresh = await startLane(d, "done", brief, { group: "w1" });
 
       expect(fresh.status).toBe("working");
       expect(said.join("")).toContain(`dori: could not close ${refText(lane.sessionRef)} before reopening done`);
@@ -161,5 +161,47 @@ describe("an old run record", () => {
     } as unknown as LoopRun;
     expect("named" in old).toBe(false);
     expect(summary(old)).toContain("lanes 0/3");
+  });
+});
+
+describe("the loop's pane rule", () => {
+  test("the loop holds an item whose finished lane still has a pane, and says so", async () => {
+    const { w, d, add, tick } = setup();
+    add("item-a");
+    await tick({ maxStarts: 1 });
+    const lane = d.store.lane("item-a")!;
+    w.addPane(lane.paneId, "working");
+    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
+    d.store.saveItem({ ...d.store.item("item-a")!, status: "open" });
+    const run = await tick({ maxLanes: 3, maxStarts: 2 });
+    expect(run.started).toEqual([]);
+    expect(run.findings.join(" ")).toContain("its session");
+    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
+  });
+
+  test("the loop starts an item over a done lane whose pane is idle, closing it", async () => {
+    const { w, d, add, tick } = setup();
+    add("item-a");
+    await tick({ maxStarts: 1 });
+    const lane = d.store.lane("item-a")!;
+    w.addPane(lane.paneId, "idle");
+    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
+    d.store.saveItem({ ...d.store.item("item-a")!, status: "open" });
+    const run = await tick({ maxLanes: 3, maxStarts: 2 });
+    expect(run.started).toHaveLength(1);
+    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(true);
+  });
+
+  test("the loop starts an item over a done lane whose pane is gone, closing nothing", async () => {
+    const { w, d, add, tick } = setup();
+    add("item-a");
+    await tick({ maxStarts: 1 });
+    const lane = d.store.lane("item-a")!;
+    w.forgetPane(lane.paneId);
+    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
+    d.store.saveItem({ ...d.store.item("item-a")!, status: "open" });
+    const run = await tick({ maxLanes: 3, maxStarts: 2 });
+    expect(run.started).toHaveLength(1);
+    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
   });
 });
