@@ -49,14 +49,13 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           item.status = "done";
           log(d, item, "done", "lane done");
           run.synced.push(`${item.id} done (lane done)`);
-        } else if (lane?.status === ("dropped" as LaneStatus)) {
-          // A dropped lane works nothing and holds no slot, so its item would stay running with nothing behind it.
-          reopen(d, item, run, "lane dropped", approvedBeforeStart);
         } else if (lane?.status === ("blocked" as LaneStatus)) {
           // Blocked waits on a person's decision: the item keeps its running state, but it is named so it shows.
           run.findings.push(`${item.id} 는 running 인데 레인이 blocked 다 (사람 결정 대기)`);
-        } else if (!lane || lane.status === "lost") {
-          const why = lane ? "lane lost" : "lane record missing";
+        } else if (!lane || !isOpenLane(lane.status)) {
+          // Lost, dropped and no record each make the item a retry: for dropped, `isReopenable` lets the retry open a
+          // fresh lane over it. A done lane was handled above and blocked waits on a person.
+          const why = !lane ? "lane record missing" : `lane ${lane.status}`;
           reopen(d, item, run, why, approvedBeforeStart);
         } else if (lane.status === "ready") {
           const m = lane.final?.evidence.map((e) => PR_RE.exec(e)).find(Boolean);

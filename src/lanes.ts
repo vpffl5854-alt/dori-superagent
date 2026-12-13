@@ -27,8 +27,10 @@ export const isOpenLane = (status: string): boolean =>
  * The one reading of "this lane is finished": `startLane` may open over such a lane, and the loop may start the item
  * again after one. Anything else is still open to something, so an overwrite would throw away a live lane's record.
  */
+// A dropped lane belongs here: it works nothing, so opening over it loses no record, and its item's retry needs a
+// fresh lane. A blocked lane waits on a person and stays out.
 export const isReopenable = (status: string | undefined): boolean =>
-  status === undefined || status === "done" || status === "lost";
+  status === undefined || status === "done" || status === "lost" || status === "dropped";
 
 export async function startLane(
   d: Deps,
