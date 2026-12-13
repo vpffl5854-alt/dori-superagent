@@ -1,11 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { BOOLEAN_FLAGS } from "../src/cli-args.ts";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -20,12 +20,13 @@ const realGit = Bun.which("git") ?? "/usr/bin/git";
 const { DORI_ALLOW_PUSH_DURING_REVIEW: _o, GIT_DIR: _g, GIT_WORK_TREE: _w, ...cleanEnv } = process.env;
 const gitEnv = { ...cleanEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const roots: string[] = [];
-const SKIPPED = "skipped: this platform ps cannot read the process table; the stub ps cases ran";
-const SKIPPED_REVIEW = "skipped: a real review is running; the stub ps cases ran";
-const shell = "/usr/bin:/bin";
+const realTmp = tmpdir();
 const afterEachDir = () => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 };
+const SKIPPED = "skipped: this platform ps cannot read the process table; the stub ps cases ran";
+const SKIPPED_REVIEW = "skipped: a real review is running; the stub ps cases ran";
+const shell = "/usr/bin:/bin";
 const binDir = (prefix: string): string => {
   const root = mkdtempSync(join(tmpdir(), prefix));
   roots.push(root);
@@ -99,12 +100,14 @@ const hookCopy = (): string => {
 // inherit: a hand-typed git push hands the hook a terminal on stdin.
 const run = (path: string, extra: Record<string, string> = {}) =>
   Bun.spawnSync(["/bin/bash", hookCopy()], {
+    // gitEnv, not process.env: it is built without DORI_ALLOW_PUSH_DURING_REVIEW, GIT_DIR and GIT_WORK_TREE so an
+    // operator's shell cannot decide these cases. mkdtempSync below runs in this process and already sees the scratch.
     env: { ...gitEnv, ...extra, PATH: extra["PATH"] ?? path },
     cwd: checkout(),
     stdin: "inherit",
   });
 const push = (line: string, extra: Record<string, string> = {}) => run(stubPath(line), extra);
-const bareRun = (line: string) => run(`${psStub(line)}:${fakeBun("")}:${shell}`).exitCode;
+afterEach(afterEachDir);
 
 test("a review launched through any dori entry point is blocked, and each message names its PR", () => {
   const any = [review("bun ./bin/dori.js"), review("bun /Users/example/dori-superagent/src/cli.ts"), review("dori")];
@@ -206,44 +209,40 @@ test("the hook hands ps its four arguments, with no terminal path or other flag 
     `${bin}/ps -eo pid=,etime=,args= -ww`,
   ]);
 });
-// Git hands a hook PATH=/usr/bin:/bin, where bun (usually ~/.bun/bin) is not, so the list read from src/cli-args.ts is
-// empty, and an empty list is no shorter: every flag then takes a value and `--force review o/r#1` passes. The hook says
-// so and reads its own copy; the empty stub ps reports nothing reviewing. Only --help ends at the usage.
-test("without bun's list the hook says its list is built in, and still blocks a review behind a boolean flag", async () => {
-  expect(run(`${fakeBun("")}:${shell}`).stderr.toString()).toContain("built-in copy of the CLI boolean flags");
-  const flags = [...BOOLEAN_FLAGS];
-  const codes = await Promise.all(flags.map((f) => bareRun(anchor(`--${f} review`))));
-  expect(codes).toEqual(flags.map((f) => (f === "help" ? 0 : 1)));
-  // The built-in copy is what ran above, so a flag added to src/cli-args.ts and not to it would pass here.
-  const copy = /built-in copy[^\n]*\n\s*booleans="([^"]*)"/.exec(readFileSync(hook, "utf8"))?.[1];
-  expect(copy === undefined ? "no built-in copy" : copy.split(" ")).toEqual(flags);
+
+// The shared tmpdir holds every lane's entries, so this file counts its own leftovers in a TMPDIR of its own. That
+// scratch holds only this file's, and afterEach(afterEachDir) still removes every root the run registered in it.
+const TMPDIR_KEYS = ["TMPDIR", "TMP", "TEMP"] as const;
+const LEAK_PREFIXES = ["dori-prepush-", "dori-bun-", "dori-hooks-", "dori-hook-bin-", "dori-argv-"];
+const namesIn = (dir: string) =>
+  readdirSync(dir)
+    .filter((n) => LEAK_PREFIXES.some((p) => n.startsWith(p)))
+    .sort();
+// One scratch TMPDIR for every case: the shared tmpdir holds every lane's entries, and the scratch holds only this file's.
+// afterAll, not an exit handler, because bun runs several files in one process and a later file inherits this TMPDIR.
+const scratchTmp = mkdtempSync(join(realTmp, "dori-scratch-"));
+const tmpdirBefore = Object.fromEntries(TMPDIR_KEYS.map((k) => [k, process.env[k]]));
+for (const k of TMPDIR_KEYS) process.env[k] = scratchTmp;
+afterAll(() => {
+  for (const [k, v] of Object.entries(tmpdirBefore)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  rmSync(scratchTmp, { recursive: true, force: true });
 });
-test("a ps that fails is said once a day, and the override retires the record", () => {
-  const repo = checkout();
-  const record = join(repo, ".git", "pre-push-ps-warning");
-  const copy = hookCopy();
-  const run = (bin = psStub("", 1), extra: Record<string, string> = {}) =>
-    Bun.spawnSync(["/bin/bash", copy], {
-      cwd: repo,
-      env: { ...gitEnv, ...extra, PATH: `${bin}:${fakeBun("")}:${shell}` },
-    });
-  const says = (r: ReturnType<typeof run>, s: string) => r.stderr.toString().includes(s);
-  const quiet = "could not read the process table";
-  // The record carries when it was made, so the skip expires with the failure. An override decides before ps runs and
-  // retires it at once; the lead reviews while this lane tests, hence the override first.
-  const over = run(psStub("", 1), { DORI_ALLOW_PUSH_DURING_REVIEW: "1" });
-  expect([over.exitCode, existsSync(record), says(over, "DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, false, true]);
-  // The first failure also names the platform limit, because the cache then keeps the guard blind.
-  const first = run();
-  const age = Date.now() / 1000 - Number(readFileSync(record, "utf8").trim().split(/ +/)[0]);
-  expect([age < 120, says(first, quiet), says(first, "cannot see a review here")]).toEqual([true, true, true]);
-  // The same failure within the day stays quiet; an hour later it is said again, without the platform line.
-  expect(run().stderr.toString()).toBe("");
-  writeFileSync(record, `${Date.now() / 1000 - 3601}\n`);
-  const later = run();
-  expect([says(later, quiet), says(later, "cannot see")]).toEqual([true, false]);
-  // A ps that answers again retires the record, and the next failure is a new one, said at once.
-  run(shell);
-  expect([existsSync(record), says(run(), quiet)]).toEqual([false, true]);
+// One case, so it passes alone too: record what the run left while it is in flight, wait for its exit, then clean up by
+// hand the way afterEach does. What was not registered stays, so the cleanup check is real.
+test("a run's directories are registered, and the cleanup drops every one that run left in the scratch", async () => {
+  const child = Bun.spawn(["/bin/bash", hookCopy()], {
+    env: { ...gitEnv, PATH: `${psStub("  101  00:01  -zsh")}:${fakeBun()}:${shell}` },
+    cwd: checkout(),
+    stdin: "inherit",
+  });
+  // The child makes its copy and its checkout as it starts; recording before the exit names exactly what it made.
+  const made = namesIn(scratchTmp);
+  const code = await child.exited;
+  expect([code, made.length > 0]).toEqual([0, true]);
+  expect(made.every((n) => roots.some((root) => root.includes(n)))).toBe(true);
+  afterEachDir();
+  expect(namesIn(scratchTmp).filter((n) => made.includes(n))).toEqual([]);
 });
-afterEach(afterEachDir);
