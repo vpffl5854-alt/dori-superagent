@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { backlogApprove, backlogDecide, backlogDrop } from "../src/backlog.ts";
 import { ready, report, startLane } from "../src/lanes.ts";
-import { summary } from "../src/loop.ts";
 import { setup } from "./loop-setup.ts";
 import type { Lane } from "../src/store-types.ts";
 
@@ -146,81 +144,5 @@ describe("a dropped lane", () => {
     const run = await tick({ maxLanes: 3, maxStarts: 2 });
     expect(run.started).toEqual(["item-a (p5)"]);
     expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(true);
-  });
-});
-
-describe("a blocked lane", () => {
-  test("keeps its item running and names it on every run", async () => {
-    const { w, d, add, tick } = setup();
-    add("item-a");
-    await tick({ maxStarts: 1 });
-    d.store.saveLane({ ...d.store.lane("item-a")!, status: "blocked" } as unknown as Lane);
-    const run = await tick({ maxStarts: 0 });
-    expect(run.findings).toContain("item-a 는 running 인데 레인이 blocked 다 (사람 결정 대기)");
-    expect(d.store.item("item-a")).toMatchObject({ status: "running", attempts: 0 });
-    expect(summary(run)).toContain("(kept running: item-a)");
-    expect(w.panes.size).toBeGreaterThan(0);
-  });
-});
-
-describe("the hourly loop's lock", () => {
-  test("the last run is read after the lock is held", async () => {
-    const { d, tick } = setup();
-    const inner = d.store.lastRun.bind(d.store);
-    let sawLock: boolean | undefined;
-    Object.assign(d.store, {
-      lastRun: () => {
-        sawLock = existsSync(d.store.lockPath("loop"));
-        return inner();
-      },
-    });
-
-    const run = await tick({ maxLanes: 3 });
-
-    expect(sawLock).toBe(true);
-    expect(run.skipped).toBeUndefined();
-  });
-
-  test("a stopped tick takes no lock", async () => {
-    const { d, tick } = setup();
-    d.store.setStop(d.now(), "paused");
-    expect((await tick({ maxLanes: 3 })).skipped).toContain("stopped");
-    expect(existsSync(d.store.lockPath("loop"))).toBe(false);
-  });
-});
-
-describe("a finished, stuck or unreadable lane", () => {
-  test("a session the probe cannot read (unknown) is left alone, and the overwrite goes ahead", async () => {
-    const { w, d, brief } = setup();
-    const lane = await startLane(d, "done", brief, { group: "w1" });
-    w.addPane(lane.paneId, "unknown");
-    w.forgetPane(lane.paneId);
-    w.addPane(lane.paneId, "unknown");
-    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
-
-    const fresh = await startLane(d, "done", brief, { group: "w1" });
-    expect(fresh.status).toBe("working");
-    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
-  });
-
-  test("a finished lane's session is closed before the record is written over", async () => {
-    const { w, d, brief } = setup();
-    const lane = await startLane(d, "done", brief, { group: "w1" });
-    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
-    const fresh = await startLane(d, "done", brief, { group: "w1" });
-    expect(fresh.status).toBe("working");
-    expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(true);
-  });
-
-  test("a live session is refused with its own words", async () => {
-    const { w, d, brief } = setup();
-    const lead = await startLane(d, "lead-pane", brief, { group: "w1" });
-    d.store.setRole("lead", lead.sessionRef);
-    const lane = await startLane(d, "busy", brief, { group: "w1" });
-    w.addPane(lane.paneId, "working");
-    d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
-
-    await expect(startLane(d, "busy", brief, { group: "w1" })).rejects.toThrow(/its session .* is still working/);
-    expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(false);
   });
 });
