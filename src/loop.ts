@@ -27,8 +27,7 @@ export async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: st
   return String((JSON.parse(r.stdout) as { state?: string }).state);
 }
 
-// A yes still holds after a dead lane: the item goes back to the front of the line rather than back to a question,
-// and only an item the owner has not started yet gets a retry question after MAX_ATTEMPTS.
+// A yes holds after a dead lane (back to the front of the line); an unstarted item asks after MAX_ATTEMPTS.
 function reopen(d: Deps, item: Item, run: LoopRun, why: string, wasApproved: boolean): void {
   item.status = wasApproved ? "approved" : "open";
   item.attempts += 1;
