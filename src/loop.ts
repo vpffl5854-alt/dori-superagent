@@ -4,12 +4,12 @@
 import { log } from "./backlog.ts";
 import { chatLanes, type Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
-import { startLane } from "./lanes.ts";
+import { isOpenLane, isReopenable, startLane } from "./lanes.ts";
 import { audit, HOUR } from "./loop-audit.ts";
 import { acquire, holds, release } from "./loop-lock.ts";
 import { briefPlacementProblem } from "./placement.ts";
 import { refText } from "./refs.ts";
-import type { LoopRun } from "./store-types.ts";
+import type { Item, LaneStatus, LoopRun } from "./store-types.ts";
 
 export { HOUR };
 export const REMIND_HOURS = 6;
@@ -27,6 +27,17 @@ export async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: st
   return String((JSON.parse(r.stdout) as { state?: string }).state);
 }
 
+// A yes still holds after a dead lane: the item goes back to the front of the line rather than back to a question,
+// and only an item the owner has not started yet gets a retry question after MAX_ATTEMPTS.
+function reopen(d: Deps, item: Item, run: LoopRun, why: string, wasApproved: boolean): void {
+  item.status = wasApproved ? "approved" : "open";
+  item.attempts += 1;
+  if (!wasApproved && item.attempts >= MAX_ATTEMPTS)
+    item.decision = `${why} ${item.attempts} times; retry, re-brief or drop?`;
+  log(d, item, "reopen", `${why}${wasApproved ? " (승인 유지)" : ""}, attempt ${item.attempts}`);
+  run.synced.push(`${item.id} reopened (${why}, attempt ${item.attempts})`);
+}
+
 async function sync(d: Deps, run: LoopRun): Promise<void> {
   for (const item of d.store.items()) {
     try {
@@ -39,17 +50,15 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           item.status = "done";
           log(d, item, "done", "lane done");
           run.synced.push(`${item.id} done (lane done)`);
+        } else if (lane?.status === ("dropped" as LaneStatus)) {
+          // A dropped lane works nothing and holds no slot, so its item would stay running with nothing behind it.
+          reopen(d, item, run, "lane dropped", approvedBeforeStart);
+        } else if (lane?.status === ("blocked" as LaneStatus)) {
+          // Blocked waits on a person's decision: the item keeps its running state, but it is named so it shows.
+          run.findings.push(`${item.id} 는 running 인데 레인이 blocked 다 (사람 결정 대기)`);
         } else if (!lane || lane.status === "lost") {
           const why = lane ? "lane lost" : "lane record missing";
-          // A yes still holds after a lost lane: the item goes back to the front of the line rather than back to a
-          // question, and only an item the owner has not started yet gets a retry question.
-          const wasApproved = approvedBeforeStart;
-          item.status = wasApproved ? "approved" : "open";
-          item.attempts += 1;
-          if (!wasApproved && item.attempts >= MAX_ATTEMPTS)
-            item.decision = `${why} ${item.attempts} times; retry, re-brief or drop?`;
-          log(d, item, "reopen", `${why}${wasApproved ? " (승인 유지)" : ""}, attempt ${item.attempts}`);
-          run.synced.push(`${item.id} reopened (${why}, attempt ${item.attempts})`);
+          reopen(d, item, run, why, approvedBeforeStart);
         } else if (lane.status === "ready") {
           const m = lane.final?.evidence.map((e) => PR_RE.exec(e)).find(Boolean);
           if (m && (await ghState(d, "pr", m[1]!, m[2]!)) === "MERGED") {
@@ -72,14 +81,6 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
     }
   }
 }
-
-// Lane files carry `dropped` and `blocked` though LaneStatus does not name them. A dropped or blocked lane works
-// nothing and holds no slot; `startLane` only reopens done or lost, so any other state must not become a candidate.
-export const isOpenLane = (status: string): boolean =>
-  status !== "done" && status !== "lost" && status !== "dropped" && status !== "blocked";
-
-const isReopenable = (status: string | undefined): boolean =>
-  status === undefined || status === "done" || status === "lost";
 
 async function pull(
   d: Deps,

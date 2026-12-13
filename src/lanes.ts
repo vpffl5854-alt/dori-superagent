@@ -16,6 +16,20 @@ import { DEFAULT_BUDGET_MIN } from "./watchdog-rules.ts";
 /** The lane rules footer, cut off before a new one is written so a re-opened lane keeps exactly one copy. */
 const FOOTER_MARK = "## Lane rules (added by dori";
 
+/**
+ * Lane files carry `dropped` and `blocked` though LaneStatus does not name them. Neither works anything, so neither
+ * holds a slot, and neither may be written over as a start candidate.
+ */
+export const isOpenLane = (status: string): boolean =>
+  status !== "done" && status !== "lost" && status !== "dropped" && status !== "blocked";
+
+/**
+ * The one reading of "this lane is finished": `startLane` may open over such a lane, and the loop may start the item
+ * again after one. Anything else is still open to something, so an overwrite would throw away a live lane's record.
+ */
+export const isReopenable = (status: string | undefined): boolean =>
+  status === undefined || status === "done" || status === "lost";
+
 export async function startLane(
   d: Deps,
   key: string,
@@ -29,7 +43,7 @@ export async function startLane(
   if (!(Number.isFinite(budgetMin) && budgetMin > 0))
     throw new Refusal("--budget-min must be a positive number of minutes");
   const existing = d.store.lane(key);
-  if (existing && existing.status !== "done" && existing.status !== "lost")
+  if (existing && !isReopenable(existing.status))
     throw new Refusal(`lane ${key} is already open in ${refText(existing.sessionRef)}`);
   let cwd = resolve(opts.cwd ?? process.cwd());
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
@@ -87,7 +101,7 @@ export async function startLane(
 function openLane(d: Deps, key: string): Lane {
   const lane = d.store.lane(key);
   if (!lane) throw new Refusal(`no lane ${key}`);
-  if (lane.status === "done" || lane.status === "lost") throw new Refusal(`lane ${key} is ${lane.status}`);
+  if (isReopenable(lane.status)) throw new Refusal(`lane ${key} is ${lane.status}`);
   return lane;
 }
 

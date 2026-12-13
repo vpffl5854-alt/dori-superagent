@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import { backlogApprove } from "../src/backlog.ts";
 import { startLane } from "../src/lanes.ts";
-import { isOpenLane } from "../src/loop.ts";
+import { isOpenLane } from "../src/lanes.ts";
 import { setup } from "./loop-setup.ts";
 import type { Lane } from "../src/store-types.ts";
 
@@ -60,4 +61,56 @@ describe("lanes that never work", () => {
       expect(d.store.lane("next")!.status as string).toBe(status);
     });
   }
+
+  // The dropped lane holds no slot, so nothing else would move its item; sync reopens it so a dead item cannot sit
+  // in the running count unseen.
+  test("sync reopens a running item whose lane was dropped", async () => {
+    const { w, d, add, tick } = setup();
+    add("item-a");
+    add("item-b");
+    await tick({ maxStarts: 2 });
+    for (const key of ["item-a", "item-b"]) {
+      const lane = d.store.lane(key)!;
+      w.forgetPane(lane.paneId);
+      d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
+    }
+
+    // Starts are stopped so the reopened items stay in the line with no lane instead of getting fresh live lanes.
+    const run = await tick({ maxLanes: 0 });
+
+    expect(run.synced.filter((s) => s.includes("reopened (lane dropped, attempt 1)")).sort()).toEqual([
+      "item-a reopened (lane dropped, attempt 1)",
+      "item-b reopened (lane dropped, attempt 1)",
+    ]);
+    expect(["item-a", "item-b"].map((k) => d.store.item(k)!.status)).toEqual(["open", "open"]);
+    expect(["item-a", "item-b"].map((k) => d.store.item(k)!.attempts)).toEqual([1, 1]);
+  });
+
+  // A blocked lane waits on a person's decision, so its item stays running and is surfaced instead of retried.
+  test("sync leaves a running item alone when its lane is blocked and names it in the findings", async () => {
+    const { w, d, add, tick } = setup();
+    add("item-a");
+    await tick({ maxStarts: 1 });
+    const lane = d.store.lane("item-a")!;
+    w.forgetPane(lane.paneId);
+    d.store.saveLane({ ...lane, status: "blocked" } as unknown as Lane);
+
+    const run = await tick({ maxStarts: 0 });
+
+    expect(run.findings).toContain("item-a 는 running 인데 레인이 blocked 다 (사람 결정 대기)");
+    expect(d.store.item("item-a")).toMatchObject({ status: "running", attempts: 0 });
+    expect(d.store.item("item-a")!.decision).toBeUndefined();
+    expect(run.synced.filter((s) => s.startsWith("item-a"))).toEqual([]);
+    expect(d.store.lane("item-a")!.status as string).toBe("blocked");
+  });
+
+  test("startLane refuses a blocked lane: it waits on a person and is not written over", async () => {
+    const { w, d, brief } = setup();
+    const lane = await startLane(d, "paused", brief, { group: "w1" });
+    w.forgetPane(lane.paneId);
+    d.store.saveLane({ ...lane, status: "blocked" } as unknown as Lane);
+
+    await expect(startLane(d, "paused", brief, { group: "w1" })).rejects.toThrow("is already open");
+    expect(d.store.lane("paused")!.status as string).toBe("blocked");
+  });
 });
