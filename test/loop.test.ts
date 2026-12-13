@@ -29,7 +29,7 @@ describe("hourly loop", () => {
     expect(loopMsg).toContain("items open 2 (decide 0) approved 0 running 2");
     expect(loopMsg).toContain("started: urgent (p1); old-five (p5)");
     expect(d.store.runs()).toHaveLength(1);
-    expect(d.store.lastRun()!.at).toBeGreaterThanOrEqual(run.at);
+    expect(d.store.lastRun()!.at).toBe(run.at);
 
     w.clock += 10 * 60_000;
     const again = await loopTick(d);
