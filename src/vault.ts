@@ -97,26 +97,19 @@ export const parseFindPassword = (out: string): string | undefined => {
 const unescapeC = (s: string): string =>
   s.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
 
-/** A refusal backs off (ttl, 2x ... capped) so a launchd daemon recovers on its own; it is never kept for good. */
-const REFUSAL_WAIT_MAX_MS = 30 * 60_000;
-
 /**
  * A vault that keeps each value it found for `ttlMs`, so a loop asking for the same token several times a tick spawns
- * `security` once; a refusal backs off from ttlMs to REFUSAL_WAIT_MAX_MS, so a locked screen costs one wait, an
- * unlock is noticed on the next retry, and a miss is never kept (a rotated value shows within `ttlMs`).
+ * `security` once; a refusal is kept as long (a keychain that wants someone at the screen costs one wait, not one per
+ * read); a miss is never kept, and a rotated value is picked up within `ttlMs`.
  */
 export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Date.now): Vault => {
-  const kept = new Map<string, { value?: string; error?: unknown; at: number; tries?: number }>();
+  const kept = new Map<string, { value?: string; error?: unknown; at: number }>();
   return {
     get: (service) => {
       const hit = kept.get(service);
-      if (hit) {
-        const wait =
-          hit.error === undefined ? ttlMs : Math.min(ttlMs * 2 ** ((hit.tries ?? 1) - 1), REFUSAL_WAIT_MAX_MS);
-        if (now() - hit.at < wait) {
-          if (hit.error !== undefined) throw hit.error;
-          return hit.value;
-        }
+      if (hit && now() - hit.at < ttlMs) {
+        if (hit.error !== undefined) throw hit.error;
+        return hit.value;
       }
       try {
         const value = vault.get(service);
@@ -124,8 +117,7 @@ export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Dat
         else kept.set(service, { value, at: now() });
         return value;
       } catch (error) {
-        // Each retry that fails again steps the backoff up; only a value read starts it over.
-        kept.set(service, { error, at: now(), tries: hit?.error === undefined ? 1 : (hit.tries ?? 1) + 1 });
+        kept.set(service, { error, at: now() });
         throw error;
       }
     },

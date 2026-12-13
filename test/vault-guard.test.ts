@@ -90,63 +90,37 @@ test("security -g's real stderr (macOS, captured with fake values) parses, quote
   expect(parseFindPassword(`    ${hex}`)).toBe("fake\u0001가");
 });
 
-test("a refused keychain read backs off and recovers, never for good: an unlock is noticed without a restart", () => {
-  // A locked login keychain does not answer with a code: security waits (107 s measured 2026-12-12, killed by hand), so
-  // realSecurity's timeout kills it and the read is the refusal it reports (127). #42 LOW 2 is that wait returning every
-  // ttl; the fix must not leave a daemon that never asks again once its screen was briefly locked.
-  let t = 0;
+test("a refused read is retried once the ttl passes, and the unlock shows within a minute, never later", () => {
+  // A locked login keychain does not answer with a code: security waits, and realSecurity's 10 s timeout kills it, which
+  // reads as a refusal (127). Base keeps a refusal as long as a value (ttlMs, 60 s by default), so the screen being
+  // unlocked shows within that minute; nothing here may hold the refusal longer.
+  let clock = 0;
   let asked = 0;
   let locked = true;
   const keychain: Security = {
     call: () => {
       asked += 1;
-      return locked ? { code: 127, out: "", err: "" } : { code: 0, out: "", err: 'password: "now-unlocked"\n' };
+      return locked ? { code: 127, out: "", err: "" } : { code: 0, out: "", err: 'password: "unlocked"\n' };
     },
     script: () => ({ code: 0, out: "", err: "" }),
   };
-  const vault = cachedVault(keychainVault(keychain, "darwin"), 60_000, () => t);
-  const read = () => {
-    try {
-      return vault.get("dori-a");
-    } catch {
-      return "refused";
-    }
-  };
-  // after a refusal at `from`, ticks a second at a time until the vault asks the keychain again
-  const waitAfter = (from: number): number => {
-    t = from;
-    for (let step = 0; step < 600_000; step++) {
-      const before = asked;
-      read();
-      if (asked > before) return t - from;
-      t += 1_000;
-    }
-    throw new Error("the vault never asked the keychain again");
-  };
-  expect(read()).toBe("refused");
-  // Within the ttl the refusal is reused: one wait, not one per read, and the unlocked screen is not noticed yet.
+  const vault = cachedVault(keychainVault(keychain, "darwin"), 60_000, () => clock);
+  // 1) inside the ttl the same refusal comes back from the cache: one wait, not one per read.
+  expect(() => vault.get("dori-a")).toThrow("security exit 127");
   locked = false;
-  t = 59_000;
-  expect(read()).toBe("refused");
+  clock = 59_000;
+  expect(() => vault.get("dori-a")).toThrow("security exit 127");
   expect(asked).toBe(1);
-  // Past the ttl it asks again (backoff step one is the ttl), and the screen is unlocked: the value comes back.
-  t = 60_000;
-  expect(read()).toBe("now-unlocked");
+  // 2) once the ttl passes it asks again, and the unlocked screen answers: no backoff, no restart.
+  clock = 60_001;
+  expect(vault.get("dori-a")).toBe("unlocked");
   expect(asked).toBe(2);
-  // Back to locked: refusals are told again after 60s, 2m, 4m, 8m, 16m, then never past the 30-minute cap.
-  locked = true;
-  const waits: number[] = [];
-  // The value read clears the backoff: the first refusal (when the value expires) is told again after one ttl.
-  expect(waitAfter(120_000)).toBe(0);
-  t += 1;
-  waits.push(waitAfter(t));
-  for (let i = 1; i < 6; i++) {
-    const from = t;
-    waits.push(waitAfter(from));
-    t = from + waits[i]!;
-  }
-  expect(waits).toEqual([60_000, 120_000, 240_000, 480_000, 960_000, 1_800_000]);
-  expect(waits.at(-1)).toBeLessThanOrEqual(30 * 60_000);
+  // 3) a value read is kept for the ttl too, then read again.
+  expect(vault.get("dori-a")).toBe("unlocked");
+  expect(asked).toBe(2);
+  clock = 120_002;
+  expect(vault.get("dori-a")).toBe("unlocked");
+  expect(asked).toBe(3);
 });
 
 test("a cached refusal never hides the file: readSecretValue falls back to it on both reads", () => {
