@@ -179,33 +179,33 @@ function ask(d: Deps, run: LoopRun): void {
   }
 }
 
-const short = (run: LoopRun): string => new Date(run.at).toISOString().slice(0, 16);
 export function summary(run: LoopRun): string {
-  if (run.skipped) return `[LOOP ${short(run)}] skipped: ${run.skipped}`;
+  if (run.skipped) return `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] skipped: ${run.skipped}`;
   const s = run.status!,
     names = [...s.adhoc, ...run.named];
   const lines = [
-    `[LOOP ${short(run)}] lanes ${s.lanes}/${s.maxLanes}${names.length ? ` (not from backlog: ${names.join(", ")})` : ""}` +
-      ` | ${s.items.open} open (${s.items.decide} decide) ${s.items.approved} approved ${s.items.running} running` +
+    `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${names.length ? ` (not from backlog: ${names.join(", ")})` : ""}` +
+      ` | items open ${s.items.open} (decide ${s.items.decide}) approved ${s.items.approved} running ${s.items.running}` +
       ` | load ${s.host.load1.toFixed(1)}/${s.host.cores} mem-free ${s.host.memFreePct}%`,
   ];
   const parts = (["synced", "findings", "started", "held"] as const).filter((k) => run[k].length);
   lines.push(...parts.map((k) => `${k}: ${run[k].join("; ")}`));
   return [...lines, ...run.asked].join("\n");
 }
+/** One hourly pass. Skipped runs (stopped, locked, too soon) change nothing and write nothing. */
 export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
   const run: LoopRun = { at: d.now(), synced: [], findings: [], started: [], held: [], asked: [], named: [] };
   const interval = opts.interval ?? HOUR;
   const stop = d.store.stop();
-  const lock = acquire(d);
-  const maxLanes = opts.maxLanes ?? 3,
-    maxStarts = opts.maxStarts ?? 2;
   if (stop) return { ...run, skipped: `stopped: ${stop.reason}` };
+  const lock = acquire(d);
   if ("holder" in lock) return { ...run, skipped: lock.holder };
+  const maxLanes = opts.maxLanes ?? 3,
+    maxStarts = opts.maxStarts ?? 2,
+    last = d.store.lastRun();
   try {
-    const last = d.store.lastRun();
-    if (last && !opts.force && d.now() - last.at < interval)
-      return { ...run, skipped: `ran ${Math.floor((d.now() - last.at) / 60_000)}m ago` };
+    const ran = last && Math.floor((d.now() - last.at) / 60_000);
+    if (last && !opts.force && d.now() - last.at < interval) return { ...run, skipped: `ran ${ran}m ago` };
     await sync(d, run);
     await audit(d, run);
     await pull(d, run, maxLanes, maxStarts, opts.maxLoad, lock.nonce);
