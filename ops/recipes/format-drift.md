@@ -33,7 +33,11 @@ register(n,r){ ... let i = n.cwd ?? process.cwd(), o = e.postEdit?.runDiagnostic
 - spawn cwd 가 워크트리이고 워크트리에 `biome.jsonc` 가 있으면 biome 이 설정을 읽어 공백을 낸다 → 그때는 탭이 날 수 없다(w1 의 cwd 가 정확히 그 세션 cwd 라면).
 - 탭이 난 로그에는 `auto-formatted` 이 찍혔고(rc=0), cwd 실패 계열은 rc≠0 이라 `PX` 로 원문 복원 + `unchanged` 가 된다. 따라서 탭 브랜치가 정상 cwd 로 돈 실행이라는 모순이 남는다.
 - **고칠 곳은 여기서 omo.js 로 확정 가능한 부분까지만**: (a) 레시피 `g1()` 이 플래그 없이 biome 을 부르고, (b) 실행·설정 판정 모두 세션 cwd 에 묶여 있어 cwd 밖 파일·다중 루트에서 설정을 못 본다. 둘 다 바이너리 패치안으로만 낸다(지브 승인 필요). dori 레포에서 닫을 수 있는 것은 "탭이 들어간 커밋을 막는 게이트"뿐이고, 그 게이트는 PR #102 에 있다.
-- **남은 한 다리(미확인)**: 탭 브랜치를 만든 실제 argv/cwd 조합. 재현이 되려면 다음 중 하나가 필요한데 이 판에서는 시작할 수 없다 — 새 판의 cwd 를 탭 파일이 있는 디렉터리로 띄우고 그 판에서 편집 tool 을 쓰기(fleet transport 미연결), 또는 탭 테이블의 `node_modules` 해석 위치(`h0`)가 워크트리 밖 `node_modules` 를 잡은 경우.
+- **남은 한 다리(미확인)**: 탭 브랜치를 만든 실제 argv/cwd 조합. 이 판에서 세 가지를 더 확인했다:
+  1. 이 판의 후크 자체는 실행된다 — 이 판이 훅이 고친 cwd(`/Users/jib/.cache/session-cwd-probe/session-178`)의 탭 파일을 편집해도 변하지 않았고, 이 판이 만든 파일(`src/format-drift.ts`)에 comment-checker 출력이 붙어 들어온 것이 그 증거다.
+  2. 실패 레인과 같은 런타임(5.1.107)·같은 모델(vibe150/vibe-deepseek)·같은 세션 cwd 형식(`/Users/jib/.dori-superagent/worktrees/<lane>`)에서 이 판은 포맷 0회, 실패 레인은 포맷 50회.
+  3. 그래서 남은 변수는 판을 띄운 세션 구성(패키지·플래그) 또는 판 시작 전후의 설정 차이다. 새 판을 탭 디렉터리 cwd 로 띄워 같은 편집을 해봐야 닫힌다(fleet transport 가 연결되지 않아 이 판에서는 못 띄웠다).
+- 참고: `vault-launchd-keychain-timeout` 레인도 같은 시각대에 탭 오염 544줄을 겪고 `3fae586` 으로 수동 복구했고, 그 사이 `auto-formatted src/vault.ts with biome` 이 찍혀 있다 — 실패는 한 레인이 아니라 그 시각대의 판들에서 났다.
 
 
 ## 재현/확인 절차
