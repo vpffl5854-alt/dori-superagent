@@ -44,6 +44,30 @@ describe("a lane never works in the deployed checkout", () => {
     expect(git(live, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
   });
 
+  test("a brief's live-folder and 배포본 lines keep naming the live checkout; every other mention moves", async () => {
+    const { d } = setup();
+    const live = liveRepo(d.store.root);
+    const brief = join(d.store.root, "b.md");
+    writeFileSync(
+      brief,
+      [
+        "## Where",
+        `- Worktree (already made, deps installed): ${live} on branch fix/x, from mine/discord-lane-answer.`,
+        `- The live folder ${live} runs the services: read it if you like, never write there.`,
+        `배포본 ${live} 은 서비스가 그대로 돌리는 코드다.`,
+        `- File: ${live}/src/cli.ts`,
+      ].join("\n"),
+    );
+    const lane = await startLane(realGit(d), "fix-named", brief, { group: "w1" });
+    const wt = join(d.store.root, "worktrees", "fix-named");
+    const text = readFileSync(lane.brief, "utf8");
+    expect(text).toContain(`- Worktree (already made, deps installed): ${wt} on branch`);
+    expect(text).toContain(`- The live folder ${live} runs the services`);
+    expect(text).toContain(`배포본 ${live} 은`);
+    expect(text).toContain(`- File: ${wt}/src/cli.ts`);
+    expect(text).not.toContain(`The live folder ${wt}`);
+  });
+
   test("a cwd inside it moves to the same place in the worktree; other briefs are untouched", async () => {
     const { d, brief } = setup();
     const live = liveRepo(d.store.root);
