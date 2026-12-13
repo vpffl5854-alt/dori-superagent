@@ -23,6 +23,13 @@ const pathRe = (live: string): RegExp => {
 };
 const inside = (dir: string, root: string): boolean => dir === root || dir.startsWith(`${root}/`);
 
+/** A line that names the live checkout as read-only, beside the worktree the lane works in. */
+const READ_ONLY = /live folder|배포본/;
+
+/** One line of the brief: a read-only line keeps naming the live checkout, every other path in it goes to the worktree. */
+export const lineTo = (line: string, re: RegExp, worktree: string): string =>
+  READ_ONLY.test(line) ? line : line.replace(re, worktree);
+
 export type Isolated = { readonly text: string; readonly cwd: string; readonly worktree?: string };
 
 export async function isolateLane(d: Deps, key: string, text: string, cwd: string): Promise<Isolated> {
@@ -39,8 +46,9 @@ export async function isolateLane(d: Deps, key: string, text: string, cwd: strin
   const note =
     `> 작업 폴더: \`${worktree}\` (브랜치 \`lane/${key}\`). 배포본 \`${live}\` 은 서비스가 그대로 돌리는 코드라 ` +
     "읽지도 쓰지도 브랜치를 바꾸지도 않는다. push 는 이 브랜치로.";
+  const body = text.split("\n").map((l) => lineTo(l, re, worktree));
   return {
-    text: `${note}\n\n${text.replace(re, worktree)}`,
+    text: `${note}\n\n${body.join("\n")}`,
     cwd: inside(cwd, live) ? join(worktree, cwd.slice(live.length)) : cwd,
     worktree,
   };
