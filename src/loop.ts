@@ -78,7 +78,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
 export const isOpenLane = (status: string): boolean =>
   status !== "done" && status !== "lost" && status !== "dropped" && status !== "blocked";
 
-export const isReopenable = (status: string | undefined): boolean =>
+const isReopenable = (status: string | undefined): boolean =>
   status === undefined || status === "done" || status === "lost";
 
 async function pull(
