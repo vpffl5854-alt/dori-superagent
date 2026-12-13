@@ -64,14 +64,19 @@ export const vaultDir = (env: Readonly<Record<string, string | undefined>> = pro
 /** `security`'s exit code for an item that is not in the keychain; any other failure is a keychain that would not answer. */
 export const ITEM_NOT_FOUND = 44;
 
+/** An answer that cannot be read is not a miss: it throws, so a caller never mints a value the keychain still holds. */
+const answerOf = (parse: (err: string) => string | undefined, service: string, r: Ran): string | undefined => {
+  if (r.code === ITEM_NOT_FOUND) return undefined;
+  const value = r.code === 0 ? parse(r.err) : undefined;
+  if (value === undefined) throw new Error(`the keychain did not hand over ${service} (security exit ${r.code})`);
+  return value;
+};
+
 export const keychainVault = (security: Security, platform: string = process.platform): Vault => ({
   get: (service) => {
     if (platform !== "darwin") return undefined;
     const r = security.call(["find-generic-password", "-a", ACCOUNT, "-s", service, "-g"]);
-    if (r.code === ITEM_NOT_FOUND) return undefined;
-    const value = r.code === 0 ? parseFindPassword(r.err) : undefined;
-    if (value === undefined) throw new Error(`the keychain did not hand over ${service} (security exit ${r.code})`);
-    return value;
+    return answerOf(parseFindPassword, service, r);
   },
 });
 

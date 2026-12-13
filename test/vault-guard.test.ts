@@ -90,23 +90,87 @@ test("security -g's real stderr (macOS, captured with fake values) parses, quote
   expect(parseFindPassword(`    ${hex}`)).toBe("fake\u0001가");
 });
 
-test("a refusal is kept for the ttl too: a keychain that wants the screen costs one wait, not one per read", () => {
-  let t = 0;
+test("a refused read is retried once the ttl passes, and the unlock shows within a minute, never later", () => {
+  // Any non-44 failure: 127 here stands for a "security" killed at SECURITY_TIMEOUT_MS (51, the other refusal, is covered
+  // in vault.test.ts). The cache keeps a refusal no longer than a value (ttlMs, 60 s), so a later success shows within it.
+  let clock = 0;
   let asked = 0;
-  const denied: Security = {
+  let locked = true;
+  const keychain: Security = {
     call: () => {
       asked += 1;
-      return { code: 51, out: "", err: "User interaction is not allowed." };
+      return locked ? { code: 127, out: "", err: "" } : { code: 0, out: "", err: 'password: "unlocked"\n' };
     },
     script: () => ({ code: 0, out: "", err: "" }),
   };
-  const vault = cachedVault(keychainVault(denied, "darwin"), 60_000, () => t);
-  expect(() => vault.get("dori-a")).toThrow("security exit 51");
-  expect(() => vault.get("dori-a")).toThrow("security exit 51");
+  const vault = cachedVault(keychainVault(keychain, "darwin"), 60_000, () => clock);
+  // 1) inside the ttl the same refusal comes back from the cache: one wait, not one per read.
+  expect(() => vault.get("dori-a")).toThrow("security exit 127");
+  locked = false;
+  clock = 59_000;
+  expect(() => vault.get("dori-a")).toThrow("security exit 127");
   expect(asked).toBe(1);
-  t = 60_000;
-  expect(() => vault.get("dori-a")).toThrow();
+  // 2) once the ttl passes it asks again, and the unlocked screen answers: no backoff, no restart.
+  clock = 60_001;
+  expect(vault.get("dori-a")).toBe("unlocked");
   expect(asked).toBe(2);
+  // 3) a value read is kept for the ttl too, then read again.
+  expect(vault.get("dori-a")).toBe("unlocked");
+  expect(asked).toBe(2);
+  clock = 120_002;
+  expect(vault.get("dori-a")).toBe("unlocked");
+  expect(asked).toBe(3);
+});
+
+test("a cached refusal never hides the file: readSecretValue falls back to it on both reads", () => {
+  // readSecretValue throws when the keychain refuses and there is no file; with a file it must answer from the file, even
+  // through the cache, and the refusal is reused (asked stays 1) instead of waiting again.
+  let asked = 0;
+  const refused: Security = {
+    call: () => {
+      asked += 1;
+      return { code: 127, out: "", err: "" };
+    },
+    script: () => ({ code: 0, out: "", err: "" }),
+  };
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  writeFileSync(join(dir, "browser-bridge.token"), "from-the-file\n", { mode: 0o600 });
+  const vault = cachedVault(keychainVault(refused, "darwin"), 60_000);
+  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBe("from-the-file");
+  expect(readSecretValue(dir, "browser-bridge.token", vault, dir)).toBe("from-the-file");
+  expect(asked).toBe(1);
+});
+
+test("a refusal for one service does not block another: the cache is per service", () => {
+  let asked = 0;
+  const halfBroken: Security = {
+    call: (args) => {
+      asked += 1;
+      return args.includes("dori-broken")
+        ? { code: 127, out: "", err: "" }
+        : { code: 0, out: "", err: 'password: "fine"\n' };
+    },
+    script: () => ({ code: 0, out: "", err: "" }),
+  };
+  const vault = cachedVault(keychainVault(halfBroken, "darwin"), 60_000);
+  expect(() => vault.get("dori-broken")).toThrow("security exit 127");
+  expect(vault.get("dori-fine")).toBe("fine");
+  expect(() => vault.get("dori-broken")).toThrow("security exit 127");
+  expect(asked).toBe(2);
+});
+
+test("an answer that cannot be read is a refusal, never a miss: no caller mints a token the keychain holds", () => {
+  // Exit 0 with no password line is not "absent": readSecretValue's contract is to throw there, so browser-bridge and the
+  // sealed page key never issue a new token in its place while the item is still in the keychain.
+  const unreadable: Security = {
+    call: () => ({ code: 0, out: "", err: "" }),
+    script: () => ({ code: 0, out: "", err: "" }),
+  };
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  // Through the cache every production read goes through: both reads refuse, and the second one waits on nothing.
+  const vault = cachedVault(keychainVault(unreadable, "darwin"), 60_000);
+  expect(() => readSecretValue(dir, "a", vault, dir)).toThrow("security exit 0");
+  expect(() => readSecretValue(dir, "a", vault, dir)).toThrow("security exit 0");
 });
 
 test("the Cue guard's candidates are the file and the keychain both; a refused keychain still leaves the file", () => {
