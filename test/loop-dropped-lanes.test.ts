@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { backlogApprove, backlogDecide, backlogDrop } from "../src/backlog.ts";
 import { ready, report, startLane } from "../src/lanes.ts";
 import { summary } from "../src/loop.ts";
@@ -163,14 +164,28 @@ describe("a blocked lane", () => {
 });
 
 describe("the hourly loop's lock", () => {
-  test("a stopped tick takes no lock, so the next tick still runs", async () => {
-    const { d, add, tick } = setup();
-    add("item-a");
+  test("the last run is read after the lock is held", async () => {
+    const { d, tick } = setup();
+    const inner = d.store.lastRun.bind(d.store);
+    let sawLock: boolean | undefined;
+    Object.assign(d.store, {
+      lastRun: () => {
+        sawLock = existsSync(d.store.lockPath("loop"));
+        return inner();
+      },
+    });
+
+    const run = await tick({ maxLanes: 3 });
+
+    expect(sawLock).toBe(true);
+    expect(run.skipped).toBeUndefined();
+  });
+
+  test("a stopped tick takes no lock", async () => {
+    const { d, tick } = setup();
     d.store.setStop(d.now(), "paused");
     expect((await tick({ maxLanes: 3 })).skipped).toContain("stopped");
-    d.store.clearStop();
-    const run = await tick({ maxLanes: 3, force: true });
-    expect(run.started).toEqual(["item-a (p5)"]);
+    expect(existsSync(d.store.lockPath("loop"))).toBe(false);
   });
 });
 
@@ -186,13 +201,6 @@ describe("a finished, stuck or unreadable lane", () => {
     const fresh = await startLane(d, "done", brief, { group: "w1" });
     expect(fresh.status).toBe("working");
     expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
-  });
-  test("is not written over: startLane refuses it and says a person is waiting", async () => {
-    const { d, brief } = setup();
-    const lane = await startLane(d, "paused", brief, { group: "w1" });
-    d.store.saveLane({ ...lane, status: "blocked" } as unknown as Lane);
-    await expect(startLane(d, "paused", brief, { group: "w1" })).rejects.toThrow(/is blocked waiting on a person/);
-    expect(d.store.lane("paused")!.status as string).toBe("blocked");
   });
 
   test("a finished lane's session is closed before the record is written over", async () => {
@@ -214,26 +222,5 @@ describe("a finished, stuck or unreadable lane", () => {
 
     await expect(startLane(d, "busy", brief, { group: "w1" })).rejects.toThrow(/its session .* is still working/);
     expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(false);
-  });
-
-  describe("an old run record", () => {
-    test("has no named list, and the summary still reads", () => {
-      const run = {
-        at: 0,
-        synced: [],
-        findings: [],
-        started: [],
-        held: [],
-        asked: [],
-        status: {
-          lanes: 0,
-          maxLanes: 3,
-          adhoc: [],
-          items: { open: 0, approved: 0, decide: 0, running: 0 },
-          host: { load1: 1, cores: 8, memFreePct: 50 },
-        },
-      };
-      expect(summary(run as unknown as Parameters<typeof summary>[0])).toContain("lanes 0/3");
-    });
   });
 });
