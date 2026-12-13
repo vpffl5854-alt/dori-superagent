@@ -62,7 +62,7 @@ export async function startLane(
   if (closed) {
     const old = d.runtimes.for(closed.sessionRef);
     const { status } = await old.probe(closed.sessionRef).catch(() => ({ status: "gone" as const }));
-    if (status === "working" || status === "blocked" || status === "error")
+    if (status === "working" || status === "blocked")
       throw new Refusal(
         `lane ${key} was ${closed.status} but its session ${refText(closed.sessionRef)} is still ${status}`,
       );

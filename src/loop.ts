@@ -46,11 +46,10 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           log(d, item, "done", "lane done");
           run.synced.push(`${item.id} done (lane done)`);
         } else if (lane?.status === ("dropped" as LaneStatus)) {
-          // approve/decide/drop refuse a running item, so it leaves `running` to ask; a yes keeps it approved.
-          item.status = approvedBeforeStart ? "approved" : "open";
-          if (!approvedBeforeStart) item.decision = `lane dropped; reopen it, fix the brief, or drop the item?`;
+          // approve/decide/drop refuse a running item, so it leaves `running` and asks; the answer starts it anew.
+          item.status = "open";
+          item.decision = `lane dropped; reopen it, fix the brief, or drop the item?`;
           run.findings.push(`${item.id} 는 레인이 dropped 라 멈췄다 (running 아님)`);
-          run.named.push(item.id);
           log(d, item, "ask", "lane dropped");
         } else if (lane?.status === ("blocked" as LaneStatus)) {
           run.findings.push(`${item.id} 는 running 인데 레인이 blocked 다 (사람 결정 대기)`);
@@ -65,13 +64,6 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
             run.synced.push(`${item.id} done (PR merged)`);
             run.findings.push(`${item.id} READY and its PR merged: dori done ${item.id}`);
           }
-        }
-      } else if (item.status === "approved" && lane?.status === ("dropped" as LaneStatus)) {
-        // A yes after the drop keeps the item approved and a run starts it; before the drop it still asks.
-        if (!approvedBeforeStart && !item.decision) {
-          item.status = "open";
-          item.decision = `lane dropped; reopen it, fix the brief, or drop the item?`;
-          log(d, item, "ask", item.decision);
         }
       } else if ((item.status === "open" || item.status === "approved") && item.source) {
         const [repo, n] = item.source.split("#");
@@ -166,7 +158,7 @@ async function pull(
 function ask(d: Deps, run: LoopRun): void {
   const now = d.now();
   for (const item of d.store.items()) {
-    if (item.status === "done" || !item.decision) continue;
+    if (item.status !== "open" || !item.decision) continue;
     const line = `[DECIDE ${item.id}] ${item.decision} -> dori backlog approve ${item.id} | dori backlog decide ${item.id} --text '...' | dori backlog drop ${item.id}`;
     if (item.askedAt === undefined) {
       item.askedAt = now;
@@ -181,7 +173,7 @@ function ask(d: Deps, run: LoopRun): void {
 }
 export function summary(run: LoopRun): string {
   const s = run.status!,
-    kept = run.named.length ? ` (kept running: ${run.named.join(", ")})` : "";
+    kept = (run.named ?? []).length ? ` (kept running: ${run.named.join(", ")})` : "";
   if (run.skipped) return `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] ${run.skipped}`;
   const lines = [
     `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${s.adhoc.length ? ` (not from backlog: ${s.adhoc.join(", ")})` : ""}${kept}` +
@@ -195,15 +187,15 @@ export function summary(run: LoopRun): string {
 /** One hourly pass; a skipped (stopped, locked, too soon) or failing run writes nothing. */
 export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
   const interval = opts.interval ?? HOUR,
+    stopped = d.store.stop(),
     last = d.store.lastRun(),
     maxLanes = opts.maxLanes ?? 3,
     maxStarts = opts.maxStarts ?? 2;
   const run: LoopRun = { at: d.now(), synced: [], findings: [], started: [], held: [], asked: [], named: [] };
   const skip = (why: string) => ({ ...run, skipped: why });
-  const stopped = d.store.stop(),
-    lock = acquire(d);
-  if (stopped || "holder" in lock)
-    return skip(stopped ? `stopped: ${stopped.reason}` : (lock as { holder: string }).holder);
+  if (stopped) return skip(`stopped: ${stopped.reason}`);
+  const lock = acquire(d);
+  if ("holder" in lock) return skip(lock.holder);
   try {
     if (last && !opts.force && d.now() - last.at < interval)
       return skip(`ran ${Math.floor((d.now() - last.at) / 60_000)}m ago`);
@@ -221,7 +213,7 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
       items: {
         open: items.filter((i) => i.status === "open").length,
         approved: items.filter((i) => i.status === "approved").length,
-        decide: items.filter((i) => i.decision).length,
+        decide: items.filter((i) => i.status === "open" && i.decision).length,
         running: running.size,
       },
       host: d.host(),

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { backlogApprove, backlogDecide, backlogDrop } from "../src/backlog.ts";
-import { startLane } from "../src/lanes.ts";
+import { ready, report, startLane } from "../src/lanes.ts";
 import { summary } from "../src/loop.ts";
 import { setup } from "./loop-setup.ts";
 import type { Lane } from "../src/store-types.ts";
@@ -65,7 +65,7 @@ describe("a dropped lane", () => {
     expect((await s.tick({ maxLanes: 3, maxStarts: 2 })).started).toEqual([]);
   });
 
-  test("an approve after the question starts the item, and one before it does too", async () => {
+  test("an approve after the question starts the item", async () => {
     const s = setup();
     await asked(s);
 
@@ -75,11 +75,25 @@ describe("a dropped lane", () => {
     expect(s.d.store.item("item-a")!.decision).toBeUndefined();
     const run = await s.tick({ maxLanes: 3, maxStarts: 2 });
     expect(run.started).toEqual(["item-a (p5)"]);
+  });
 
-    const early = setup();
-    await asked(early);
-    backlogApprove(early.d, "item-a", "approved in 도리방");
-    expect(early.d.store.item("item-a")!.status).toBe("approved");
+  test("a dropped lane asks about an approved running item too, and the answer starts it", async () => {
+    const { d, add, tick } = setup();
+    add("item-a");
+    await tick({ maxStarts: 1 });
+    const lane = d.store.lane("item-a")!;
+    const yes = d.store.item("item-a")!;
+    yes.log.push({ at: d.now(), kind: "approve", text: "approved in 도리방" });
+    d.store.saveItem({ ...yes, status: "running" });
+    d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
+
+    const run = await tick({ maxLanes: 3, maxStarts: 2 });
+    expect(run.started).toEqual([]);
+    expect(d.store.item("item-a")).toMatchObject({ status: "open", decision: ASK });
+
+    backlogApprove(d, "item-a", "approved in 도리방");
+    expect((await tick({ maxLanes: 3, maxStarts: 2, force: true })).started).toEqual(["item-a (p5)"]);
+    expect(d.store.lane("item-a")!.status).toBe("working");
   });
 
   test("is not asked again once it has an answer waiting", async () => {
@@ -112,7 +126,13 @@ describe("a dropped lane", () => {
     const { d, brief } = setup();
     const lane = await startLane(d, "late", brief, { group: "w1" });
     d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
-    await expect(startLane(d, "late", brief, { group: "w1" })).resolves.toBeDefined();
+
+    await report(d, "late", "finishing anyway", "working");
+    expect(d.store.lane("late")).toMatchObject({ status: "working" });
+
+    d.store.saveLane({ ...d.store.lane("late")!, status: "dropped" } as unknown as Lane);
+    await ready(d, "late", "done", ["https://example.com/pr/1"]);
+    expect(d.store.lane("late")!.status).toBe("ready");
   });
 
   test("a reopened item starts in a fresh lane over it, closing the old session", async () => {
@@ -139,6 +159,29 @@ describe("a blocked lane", () => {
     expect(d.store.item("item-a")).toMatchObject({ status: "running", attempts: 0 });
     expect(summary(run)).toContain("(kept running: item-a)");
     expect(w.panes.size).toBeGreaterThan(0);
+  });
+
+  test("an error session is written over: it is closed, then a fresh lane opens", async () => {
+    const { w, d, brief } = setup();
+    const lane = await startLane(d, "done", brief, { group: "w1" });
+    w.addPane(lane.paneId, "error");
+    w.forgetPane(lane.paneId);
+    w.addPane(lane.paneId, "error");
+    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
+
+    const fresh = await startLane(d, "done", brief, { group: "w1" });
+    expect(fresh.status).toBe("working");
+    expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(true);
+  });
+
+  test("a stopped tick takes no lock, so the next tick still runs", async () => {
+    const { d, add, tick } = setup();
+    add("item-a");
+    d.store.setStop(d.now(), "paused");
+    expect((await tick({ maxLanes: 3 })).skipped).toContain("stopped");
+    d.store.clearStop();
+    const run = await tick({ maxLanes: 3, force: true });
+    expect(run.started).toEqual(["item-a (p5)"]);
   });
 
   test("is not written over: startLane refuses it and says a person is waiting", async () => {
@@ -168,5 +211,26 @@ describe("a blocked lane", () => {
 
     await expect(startLane(d, "busy", brief, { group: "w1" })).rejects.toThrow(/its session .* is still working/);
     expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(false);
+  });
+
+  describe("an old run record", () => {
+    test("has no named list, and the summary still reads", () => {
+      const run = {
+        at: 0,
+        synced: [],
+        findings: [],
+        started: [],
+        held: [],
+        asked: [],
+        status: {
+          lanes: 0,
+          maxLanes: 3,
+          adhoc: [],
+          items: { open: 0, approved: 0, decide: 0, running: 0 },
+          host: { load1: 1, cores: 8, memFreePct: 50 },
+        },
+      };
+      expect(summary(run as unknown as Parameters<typeof summary>[0])).toContain("lanes 0/3");
+    });
   });
 });

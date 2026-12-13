@@ -48,10 +48,13 @@ describe("lanes that never work", () => {
     backlogApprove(d, "next", "approved in 도리방");
     const lane = await startLane(d, "next", brief, { group: "w1" });
     d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
+    d.store.saveItem({ ...d.store.item("next")!, status: "running" });
 
     const run = await tick({ maxLanes: 3 });
+    expect(run.started).toEqual([]);
+    backlogApprove(d, "next", "approved in 도리방");
+    expect((await tick({ maxLanes: 3, force: true })).started).toEqual(["next (p5)"]);
 
-    expect(run.started).toEqual(["next (p5)"]);
     expect(d.store.item("next")!.status).toBe("running");
     expect(d.store.lane("next")!.status).toBe("working");
     expect(d.store.lane("next")!.paneId).not.toBe(lane.paneId);
