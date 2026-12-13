@@ -100,8 +100,9 @@ const hookCopy = (): string => {
 // inherit: a hand-typed git push hands the hook a terminal on stdin.
 const run = (path: string, extra: Record<string, string> = {}) =>
   Bun.spawnSync(["/bin/bash", hookCopy()], {
-    // gitEnv was captured at load, so a TMPDIR the test sets now would never reach the child; each call reads it anew.
-    env: { ...process.env, ...gitEnv, ...extra, PATH: extra["PATH"] ?? path },
+    // gitEnv, not process.env: it is built without DORI_ALLOW_PUSH_DURING_REVIEW, GIT_DIR and GIT_WORK_TREE so an
+    // operator's shell cannot decide these cases. mkdtempSync below runs in this process and already sees the scratch.
+    env: { ...gitEnv, ...extra, PATH: extra["PATH"] ?? path },
     cwd: checkout(),
     stdin: "inherit",
   });
@@ -217,10 +218,8 @@ const namesIn = (dir: string) =>
   readdirSync(dir)
     .filter((n) => LEAK_PREFIXES.some((p) => n.startsWith(p)))
     .sort();
-// The file runs every case under one scratch TMPDIR, set here at load so both this file's runs and the afterEach cleanup
-// see it. The shared tmpdir holds every lane's entries and cannot be counted; the scratch holds only this file's. It is
-// removed in afterAll, when this file ends: bun runs several files in one process, so an exit handler would take the
-// scratch out from under a file that starts after this one and still inherits the TMPDIR.
+// One scratch TMPDIR for every case: the shared tmpdir holds every lane's entries, and the scratch holds only this file's.
+// afterAll, not an exit handler, because bun runs several files in one process and a later file inherits this TMPDIR.
 const scratchTmp = mkdtempSync(join(realTmp, "dori-scratch-"));
 const tmpdirBefore = Object.fromEntries(TMPDIR_KEYS.map((k) => [k, process.env[k]]));
 for (const k of TMPDIR_KEYS) process.env[k] = scratchTmp;
@@ -231,16 +230,19 @@ afterAll(() => {
   }
   rmSync(scratchTmp, { recursive: true, force: true });
 });
-let runNames: readonly string[] = [];
-test("a run makes its directories in this file's scratch, and registers every one of them", () => {
-  const r = run(`${psStub("  101  00:01  -zsh")}:${fakeBun()}:${shell}`);
-  runNames = namesIn(scratchTmp);
-  // The run reached the real hook and made something, and every name it left sits under a root: a name no root covers is
-  // the leak the review asked this file to stop, and only the following case can see whether afterEach removed it.
-  expect([r.exitCode, runNames.length > 0]).toEqual([0, true]);
-  expect(runNames.every((n) => roots.some((root) => root.includes(n)))).toBe(true);
-});
-test("afterEach has removed every directory that run left in the scratch", () => {
-  expect(runNames.length).toBeGreaterThan(0);
-  expect(namesIn(scratchTmp).filter((n) => runNames.includes(n))).toEqual([]);
+// One case, so it passes alone too: record what the run left while it is in flight, wait for its exit, then clean up by
+// hand the way afterEach does. What was not registered stays, so the cleanup check is real.
+test("a run's directories are registered, and the cleanup drops every one that run left in the scratch", async () => {
+  const child = Bun.spawn(["/bin/bash", hookCopy()], {
+    env: { ...gitEnv, PATH: `${psStub("  101  00:01  -zsh")}:${fakeBun()}:${shell}` },
+    cwd: checkout(),
+    stdin: "inherit",
+  });
+  // The child makes its copy and its checkout as it starts; recording before the exit names exactly what it made.
+  const made = namesIn(scratchTmp);
+  const code = await child.exited;
+  expect([code, made.length > 0]).toEqual([0, true]);
+  expect(made.every((n) => roots.some((root) => root.includes(n)))).toBe(true);
+  afterEachDir();
+  expect(namesIn(scratchTmp).filter((n) => made.includes(n))).toEqual([]);
 });

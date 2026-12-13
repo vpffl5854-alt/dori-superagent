@@ -72,7 +72,7 @@ const hookCopy = (): string => {
   return join(root, "ops", "hooks", "pre-push");
 };
 
-test("a ps that fails is said once an hour later, so its failure is not cached for the day", () => {
+test("a ps that fails is quiet within the day and said again an hour later", () => {
   const repo = checkout();
   const record = join(repo, ".git", "pre-push-ps-warning");
   const copy = hookCopy();
@@ -97,7 +97,7 @@ test("a ps that fails is said once an hour later, so its failure is not cached f
   ]);
 });
 
-test("a ps that fails is said once a day, and the override retires the record", () => {
+test("the override, and a ps that answers again, retire the record", () => {
   const repo = checkout();
   const record = join(repo, ".git", "pre-push-ps-warning");
   const copy = hookCopy();
@@ -116,12 +116,10 @@ test("a ps that fails is said once a day, and the override retires the record", 
   // The record has to exist before its retirement means anything: the override left none, so a failing run makes one.
   expect(run().stderr.toString()).toContain("could not read the process table");
   expect(existsSync(record)).toBe(true);
-  // The marker sits only on the advancing run: it then writes the record itself, and no retirement can survive it.
-  writeFileSync(record, "marker\n");
-  // A ps that answers again retires the record, and the next failure is a new one, said at once.
+  // That recorded failure, not one written here, is what the answering ps must retire.
   run(shell);
   expect(existsSync(record)).toBe(false);
-  // The next failure is new, not the stale one this case wrote: it has to say so.
+  // The next failure is a new one, so it is stated afresh rather than read from the retired record.
   expect(run().stderr.toString()).toContain("could not read the process table");
 });
 afterEach(afterEachDir);
