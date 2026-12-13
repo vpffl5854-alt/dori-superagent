@@ -91,9 +91,8 @@ test("security -g's real stderr (macOS, captured with fake values) parses, quote
 });
 
 test("a refused read is retried once the ttl passes, and the unlock shows within a minute, never later", () => {
-  // A locked login keychain does not answer with a code: security waits, and realSecurity's 10 s timeout kills it, which
-  // reads as a refusal (127). Base keeps a refusal as long as a value (ttlMs, 60 s by default), so the screen being
-  // unlocked shows within that minute; nothing here may hold the refusal longer.
+  // Any non-44 failure: 127 here stands for a "security" killed at SECURITY_TIMEOUT_MS (51, the other refusal, is covered
+  // in vault.test.ts). The cache keeps a refusal no longer than a value (ttlMs, 60 s), so a later success shows within it.
   let clock = 0;
   let asked = 0;
   let locked = true;
