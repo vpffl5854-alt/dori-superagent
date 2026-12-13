@@ -21,7 +21,7 @@ A yes on an item is `dori backlog approve <id>` (the briefing's 진행 button do
 
 ## Safety
 
-- The loop's only side effects are opening lanes (`dori start`), messages to the lead, and its own files. It never merges, never pushes, never closes a pane and never edits an open lane's record; retrying a lost item starts a fresh lane under the same key, which replaces the lost lane's record. Its `gh` calls are reads.
+- The loop's only side effects are opening lanes (`dori start`), messages to the lead, and its own files. It never merges and never pushes. The loop never closes a working or blocked pane. Before reopening a finished lane (done, lost or dropped) it closes that lane's idle or dead session, the same rule a person's `dori start` follows. It never edits an open lane's record; retrying a lost item starts a fresh lane under the same key, which replaces the lost lane's record. Its `gh` calls are reads.
 - Only the lead talks to the human. Questions reach the human through the lead.
 - Kill switch: `dori loop stop [--text WHY]` writes `loop/stop`. Until `dori loop resume`, every run does nothing. The backlog can still be edited while it is stopped.
 - One loop at a time: the lock is created whole with a hard link and taken over with a rename only one process can win, a run checks it still holds the lock before each start, and the last-run stamp keeps a second loop or a cron `--once` from running the same hour twice.

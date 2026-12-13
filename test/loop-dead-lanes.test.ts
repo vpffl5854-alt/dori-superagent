@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import { backlogApprove } from "../src/backlog.ts";
 import { startLane } from "../src/lanes.ts";
-import { isOpenLane } from "../src/loop.ts";
+import { isOpenLane } from "../src/lanes.ts";
 import { setup } from "./loop-setup.ts";
 import type { Lane } from "../src/store-types.ts";
 
@@ -40,24 +41,37 @@ describe("lanes that never work", () => {
     expect(deadAt("blocked").status as string).toBe("blocked");
   });
 
-  for (const status of ["dropped", "blocked"]) {
-    test(`an approved item whose own lane is ${status} is not a start candidate: no failure, no question`, async () => {
-      const { w, d, brief, add, tick } = setup();
-      add("next");
-      backlogApprove(d, "next", "approved in 도리방");
-      const lane = await startLane(d, status, brief, { group: "w1" });
-      w.forgetPane(lane.paneId);
-      d.store.saveLane({ ...lane, key: "next", status } as Lane);
+  // Writing over a dropped lane closes its old session first; a blocked lane waits on a person and is never written over.
+  test("an approved item whose own lane was dropped waits for the owner, and the loop closes nothing", async () => {
+    const { d, brief, add, tick } = setup();
+    add("next");
+    backlogApprove(d, "next", "approved in 도리방");
+    const lane = await startLane(d, "next", brief, { group: "w1" });
+    d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
+    d.store.saveItem({ ...d.store.item("next")!, status: "running" });
 
-      const run = await tick({ maxLanes: 3 });
+    const run = await tick({ maxLanes: 3 });
 
-      // `startLane` would throw "already open" for this key, so the item must not even be tried.
-      expect(run.started).toEqual([]);
-      expect(run.findings.filter((f) => f.startsWith("start next"))).toEqual([]);
-      expect(d.store.item("next")!.startFailures ?? 0).toBe(0);
-      expect(d.store.item("next")!.decision).toBeUndefined();
-      expect(d.store.item("next")!.status).toBe("approved");
-      expect(d.store.lane("next")!.status as string).toBe(status);
-    });
-  }
+    expect(run.started).toEqual([]);
+    expect(d.store.lane("next")!.status as string).toBe("dropped");
+    expect(d.store.item("next")!.decision).toContain("lane dropped; reopen it");
+    expect(d.store.item("next")!.decision).toContain("lane dropped; reopen it");
+  });
+
+  test("an approved item whose own lane is blocked is not a start candidate: no failure, no question", async () => {
+    const { w, d, brief, add, tick } = setup();
+    add("next");
+    backlogApprove(d, "next", "approved in 도리방");
+    const lane = await startLane(d, "next", brief, { group: "w1" });
+    w.forgetPane(lane.paneId);
+    d.store.saveLane({ ...lane, status: "blocked" } as unknown as Lane);
+
+    const run = await tick({ maxLanes: 3 });
+
+    expect(run.started).toEqual([]);
+    expect(run.findings.filter((f) => f.startsWith("start next"))).toEqual([]);
+    expect(d.store.item("next")!.startFailures ?? 0).toBe(0);
+    expect(d.store.item("next")!.status).toBe("approved");
+    expect(d.store.lane("next")!.status as string).toBe("blocked");
+  });
 });
