@@ -6,6 +6,7 @@
  */
 import type { BrowserCmd, BrowserResult } from "./browser-bridge.ts";
 import { allFilledText, codeField } from "./mac-login.ts";
+import { OWNER_BUSY } from "./mac-run.ts";
 import { dangerousSteps, type MacTask } from "./mac.ts";
 import type { ActResult } from "./mac-acts.ts";
 
@@ -198,7 +199,7 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
     const { picked, ...r } = await c.login(tabId);
     if (picked) return r;
     // Safari's list waits for a press, or the login could not be filled: handed to the owner (장부 2026-12-13).
-    if (c.waitLogin && !c.stopped()) return await c.waitLogin(c.page.url, r.result, tabId);
+    if (c.waitLogin && !c.stopped() && r.result !== OWNER_BUSY) return await c.waitLogin(c.page.url, r.result, tabId);
     return r.ok ? { ok: false, result: "", end: { text: r.result, held: false } } : r;
   }
   if (act.op === "go" || act.op === "scroll" || act.op === "back") {

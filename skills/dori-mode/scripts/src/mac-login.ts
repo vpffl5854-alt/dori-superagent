@@ -8,7 +8,7 @@
 import type { Browser } from "./mac-web.ts";
 import type { Engine } from "./mac-engine.ts";
 import { findRef, type Win } from "./mac.ts";
-import { OWNER_IDLE_MS } from "./mac-run.ts";
+import { OWNER_BUSY, OWNER_IDLE_MS } from "./mac-run.ts";
 import { run } from "./run.ts";
 import { hasCode, type SmsFetch, waitSms } from "./sms.ts";
 
@@ -205,7 +205,7 @@ export const fillCode = async (
 
 export const loginFront = async (e: Engine, tabId: number, d: LoginDeps): Promise<LoginResult> => {
   for (let i = 0; d.ownerIdleMs() < OWNER_IDLE_MS; i++) {
-    if (i >= d.maxWaits || d.stopped()) return { ok: false, result: "지브가 맥을 쓰는 중이라 로그인을 미뤘어요" };
+    if (i >= d.maxWaits || d.stopped()) return { ok: false, result: OWNER_BUSY };
     await d.sleep(d.waitMs);
   }
   const windows = async (): Promise<Win[]> => ((await e.call("windows")).result as Win[] | undefined) ?? [];

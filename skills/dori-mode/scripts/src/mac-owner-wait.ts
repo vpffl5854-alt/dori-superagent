@@ -143,7 +143,9 @@ export const tabShot = async (
   const t = tabs.find((x) => x.tabId === tabId);
   if (!t?.active || !t.title) return undefined;
   const wins = ((await e.call("windows")).result as Win[] | undefined) ?? [];
-  const w = wins.find((x) => x.app === "Safari" && x.title === t.title);
+  const same = wins.filter((x) => x.app === "Safari" && x.title === t.title);
+  // Two Safari windows of one title could be the owner's own: no photo rather than the wrong window (리뷰 #97).
+  const w = same.length === 1 ? same[0] : undefined;
   if (!w) return undefined;
   const shot = (await e.call("capture", { target: w.id, caps: { maxWidth: 900, maxBytes: 2_000_000 } })).result as
     | { data?: string }

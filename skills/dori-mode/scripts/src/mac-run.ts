@@ -44,6 +44,8 @@ const settle =
 
 /** An app can put itself in front (TextEdit's open panel does): the owner is using it only with recent input. */
 export const OWNER_IDLE_MS = 60_000;
+/** A login put off while the owner kept using the Mac: it waits for later rather than being handed to him (리뷰 #97). */
+export const OWNER_BUSY = "지브가 맥을 쓰는 중이라 로그인을 미뤘어요";
 export const ownerUsing = (w: Win | undefined, o: Pick<RunOpts, "ownerIdleMs">): boolean =>
   Boolean(w?.focused) && (o.ownerIdleMs?.() ?? 0) < OWNER_IDLE_MS;
 

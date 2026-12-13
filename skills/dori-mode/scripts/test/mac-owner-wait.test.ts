@@ -7,6 +7,7 @@ import type { BrowserCmd, BrowserResult } from "../src/browser-bridge.ts";
 import type { DoriConfig } from "../src/config.ts";
 import { parseMacPress } from "../src/mac.ts";
 import type { Engine } from "../src/mac-engine.ts";
+import { OWNER_BUSY } from "../src/mac-run.ts";
 import { loginByOwner, markSolved, tabShot, waitOwner } from "../src/mac-owner-wait.ts";
 import { doWeb, type WebCtx, type WebPage } from "../src/mac-web.ts";
 
@@ -127,6 +128,12 @@ test("the web login step hands an unpicked login to the owner, and a picked one 
   const stopped = await doWeb({ do: "web", op: "login" } as never, { ...ctx(login, wait), stopped: () => halted });
   expect(stopped).toEqual({ ok: false, result: "미뤘어요" });
   expect(asked).toHaveLength(1);
+  const busy = await doWeb(
+    { do: "web", op: "login" } as never,
+    ctx(async () => ({ ok: false, result: OWNER_BUSY }), wait),
+  );
+  expect(busy).toEqual({ ok: false, result: OWNER_BUSY });
+  expect(asked).toHaveLength(1);
 });
 
 test("only a tab Safari already shows is photographed, from its own window", async () => {
@@ -147,4 +154,16 @@ test("only a tab Safari already shows is photographed, from its own window", asy
   expect(calls).toEqual(["windows", "capture:w2"]);
   expect(await tabShot(engine, tabs(false), 7)).toBeUndefined();
   expect(await tabShot(engine, tabs(true), undefined)).toBeUndefined();
+  const twin = {
+    call: async (m: string) =>
+      m === "windows"
+        ? {
+            result: [
+              { id: "w1", app: "Safari", title: "로그인", focused: true },
+              { id: "w2", app: "Safari", title: "로그인", focused: false },
+            ],
+          }
+        : { result: { data: "CQ==" } },
+  } as unknown as Engine;
+  expect(await tabShot(twin, tabs(true), 7)).toBeUndefined();
 });
