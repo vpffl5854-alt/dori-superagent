@@ -97,13 +97,13 @@ export const parseFindPassword = (out: string): string | undefined => {
 const unescapeC = (s: string): string =>
   s.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
 
-/** A refusal is kept with a growing backoff, never for good: a daemon kept alive by launchd must recover on its own. */
+/** A refusal backs off (ttl, 2x ... capped) so a launchd daemon recovers on its own; it is never kept for good. */
 const REFUSAL_WAIT_MAX_MS = 30 * 60_000;
 
 /**
  * A vault that keeps each value it found for `ttlMs`, so a loop asking for the same token several times a tick spawns
- * `security` once; a refusal is kept with a growing backoff (a locked screen costs one wait, not one per read), so a
- * screen unlocked later is noticed without a restart; a miss is never kept, and a rotated value shows within `ttlMs`.
+ * `security` once; a refusal backs off from ttlMs to REFUSAL_WAIT_MAX_MS, so a locked screen costs one wait, an
+ * unlock is noticed on the next retry, and a miss is never kept (a rotated value shows within `ttlMs`).
  */
 export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Date.now): Vault => {
   const kept = new Map<string, { value?: string; error?: unknown; at: number; tries?: number }>();
@@ -111,7 +111,6 @@ export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Dat
     get: (service) => {
       const hit = kept.get(service);
       if (hit) {
-        // 60s, 2m, 4m, ... capped: a locked screen costs one wait, and an unlock is noticed without a restart.
         const wait =
           hit.error === undefined ? ttlMs : Math.min(ttlMs * 2 ** ((hit.tries ?? 1) - 1), REFUSAL_WAIT_MAX_MS);
         if (now() - hit.at < wait) {
@@ -121,7 +120,6 @@ export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Dat
       }
       try {
         const value = vault.get(service);
-        // A value read clears the backoff; a miss is never kept.
         if (value === undefined) kept.delete(service);
         else kept.set(service, { value, at: now() });
         return value;
