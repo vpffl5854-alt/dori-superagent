@@ -12,8 +12,8 @@ import { approvalText, dangerousSteps, isConsentApp, type MacTask, macCallback, 
 import { enginePath, foregroundGranted, openEngine } from "./mac-engine.ts";
 import { type RunResult, runTask } from "./mac-run.ts";
 import type { ThinkConfig } from "./mac-think.ts";
-import { codeAgain } from "./mac-code.ts";
-import { pressAgain, readPage, type WebItem } from "./mac-web.ts";
+import { codeAgain, pressAgain } from "./mac-code.ts";
+import { readPage, type WebItem } from "./mac-web.ts";
 import { smsDeps } from "./sms.ts";
 export type MacConfig = {
   /** The engine binary; the newest one OmO installed when unset. */
@@ -193,57 +193,4 @@ export const decidePending = (config: DoriConfig, id: string, go: boolean): bool
   rmSync(path);
   if (go) enqueue(config, job);
   return true;
-};
-
-type Say = (text: string, markup?: unknown) => Promise<void>;
-const sayDorichat =
-  (config: DoriConfig): Say =>
-  async (text, reply_markup) => {
-    const bot = dorichatBot(config);
-    if (bot?.cfg.chatId)
-      await bot.tg.call("sendMessage", { chat_id: bot.cfg.chatId, text, ...(reply_markup ? { reply_markup } : {}) });
-  };
-const solvedPath = (config: DoriConfig, id: string): string => {
-  mkdirSync(macDir(config, "solved"), { recursive: true });
-  return macDir(config, "solved", id);
-};
-/** 도리방's 풀었어 on a captcha 맥손 is waiting on. */
-export const markSolved = (config: DoriConfig, id: string): void => writeFileSync(solvedPath(config, id), "");
-
-/**
- * A captcha on 맥손's page: 도리방 is asked once, with a 풀었어 button; the task goes on as soon as the page no longer
- * shows one (a press of 풀었어 checks again at once), and gives up after `waitMs` (10 minutes) or on 멈춰.
- */
-export const waitCaptcha = async (
-  config: DoriConfig,
-  url: string,
-  stillUp: () => Promise<boolean>,
-  o: { say?: Say; waitMs?: number; tickMs?: number; sleep?: (ms: number) => Promise<void> } = {},
-): Promise<boolean> => {
-  const say = o.say ?? sayDorichat(config);
-  const sleep = o.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const id = newId();
-  await say(
-    `🧩 맥손이 쓰는 사파리 탭에 캡챠가 떴어요: ${url}\n사파리에서 그 탭을 열어 풀고 [풀었어]를 눌러 주세요(10분 기다려요).`,
-    {
-      inline_keyboard: [[{ text: "풀었어", callback_data: macCallback("solved", id) }]],
-    },
-  );
-  let nagged = false;
-  for (let left = o.waitMs ?? 600_000; left > 0; left -= o.tickMs ?? 3_000) {
-    await sleep(o.tickMs ?? 3_000);
-    if (isStopped(config)) return false;
-    const pressed = existsSync(solvedPath(config, id));
-    if (pressed) rmSync(solvedPath(config, id), { force: true });
-    if (!(await stillUp())) {
-      await say("캡챠가 풀렸어요. 맥손이 이어서 할게요");
-      return true;
-    }
-    if (pressed && !nagged) {
-      nagged = true;
-      await say("아직 그 탭에 캡챠가 보여요. 다 풀리면 알아서 이어서 해요");
-    }
-  }
-  await say("캡챠가 10분 동안 안 풀려서 맥손이 멈췄어요");
-  return false;
 };

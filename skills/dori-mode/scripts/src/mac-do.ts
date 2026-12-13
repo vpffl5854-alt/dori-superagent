@@ -17,7 +17,8 @@ export { goalReport };
 import { sendCmd } from "./browser-bridge.ts";
 import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.ts";
 import type { Browser } from "./mac-web.ts";
-import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
+import { hidIdleMs, isStopped, macConfig, macDir, submit } from "./mac-jobs.ts";
+import { loginByOwner, tabShot, waitCaptcha } from "./mac-owner-wait.ts";
 import { waitPassword } from "./mac-password.ts";
 import { addTip, appendHistory, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
 import { explainPrompt, parseQuick, type Quick, volumeScript } from "./mac-quick.ts";
@@ -172,7 +173,10 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       },
       hold: async (task) => void (await submit(config, task, true)),
       browser,
-      waitCaptcha: (url, stillUp) => waitCaptcha(config, url, stillUp),
+      waitCaptcha: (url, stillUp, tabId) =>
+        waitCaptcha(config, url, stillUp, { photo: () => tabShot(engine, browser, tabId) }),
+      waitLogin: (url, why, tabId) =>
+        loginByOwner(config, browser, url, why, tabId, { photo: () => tabShot(engine, browser, tabId) }),
       login: async (tabId) => {
         const r = await loginFront(engine, tabId, { ...base, ...loginHelpers, browser });
         front ??= r.front;
