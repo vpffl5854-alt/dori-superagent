@@ -85,6 +85,9 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
   }
 }
 
+const busy = (host: ReturnType<Deps["host"]>, maxLoad: number | undefined): string =>
+  `load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`;
+
 async function pull(
   d: Deps,
   run: LoopRun,
@@ -120,7 +123,7 @@ async function pull(
         a.id.localeCompare(b.id),
     );
   if (candidates.length > 0 && (host.load1 > (maxLoad ?? host.cores) || host.memFreePct < MEM_FREE_MIN_PCT)) {
-    run.held.push(`host busy: load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`);
+    run.held.push(`host busy: ${busy(host, maxLoad)}`);
     starts = 0;
   }
   // Each start attempt uses one of this run's slots, so a broken host costs at most `starts` failures per run.
@@ -155,7 +158,8 @@ async function pull(
   }
   const waiting = candidates.length - tried;
   if (waiting > 0) {
-    run.held.push(`${waiting} item(s) waiting: ${Math.max(0, maxLanes - open - run.started.length)} free of ${maxLanes} lanes, max ${maxStarts}/run`);
+    const free = Math.max(0, maxLanes - open - run.started.length);
+    run.held.push(`${waiting} item(s) waiting: ${free} free of ${maxLanes} lanes, max ${maxStarts}/run`);
   }
 }
 
@@ -176,19 +180,16 @@ function ask(d: Deps, run: LoopRun): void {
   }
 }
 
-const shown = (run: LoopRun, s: NonNullable<LoopRun["status"]>): string => {
-  const names = [...s.adhoc, ...run.named];
-  return names.length ? ` (not from backlog: ${names.join(", ")})` : "";
-};
 export function summary(run: LoopRun): string {
   if (run.skipped) return `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] skipped: ${run.skipped}`;
-  const s = run.status!;
+  const s = run.status!, names = [...s.adhoc, ...run.named];
   const lines = [
-    `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${shown(run, s)}` +
+    `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${names.length ? ` (not from backlog: ${names.join(", ")})` : ""}` +
       ` | items open ${s.items.open} (decide ${s.items.decide}) approved ${s.items.approved} running ${s.items.running}` +
       ` | load ${s.host.load1.toFixed(1)}/${s.host.cores} mem-free ${s.host.memFreePct}%`,
   ];
-  for (const k of ["synced", "findings", "started", "held"] as const) if (run[k].length) lines.push(`${k}: ${run[k].join("; ")}`);
+  for (const k of ["synced", "findings", "started", "held"] as const)
+    lines.push(...(run[k].length ? [`${k}: ${run[k].join("; ")}`] : []));
   return [...lines, ...run.asked].join("\n");
 }
 
@@ -204,8 +205,7 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
   if ("holder" in lock) return { ...run, skipped: lock.holder };
   try {
     const last = d.store.lastRun();
-    if (last && !opts.force && d.now() - last.at < interval)
-      return { ...run, skipped: `ran ${Math.floor((d.now() - last.at) / 60_000)}m ago` };
+    if (last && !opts.force && d.now() - last.at < interval) return { ...run, skipped: `ran ${Math.floor((d.now() - last.at) / 60_000)}m ago` };
     await sync(d, run);
     await audit(d, run);
     await pull(d, run, maxLanes, maxStarts, opts.maxLoad, lock.nonce);
