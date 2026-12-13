@@ -24,11 +24,11 @@ export const isOpenLane = (status: string): boolean =>
   status !== "done" && status !== "lost" && status !== "dropped" && status !== "blocked";
 
 /**
- * The one reading of "this lane is finished": `startLane` may open over such a lane, and the loop may start the item
- * again after one. Anything else is still open to something, so an overwrite would throw away a live lane's record.
+ * The one reading of "nothing holds this lane, so it may be written over": `startLane`'s own guard and the loop's start
+ * candidates both read it. Anything else is still open to something, and an overwrite would throw away a live record.
  */
 // A dropped lane belongs here: it works nothing, so opening over it loses no record, and its item's retry needs a
-// fresh lane. A blocked lane waits on a person and stays out.
+// fresh lane. A blocked lane waits on a person and stays out. `openLane` (report/ready) reads its own list, not this.
 export const isReopenable = (status: string | undefined): boolean =>
   status === undefined || status === "done" || status === "lost" || status === "dropped";
 
@@ -46,7 +46,18 @@ export async function startLane(
     throw new Refusal("--budget-min must be a positive number of minutes");
   const existing = d.store.lane(key);
   if (existing && !isReopenable(existing.status))
-    throw new Refusal(`lane ${key} is already open in ${refText(existing.sessionRef)}`);
+    throw new Refusal(
+      existing.status === "blocked"
+        ? `lane ${key} is blocked waiting on a person in ${refText(existing.sessionRef)}; a fresh brief would overwrite it`
+        : `lane ${key} is already open in ${refText(existing.sessionRef)}`,
+    );
+  // Written over: the lane's record says finished, but its session may still run, and the overwrite would leave it
+  // as an orphan nobody watches. `done()` closes a record the same way before it retires it.
+  if (existing) {
+    const old = d.runtimes.for(existing.sessionRef);
+    const { status } = await old.probe(existing.sessionRef);
+    if (status !== "gone") await old.close(existing.sessionRef);
+  }
   let cwd = resolve(opts.cwd ?? process.cwd());
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
@@ -103,7 +114,9 @@ export async function startLane(
 function openLane(d: Deps, key: string): Lane {
   const lane = d.store.lane(key);
   if (!lane) throw new Refusal(`no lane ${key}`);
-  if (isReopenable(lane.status)) throw new Refusal(`lane ${key} is ${lane.status}`);
+  // A dropped lane is retired only as a start candidate; the lane it names is still the one this key acts on, so a
+  // report or READY after the drop lands on that record instead of being refused.
+  if (lane.status === "done" || lane.status === "lost") throw new Refusal(`lane ${key} is ${lane.status}`);
   return lane;
 }
 
