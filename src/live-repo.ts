@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { configKey, type Deps } from "./harness.ts";
+import { configKey, deployBranch, type Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { Refusal } from "./refusal.ts";
 
@@ -32,6 +32,16 @@ export const lineTo = (line: string, re: RegExp, worktree: string): string =>
 
 export type Isolated = { readonly text: string; readonly cwd: string; readonly worktree?: string };
 
+/** The commit a lane branches from. A deployed checkout can sit on the commit before merges already made, and its
+ * HEAD then hands those merges to the lane's first commit, whose PR reads as merged as soon as they land on the
+ * branch (#93, 2026-12-13). The deployed branch is that base; without it named in config, the checkout's HEAD stays
+ * the base. */
+export const laneBase = async (d: Deps, live: string): Promise<readonly string[]> => {
+  const want = deployBranch(d.store.root);
+  const r = await d.exec("git", ["-C", live, "rev-parse", "--verify", "--quiet", `refs/heads/${want}`]);
+  return r.code === 0 ? [want] : ["HEAD"];
+};
+
 export async function isolateLane(d: Deps, key: string, text: string, cwd: string): Promise<Isolated> {
   const live = liveRepo(d);
   if (live === undefined) return { text, cwd };
@@ -40,7 +50,8 @@ export async function isolateLane(d: Deps, key: string, text: string, cwd: strin
   const worktree = join(d.store.root, "worktrees", key);
   if (!existsSync(worktree)) {
     mkdirSync(join(worktree, ".."), { recursive: true });
-    const r = await d.exec("git", ["-C", live, "worktree", "add", "-B", `lane/${key}`, worktree, "HEAD"]);
+    const base = await laneBase(d, live);
+    const r = await d.exec("git", ["-C", live, "worktree", "add", "-B", `lane/${key}`, worktree, ...base]);
     if (r.code !== 0) throw new Refusal(`worktree for ${key} failed: ${(r.stderr || r.stdout).trim()}`);
   }
   const note =
