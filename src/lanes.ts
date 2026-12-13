@@ -18,7 +18,7 @@ const FOOTER_MARK = "## Lane rules (added by dori";
 
 /**
  * Lane files carry `dropped` and `blocked` though LaneStatus does not name them. Neither works anything, so neither
- * holds a slot, and neither may be written over as a start candidate.
+ * holds a slot; `isReopenable` is where the overwrite rule lives.
  */
 export const isOpenLane = (status: string): boolean =>
   status !== "done" && status !== "lost" && status !== "dropped" && status !== "blocked";
@@ -45,22 +45,29 @@ export async function startLane(
   if (!(Number.isFinite(budgetMin) && budgetMin > 0))
     throw new Refusal("--budget-min must be a positive number of minutes");
   const existing = d.store.lane(key);
-  if (existing && !isReopenable(existing.status))
+  const closed = existing && isReopenable(existing.status) ? existing : undefined;
+  if (existing && !closed)
     throw new Refusal(
       existing.status === ("blocked" as LaneStatus)
         ? `lane ${key} is blocked waiting on a person in ${refText(existing.sessionRef)}; a fresh brief would overwrite it`
         : `lane ${key} is already open in ${refText(existing.sessionRef)}`,
     );
-  // The session the record is written over may still run; `done()` closes one the same way before retiring it.
-  if (existing) {
-    const old = d.runtimes.for(existing.sessionRef);
-    const { status } = await old.probe(existing.sessionRef);
-    if (status !== "gone") await old.close(existing.sessionRef);
-  }
   let cwd = resolve(opts.cwd ?? process.cwd());
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
+  // Past every refusal: the record overwritten may still have a session, and closing it must not be a refused start's
+  // side effect. A session that is working or stuck keeps the overwrite refused, as `done()` refuses one. A probe that
+  // throws says nothing about the session, so it is left alone and the start goes on.
+  if (closed) {
+    const old = d.runtimes.for(closed.sessionRef);
+    const { status } = await old.probe(closed.sessionRef).catch(() => ({ status: "gone" as const }));
+    if (status === "working" || status === "blocked" || status === "error")
+      throw new Refusal(
+        `lane ${key} was ${closed.status} but its session ${refText(closed.sessionRef)} is still ${status}`,
+      );
+    if (status !== "gone") await old.close(closed.sessionRef).catch(() => undefined);
+  }
   const briefPath = d.store.briefPath(key);
   const footer = prompt("lane-footer.md", { key, ...promptVars(d) });
   // Re-opening a lane reuses its brief file: the old footer is cut off first, so the rules land in it once instead of

@@ -38,12 +38,13 @@ function reopen(d: Deps, item: Item, run: LoopRun, why: string, wasApproved: boo
 }
 
 async function sync(d: Deps, run: LoopRun): Promise<void> {
-  for (const item of d.store.items()) {
+  const passed = d.store.items();
+  for (const item of passed) {
     try {
       // The last press/drop/decide is the owner's answer; an approve after it is the one that holds.
       const lastWord = item.log.reduce((best, e, i) => (["approve", "drop", "decide"].includes(e.kind) ? i : best), -1);
       const approvedBeforeStart = lastWord >= 0 && item.log[lastWord]!.kind === "approve";
-      if (item.status === "running") {
+      if (item.status === "running" || item.status === "approved") {
         const lane = d.store.lane(item.id);
         if (lane?.status === "done") {
           item.status = "done";
@@ -53,14 +54,12 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           run.findings.push(`${item.id} 는 running 인데 레인이 blocked 다 (사람 결정 대기)`);
           run.named.push(item.id);
         } else if (lane?.status === ("dropped" as LaneStatus)) {
-          // A person's stop, so the item asks instead of restarting; saved now because `pull` and `ask` re-read.
+          item.status = approvedBeforeStart ? "approved" : "open";
           item.decision = `lane dropped; reopen it, fix the brief, or drop the item?`;
-          run.findings.push(`${item.id} 는 running 인데 레인이 dropped 다: ${item.decision}`);
+          run.findings.push(`${item.id} 는 레인이 dropped 라 멈췄다 (running 아님): ${item.decision}`);
           run.named.push(item.id);
-          d.store.saveItem(item);
         } else if (!lane || !isOpenLane(lane.status)) {
           reopen(d, item, run, !lane ? "lane record missing" : `lane ${lane.status}`, approvedBeforeStart);
-          d.store.saveItem(item);
         } else if (lane.status === "ready") {
           const m = lane.final?.evidence.map((e) => PR_RE.exec(e)).find(Boolean);
           if (m && (await ghState(d, "pr", m[1]!, m[2]!)) === "MERGED") {
@@ -70,7 +69,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
             run.findings.push(`${item.id} READY and its PR merged: dori done ${item.id}`);
           }
         }
-      } else if ((item.status === "open" || item.status === "approved") && item.source) {
+      } else if (item.status === "open" && item.source) {
         const [repo, n] = item.source.split("#");
         if ((await ghState(d, "issue", repo!, n!)) === "CLOSED") {
           item.status = "dropped";
@@ -82,10 +81,8 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
       run.findings.push(`gh: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  for (const item of passed) d.store.saveItem(item);
 }
-
-const busy = (host: ReturnType<Deps["host"]>, maxLoad: number | undefined): string =>
-  `load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`;
 
 async function pull(
   d: Deps,
@@ -122,7 +119,9 @@ async function pull(
         a.id.localeCompare(b.id),
     );
   if (candidates.length > 0 && (host.load1 > (maxLoad ?? host.cores) || host.memFreePct < MEM_FREE_MIN_PCT)) {
-    run.held.push(`host busy: ${busy(host, maxLoad)}`);
+    run.held.push(
+      `host busy: load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`,
+    );
     starts = 0;
   }
   // Each start attempt uses one of this run's slots, so a broken host costs at most `starts` failures per run.
@@ -156,10 +155,10 @@ async function pull(
     run.started.push(`${item.id} (p${item.priority})`);
   }
   const waiting = candidates.length - tried;
-  if (waiting > 0) {
-    const free = Math.max(0, maxLanes - open - run.started.length);
-    run.held.push(`${waiting} item(s) waiting: ${free} free of ${maxLanes} lanes, max ${maxStarts}/run`);
-  }
+  if (waiting > 0)
+    run.held.push(
+      `${waiting} item(s) waiting: ${Math.max(0, maxLanes - open - run.started.length)} free of ${maxLanes} lanes, max ${maxStarts}/run`,
+    );
 }
 
 function ask(d: Deps, run: LoopRun): void {
@@ -181,10 +180,9 @@ function ask(d: Deps, run: LoopRun): void {
 
 export function summary(run: LoopRun): string {
   if (run.skipped) return `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] skipped: ${run.skipped}`;
-  const s = run.status!,
-    names = [...s.adhoc, ...run.named];
+  const [s, kept] = [run.status!, run.named.length ? ` (kept running: ${run.named.join(", ")})` : ""];
   const lines = [
-    `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${names.length ? ` (not from backlog: ${names.join(", ")})` : ""}` +
+    `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${s.adhoc.length ? ` (not from backlog: ${s.adhoc.join(", ")})` : ""}${kept}` +
       ` | items open ${s.items.open} (decide ${s.items.decide}) approved ${s.items.approved} running ${s.items.running}` +
       ` | load ${s.host.load1.toFixed(1)}/${s.host.cores} mem-free ${s.host.memFreePct}%`,
   ];
@@ -192,20 +190,21 @@ export function summary(run: LoopRun): string {
   lines.push(...parts.map((k) => `${k}: ${run[k].join("; ")}`));
   return [...lines, ...run.asked].join("\n");
 }
-/** One hourly pass. Skipped runs (stopped, locked, too soon) change nothing and write nothing. */
+/** One hourly pass; a skipped (stopped, locked, too soon) or failing run writes nothing. */
 export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
   const run: LoopRun = { at: d.now(), synced: [], findings: [], started: [], held: [], asked: [], named: [] };
-  const interval = opts.interval ?? HOUR;
-  const stop = d.store.stop();
-  if (stop) return { ...run, skipped: `stopped: ${stop.reason}` };
+  const skip = (why: string) => ({ ...run, skipped: why }),
+    interval = opts.interval ?? HOUR;
+  const stopped = d.store.stop();
+  if (stopped) return skip(`stopped: ${stopped.reason}`);
   const lock = acquire(d);
-  if ("holder" in lock) return { ...run, skipped: lock.holder };
-  const maxLanes = opts.maxLanes ?? 3,
-    maxStarts = opts.maxStarts ?? 2,
-    last = d.store.lastRun();
+  if ("holder" in lock) return skip(lock.holder);
+  const late = d.store.lastRun(),
+    maxLanes = opts.maxLanes ?? 3,
+    maxStarts = opts.maxStarts ?? 2;
   try {
-    const ran = last && Math.floor((d.now() - last.at) / 60_000);
-    if (last && !opts.force && d.now() - last.at < interval) return { ...run, skipped: `ran ${ran}m ago` };
+    if (late && !opts.force && d.now() - late.at < interval)
+      return skip(`ran ${Math.floor((d.now() - late.at) / 60_000)}m ago`);
     await sync(d, run);
     await audit(d, run);
     await pull(d, run, maxLanes, maxStarts, opts.maxLoad, lock.nonce);
