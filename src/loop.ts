@@ -73,7 +73,13 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
   }
 }
 
-const isOpenLane = (status: string): boolean => status !== "done" && status !== "lost";
+// Lane files carry `dropped` and `blocked` though LaneStatus does not name them. A dropped or blocked lane works
+// nothing and holds no slot; `startLane` only reopens done or lost, so any other state must not become a candidate.
+export const isOpenLane = (status: string): boolean =>
+  status !== "done" && status !== "lost" && status !== "dropped" && status !== "blocked";
+
+const isReopenable = (status: string | undefined): boolean =>
+  status === undefined || status === "done" || status === "lost";
 
 async function pull(
   d: Deps,
@@ -94,7 +100,7 @@ async function pull(
   const candidates = d.store
     .items()
     .filter((i) => (i.status === "open" || i.status === "approved") && !i.decision)
-    .filter((i) => !isOpenLane(d.store.lane(i.id)?.status ?? "done"))
+    .filter((i) => isReopenable(d.store.lane(i.id)?.status))
     .filter((i) => {
       const problem = briefPlacementProblem(i.brief);
       if (problem)
