@@ -10,11 +10,27 @@ import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession } from "./runtime/types.ts";
 import { isolateLane } from "./live-repo.ts";
-import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
+import { KEY_RE, reservedKey, type Lane, type LaneStatus } from "./store-types.ts";
 import { DEFAULT_BUDGET_MIN } from "./watchdog-rules.ts";
 
 /** The lane rules footer, cut off before a new one is written so a re-opened lane keeps exactly one copy. */
 const FOOTER_MARK = "## Lane rules (added by dori";
+
+/**
+ * Lane files carry `dropped` and `blocked` though LaneStatus does not name them. Neither works anything, so neither
+ * holds a slot; `isReopenable` is where the overwrite rule lives.
+ */
+export const isOpenLane = (status: string): boolean =>
+  status !== "done" && status !== "lost" && status !== "dropped" && status !== "blocked";
+
+/**
+ * The one reading of "nothing holds this lane, so it may be written over": `startLane`'s own guard and the loop's start
+ * candidates both read it. Anything else is still open to something, and an overwrite would throw away a live record.
+ */
+// A dropped lane belongs here: it works nothing, so opening over it loses no record, and its item's retry needs a
+// fresh lane. A blocked lane waits on a person and stays out. `openLane` (report/ready) reads its own list, not this.
+export const isReopenable = (status: string | undefined): boolean =>
+  status === undefined || status === "done" || status === "lost" || status === "dropped";
 
 export async function startLane(
   d: Deps,
@@ -29,12 +45,37 @@ export async function startLane(
   if (!(Number.isFinite(budgetMin) && budgetMin > 0))
     throw new Refusal("--budget-min must be a positive number of minutes");
   const existing = d.store.lane(key);
-  if (existing && existing.status !== "done" && existing.status !== "lost")
-    throw new Refusal(`lane ${key} is already open in ${refText(existing.sessionRef)}`);
+  const closed = existing && isReopenable(existing.status) ? existing : undefined;
+  if (existing && !closed)
+    throw new Refusal(
+      existing.status === ("blocked" as LaneStatus)
+        ? `lane ${key} is blocked waiting on a person in ${refText(existing.sessionRef)}; a fresh brief would overwrite it`
+        : `lane ${key} is already open in ${refText(existing.sessionRef)}`,
+    );
   let cwd = resolve(opts.cwd ?? process.cwd());
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
+  // Past every refusal: the record overwritten may still have a session. A live agent is never touched; a session
+  // known to be dead or idle is closed first, whether a person or the loop is starting the lane.
+  if (closed) {
+    const old = d.runtimes.for(closed.sessionRef);
+    const probed = await old.probe(closed.sessionRef).then(
+      (r) => r.status as string,
+      () => "unknown",
+    );
+    const where = refText(closed.sessionRef);
+    const unknown = probed === "unknown" && closed.status === ("dropped" as LaneStatus);
+    if (probed === "working" || probed === "blocked" || unknown) {
+      throw new Refusal(
+        `lane ${key} was ${closed.status} but its session ${where} is ${unknown ? "unreadable" : probed}`,
+      );
+    } else if (["idle", "done", "error", "shell"].includes(probed)) {
+      await old.close(closed.sessionRef).catch((e: Error) => {
+        process.stderr.write(`dori: could not close ${where} before reopening ${key}: ${e.message}\n`);
+      });
+    }
+  }
   const briefPath = d.store.briefPath(key);
   const footer = prompt("lane-footer.md", { key, ...promptVars(d) });
   // Re-opening a lane reuses its brief file: the old footer is cut off first, so the rules land in it once instead of
@@ -87,6 +128,8 @@ export async function startLane(
 function openLane(d: Deps, key: string): Lane {
   const lane = d.store.lane(key);
   if (!lane) throw new Refusal(`no lane ${key}`);
+  // A dropped lane is retired only as a start candidate; the lane it names is still the one this key acts on, so a
+  // report or READY after the drop lands on that record instead of being refused.
   if (lane.status === "done" || lane.status === "lost") throw new Refusal(`lane ${key} is ${lane.status}`);
   return lane;
 }

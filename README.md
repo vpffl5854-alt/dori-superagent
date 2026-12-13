@@ -136,7 +136,7 @@ dori backlog import owner/repo --label dori     # label p1..p9 sets the priority
 
 A run that passes its gate (not stopped, not locked by another loop, at least an interval since the last run) first syncs items against lane and PR state. Then it audits missed work: a lane silent for 3 hours, a READY lane nobody closed for 2, a vanished pane. Then it pulls the next open items, within `--max-lanes` (default 3) open lanes and `--max-starts` (default 2) per run, while the host has load and memory to spare. Each open question reaches the lead once as `[DECIDE <id>]`, with one reminder after 6 hours, and the run ends with one `[LOOP ...]` report to the lead.
 
-The loop only opens lanes and sends messages; it never merges, pushes or closes a pane. The full design is in [`docs/hourly-loop.md`](docs/hourly-loop.md).
+The loop only opens lanes and sends messages; it never merges or pushes. The loop never closes a working or blocked pane. Before reopening a finished lane (done, lost or dropped) it closes that lane's idle or dead session, the same rule a person's `dori start` follows. The full design is in [`docs/hourly-loop.md`](docs/hourly-loop.md).
 
 ![lane lifecycle](docs/lane-flow.png)
 
