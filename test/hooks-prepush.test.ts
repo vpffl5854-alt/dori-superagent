@@ -1,15 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { BOOLEAN_FLAGS } from "../src/cli-args.ts";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -23,9 +14,6 @@ const roots: string[] = [];
 const SKIPPED = "skipped: this platform ps cannot read the process table; the stub ps cases ran";
 const SKIPPED_REVIEW = "skipped: a real review is running; the stub ps cases ran";
 const shell = "/usr/bin:/bin";
-const afterEachDir = () => {
-  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
-};
 const binDir = (prefix: string): string => {
   const root = mkdtempSync(join(tmpdir(), prefix));
   roots.push(root);
@@ -104,7 +92,6 @@ const run = (path: string, extra: Record<string, string> = {}) =>
     stdin: "inherit",
   });
 const push = (line: string, extra: Record<string, string> = {}) => run(stubPath(line), extra);
-const bareRun = (line: string) => run(`${psStub(line)}:${fakeBun("")}:${shell}`).exitCode;
 
 test("a review launched through any dori entry point is blocked, and each message names its PR", () => {
   const any = [review("bun ./bin/dori.js"), review("bun /Users/example/dori-superagent/src/cli.ts"), review("dori")];
@@ -206,44 +193,5 @@ test("the hook hands ps its four arguments, with no terminal path or other flag 
     `${bin}/ps -eo pid=,etime=,args= -ww`,
   ]);
 });
-// Git hands a hook PATH=/usr/bin:/bin, where bun (usually ~/.bun/bin) is not, so the list read from src/cli-args.ts is
-// empty, and an empty list is no shorter: every flag then takes a value and `--force review o/r#1` passes. The hook says
-// so and reads its own copy; the empty stub ps reports nothing reviewing. Only --help ends at the usage.
-test("without bun's list the hook says its list is built in, and still blocks a review behind a boolean flag", async () => {
-  expect(run(`${fakeBun("")}:${shell}`).stderr.toString()).toContain("built-in copy of the CLI boolean flags");
-  const flags = [...BOOLEAN_FLAGS];
-  const codes = await Promise.all(flags.map((f) => bareRun(anchor(`--${f} review`))));
-  expect(codes).toEqual(flags.map((f) => (f === "help" ? 0 : 1)));
-  // The built-in copy is what ran above, so a flag added to src/cli-args.ts and not to it would pass here.
-  const copy = /built-in copy[^\n]*\n\s*booleans="([^"]*)"/.exec(readFileSync(hook, "utf8"))?.[1];
-  expect(copy === undefined ? "no built-in copy" : copy.split(" ")).toEqual(flags);
-});
-test("a ps that fails is said once a day, and the override retires the record", () => {
-  const repo = checkout();
-  const record = join(repo, ".git", "pre-push-ps-warning");
-  const copy = hookCopy();
-  const run = (bin = psStub("", 1), extra: Record<string, string> = {}) =>
-    Bun.spawnSync(["/bin/bash", copy], {
-      cwd: repo,
-      env: { ...gitEnv, ...extra, PATH: `${bin}:${fakeBun("")}:${shell}` },
-    });
-  const says = (r: ReturnType<typeof run>, s: string) => r.stderr.toString().includes(s);
-  const quiet = "could not read the process table";
-  // The record carries when it was made, so the skip expires with the failure. An override decides before ps runs and
-  // retires it at once; the lead reviews while this lane tests, hence the override first.
-  const over = run(psStub("", 1), { DORI_ALLOW_PUSH_DURING_REVIEW: "1" });
-  expect([over.exitCode, existsSync(record), says(over, "DORI_ALLOW_PUSH_DURING_REVIEW=1")]).toEqual([0, false, true]);
-  // The first failure also names the platform limit, because the cache then keeps the guard blind.
-  const first = run();
-  const age = Date.now() / 1000 - Number(readFileSync(record, "utf8").trim().split(/ +/)[0]);
-  expect([age < 120, says(first, quiet), says(first, "cannot see a review here")]).toEqual([true, true, true]);
-  // The same failure within the day stays quiet; an hour later it is said again, without the platform line.
-  expect(run().stderr.toString()).toBe("");
-  writeFileSync(record, `${Date.now() / 1000 - 3601}\n`);
-  const later = run();
-  expect([says(later, quiet), says(later, "cannot see")]).toEqual([true, false]);
-  // A ps that answers again retires the record, and the next failure is a new one, said at once.
-  run(shell);
-  expect([existsSync(record), says(run(), quiet)]).toEqual([false, true]);
-});
-afterEach(afterEachDir);
+// The flag cases and the two ps-warning cases live in their own files: a 9-flag loop of serial spawnSync calls sat at the
+// 5s default timeout, so they were split to hang each test well below it, and this file is at the 250-line cap.
