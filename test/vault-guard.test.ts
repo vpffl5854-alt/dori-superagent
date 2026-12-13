@@ -173,7 +173,9 @@ test("a refusal for one service does not block another: the cache is per service
   const halfBroken: Security = {
     call: (args) => {
       asked += 1;
-      return args.includes("dori-broken") ? { code: 127, out: "", err: "" } : { code: 0, out: "", err: 'password: "fine"\n' };
+      return args.includes("dori-broken")
+        ? { code: 127, out: "", err: "" }
+        : { code: 0, out: "", err: 'password: "fine"\n' };
     },
     script: () => ({ code: 0, out: "", err: "" }),
   };

@@ -112,7 +112,8 @@ export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Dat
       const hit = kept.get(service);
       if (hit) {
         // 60s, 2m, 4m, ... capped: a locked screen costs one wait, and an unlock is noticed without a restart.
-        const wait = hit.error === undefined ? ttlMs : Math.min(ttlMs * 2 ** ((hit.tries ?? 1) - 1), REFUSAL_WAIT_MAX_MS);
+        const wait =
+          hit.error === undefined ? ttlMs : Math.min(ttlMs * 2 ** ((hit.tries ?? 1) - 1), REFUSAL_WAIT_MAX_MS);
         if (now() - hit.at < wait) {
           if (hit.error !== undefined) throw hit.error;
           return hit.value;
