@@ -113,6 +113,15 @@ test("a refused keychain read is remembered for the process, not per ttl: one wa
   expect(asked).toBe(1);
 });
 
+test("an answer that cannot be read is a refusal, never a miss: no caller mints a token the keychain holds", () => {
+  // Exit 0 with no password line is not "absent": readSecretValue's contract is to throw there, so browser-bridge and the
+  // sealed page key never issue a new token in its place while the item is still in the keychain.
+  const unreadable: Security = { call: () => ({ code: 0, out: "", err: "" }), script: () => ({ code: 0, out: "", err: "" }) };
+  expect(() => keychainVault(unreadable, "darwin").get("dori-a")).toThrow("security exit 0");
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  expect(() => readSecretValue(dir, "a", keychainVault(unreadable, "darwin"), dir)).toThrow("security exit 0");
+});
+
 test("the Cue guard's candidates are the file and the keychain both; a refused keychain still leaves the file", () => {
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
   writeFileSync(join(dir, "discord-token"), "file-value");
