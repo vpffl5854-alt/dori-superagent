@@ -11,11 +11,14 @@ import { basename, dirname, join, resolve } from "node:path";
 import { readSecretFile } from "./secret-file.ts";
 
 export { SecretFileError } from "./secret-file.ts";
+
+/** The generic password's service prefix and account, fixed so every reader looks in the same place. */
 export const SERVICE_PREFIX = "dori-";
 export const ACCOUNT = "dori";
 
 export type Ran = { readonly code: number; readonly out: string; readonly err: string };
 
+/** How the keychain is reached: the real `security`, or a recorder that stands in for it in tests. */
 export type Security = {
   readonly call: (args: readonly string[]) => Ran;
   readonly script: (lines: string) => Ran;
@@ -23,7 +26,7 @@ export type Security = {
 
 const text = (b: Uint8Array | null): string => (b ? new TextDecoder().decode(b) : "");
 
-/** `security` is killed after this long: a keychain that asks the screen never holds a loop. */
+/** A keychain that would ask someone at the screen never holds a loop: `security` is killed after this long. */
 const SECURITY_TIMEOUT_MS = 10_000;
 const SECURITY_BIN = "/usr/bin/security";
 
@@ -43,6 +46,7 @@ export const realSecurity: Security = {
   },
 };
 
+/** The keychain a process reads through: keychain first, file second. DORI_VAULT=off (tests) keeps it to the file. */
 export type Vault = {
   readonly get: (service: string) => string | undefined;
 };
@@ -60,14 +64,12 @@ export const vaultDir = (env: Readonly<Record<string, string | undefined>> = pro
 /** `security`'s exit code for an item that is not in the keychain; any other failure is a keychain that would not answer. */
 export const ITEM_NOT_FOUND = 44;
 
-/**
- * One `security` answer for a secret: a value, undefined for a miss (exit 44, or an exit 0 whose output has no password
- * line), and a throw for anything else, which the file beside it then answers for.
- */
+/** An answer that cannot be read is not a miss: it throws, so a caller never mints a value the keychain still holds. */
 const answerOf = (parse: (err: string) => string | undefined, service: string, r: Ran): string | undefined => {
   if (r.code === ITEM_NOT_FOUND) return undefined;
-  if (r.code !== 0) throw new Error(`the keychain did not hand over ${service} (security exit ${r.code})`);
-  return parse(r.err);
+  const value = r.code === 0 ? parse(r.err) : undefined;
+  if (value === undefined) throw new Error(`the keychain did not hand over ${service} (security exit ${r.code})`);
+  return value;
 };
 
 export const keychainVault = (security: Security, platform: string = process.platform): Vault => ({
@@ -95,7 +97,11 @@ export const parseFindPassword = (out: string): string | undefined => {
 const unescapeC = (s: string): string =>
   s.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
 
-/** A value is kept `ttlMs`, a refusal (one screen wait) for the process's life, a miss never, so a rotation shows in `ttlMs`. */
+/**
+ * A vault that keeps each value it found for `ttlMs`, so a loop asking for the same token several times a tick spawns
+ * `security` once; a refusal is kept for the process's life (a keychain that asks the screen costs one wait, and only
+ * a restart asks that service again); a miss is never kept, and a rotated value is picked up within `ttlMs`.
+ */
 export const cachedVault = (vault: Vault, ttlMs: number, now: () => number = Date.now): Vault => {
   const kept = new Map<string, { value?: string; error?: unknown; at: number }>();
   return {
@@ -128,13 +134,6 @@ const defaultVault = (): Vault => {
   processVault ??= cachedVault(keychainVault(realSecurity, "darwin"), 60_000);
   return processVault;
 };
-
-/** A token file named by its full path (any directory): `readSecretValue(dirname(path), basename(path))`, same file read. */
-export const readSecretPath = (
-  path: string,
-  vault: Vault = defaultVault(),
-  home: string = vaultDir(),
-): string | undefined => readSecretValue(dirname(path), basename(path), vault, home);
 
 /**
  * The secret named `name` in `dir`: the keychain's `dori-<name>` first (only for the vault's own directory), else the
@@ -176,7 +175,17 @@ export const secretCandidates = (path: string, vault: Vault = defaultVault(), ho
   return found.filter((v): v is string => !!v);
 };
 
-/** A new secret file once (0600): a racing first run keeps its file, so two of them never leave two keys. Returns whether this wrote it. */
+/** A token file named by its full path (any directory): `readSecretValue(dirname(path), basename(path))`, same file read. */
+export const readSecretPath = (
+  path: string,
+  vault: Vault = defaultVault(),
+  home: string = vaultDir(),
+): string | undefined => readSecretValue(dirname(path), basename(path), vault, home);
+
+/**
+ * Makes a new secret file once (0600, exclusive create): when another process made it first, its file is kept and this
+ * value is dropped, so two first runs racing never leave two different keys. Returns whether this call wrote it.
+ */
 export const writeSecretOnce = (path: string, value: string): boolean => {
   mkdirSync(dirname(path), { recursive: true });
   try {
@@ -199,7 +208,11 @@ const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const SECURITY_LINE_MAX = 4096;
 const PRINTABLE = /^[\x20-\x7e]*$/;
 
-/** The `security -i` line for `service`: quoted text when printable (the 2 KB key fits), else hex; -T names the reader. */
+/**
+ * The `security -i` line that stores `value` as `service`: quoted text when every character is printable ASCII (half
+ * the length of hex, so the 2 KB key fits), else hex. -T names the reader the item trusts: every dori read goes through
+ * this same `security`, so none of them prompts.
+ */
 export const storeLine = (service: string, value: string): string => {
   const data = PRINTABLE.test(value)
     ? `-w "${value.replace(/[\\"$`]/g, "\\$&")}"`
@@ -207,6 +220,7 @@ export const storeLine = (service: string, value: string): string => {
   return `add-generic-password -U -a ${ACCOUNT} -s ${service} -T ${SECURITY_BIN} ${data}\n`;
 };
 
+/** `security add-generic-password -U` for `dori-<name>`, the value only on `security -i`'s stdin, never on argv. */
 export const writeSecret = (security: Security, name: string, value: string): void => {
   // The name lands unquoted on a `security -i` line: only letters, digits, dot, dash and underscore can go there.
   if (!SECRET_NAME.test(name)) throw new Error("a secret name is 1-64 letters, digits, dot, dash or underscore");
@@ -224,5 +238,6 @@ export const writeSecret = (security: Security, name: string, value: string): vo
   if (r.code !== 0) throw new Error(`security could not store ${service}: ${r.err.trim().slice(0, 160)}`);
 };
 
+/** Whether `dori-<name>` is in the keychain (its value is not read). */
 export const hasSecret = (security: Security, name: string): boolean =>
   security.call(["find-generic-password", "-a", ACCOUNT, "-s", `${SERVICE_PREFIX}${name}`]).code === 0;
