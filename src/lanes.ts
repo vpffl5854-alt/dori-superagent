@@ -36,7 +36,7 @@ export async function startLane(
   d: Deps,
   key: string,
   briefFile: string,
-  opts: { cwd?: string; group?: string; budgetMin?: number } = {},
+  opts: { cwd?: string; group?: string; budgetMin?: number; closeFinished?: boolean } = {},
 ): Promise<Lane> {
   if (!KEY_RE.test(key)) throw new Refusal(`lane key must match ${KEY_RE}`);
   const reserved = reservedKey(key);
@@ -56,27 +56,32 @@ export async function startLane(
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
-  // Past every refusal: the record overwritten may still have a session, and closing it must not be a refused start's
-  // side effect. A dropped lane still takes report/ready, so a session anyone might still speak through keeps the
-  // overwrite refused; a done or lost lane reports nowhere, and a session it cannot name is left alone.
+  // Past every refusal: the record overwritten may still have a session. The loop never closes a pane (`closeFinished`
+  // false), so for it any session that still exists keeps the overwrite refused; a person's `dori start` closes a
+  // session known to be dead or idle, and leaves one it cannot name or cannot close alone.
   if (closed) {
     const old = d.runtimes.for(closed.sessionRef);
     const probed = await old.probe(closed.sessionRef).then(
       (r) => r.status as string,
       () => "unknown",
     );
-    const unknown = probed === "unknown";
-    if (probed === "working" || probed === "blocked" || (unknown && closed.status === ("dropped" as LaneStatus)))
+    const where = refText(closed.sessionRef);
+    if (opts.closeFinished === false) {
+      if (probed !== "gone")
+        throw new Refusal(`lane ${key} is ${probed} in ${where}; close it first (dori done ${key})`);
+    } else if (
+      probed === "working" ||
+      probed === "blocked" ||
+      (probed === "unknown" && closed.status === ("dropped" as LaneStatus))
+    ) {
       throw new Refusal(
-        `lane ${key} was ${closed.status} but its session ${refText(closed.sessionRef)} is ${unknown ? "unreadable" : probed}`,
+        `lane ${key} was ${closed.status} but its session ${where} is ${probed === "unknown" ? "unreadable" : probed}`,
       );
-    // Only a session known to be dead or idle is closed; anything else is left alone and the start goes on.
-    if (["idle", "done", "error", "shell"].includes(probed))
+    } else if (["idle", "done", "error", "shell"].includes(probed)) {
       await old.close(closed.sessionRef).catch((e: Error) => {
-        process.stderr.write(
-          `dori: could not close ${refText(closed.sessionRef)} before reopening ${key}: ${e.message}\n`,
-        );
+        process.stderr.write(`dori: could not close ${where} before reopening ${key}: ${e.message}\n`);
       });
+    }
   }
   const briefPath = d.store.briefPath(key);
   const footer = prompt("lane-footer.md", { key, ...promptVars(d) });

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { summary } from "../src/loop.ts";
 import { startLane } from "../src/lanes.ts";
+import { refText } from "../src/refs.ts";
 import { setup } from "./loop-setup.ts";
 import type { Lane, LoopRun } from "../src/store-types.ts";
 
@@ -29,6 +30,31 @@ describe("a blocked lane", () => {
 });
 
 describe("the hourly loop's lock", () => {
+  test("a person's start closes a finished session, and a close that fails only says so", async () => {
+    const said: string[] = [];
+    const write = process.stderr.write;
+    process.stderr.write = ((chunk: string) => {
+      said.push(String(chunk));
+      return true;
+    }) as never;
+    try {
+      const { w, d, brief } = setup();
+      const lane = await startLane(d, "done", brief, { group: "w1" });
+      w.addPane(lane.paneId, "idle");
+      d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
+      const real = d.runtimes.for(lane.sessionRef);
+      d.runtimes.for = () =>
+        Object.assign(Object.create(real) as typeof real, { close: () => Promise.reject(new Error("pane busy")) });
+
+      const fresh = await startLane(d, "done", brief, { group: "w1", closeFinished: true });
+
+      expect(fresh.status).toBe("working");
+      expect(said.join("")).toContain(`dori: could not close ${refText(lane.sessionRef)} before reopening done`);
+    } finally {
+      process.stderr.write = write;
+    }
+  });
+
   test("the last run is read after the lock is held", async () => {
     const { d, tick } = setup();
     const inner = d.store.lastRun.bind(d.store);

@@ -65,6 +65,9 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
             run.findings.push(`${item.id} READY and its PR merged: dori done ${item.id}`);
           }
         }
+      } else if ((item.status === "open" || item.status === "approved") && lane && isOpenLane(lane.status)) {
+        item.status = "running";
+        run.synced.push(`${item.id} running again (lane ${lane.status})`);
       } else if ((item.status === "open" || item.status === "approved") && item.source) {
         const [repo, n] = item.source.split("#");
         if ((await ghState(d, "issue", repo!, n!)) === "CLOSED") {
@@ -129,7 +132,7 @@ async function pull(
       break;
     }
     try {
-      await startLane(d, item.id, item.brief, { cwd: item.cwd });
+      await startLane(d, item.id, item.brief, { cwd: item.cwd, closeFinished: false });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       const lane = d.store.lane(item.id);

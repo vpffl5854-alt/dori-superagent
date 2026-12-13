@@ -91,8 +91,9 @@ describe("a dropped lane", () => {
     expect(d.store.item("item-a")).toMatchObject({ status: "open", decision: ASK });
 
     backlogApprove(d, "item-a", "approved in 도리방");
-    expect((await tick({ maxLanes: 3, maxStarts: 2, force: true })).started).toEqual(["item-a (p5)"]);
-    expect(d.store.lane("item-a")!.status).toBe("working");
+    const held = await tick({ maxLanes: 3, maxStarts: 2, force: true });
+    expect(held.started).toEqual([]);
+    expect(held.findings.join(" ")).toContain("lane item-a is shell in");
   });
 
   test("is not asked again once it has an answer waiting", async () => {
@@ -134,15 +135,51 @@ describe("a dropped lane", () => {
     expect(d.store.lane("late")!.status).toBe("ready");
   });
 
-  test("a reopened item starts in a fresh lane over it, closing the old session", async () => {
+  test("a reopened item starts in a fresh lane over it, and the loop closes nothing", async () => {
     const { w, d, add, tick } = setup();
     add("item-a");
     await tick({ maxStarts: 1 });
     const lane = d.store.lane("item-a")!;
+    w.forgetPane(lane.paneId);
     d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
     d.store.saveItem({ ...d.store.item("item-a")!, status: "open" });
     const run = await tick({ maxLanes: 3, maxStarts: 2 });
     expect(run.started).toEqual(["item-a (p5)"]);
-    expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(true);
+    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
+  });
+
+  test("the loop holds an item whose finished lane still has a pane, and says so", async () => {
+    const { w, d, add, tick } = setup();
+    add("item-a");
+    await tick({ maxStarts: 1 });
+    const lane = d.store.lane("item-a")!;
+    w.addPane(lane.paneId, "idle");
+    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
+    d.store.saveItem({ ...d.store.item("item-a")!, status: "open" });
+
+    const run = await tick({ maxLanes: 3, maxStarts: 2 });
+
+    expect(run.started).toEqual([]);
+    expect(run.findings.join(" ")).toContain("lane item-a is idle in w1:p");
+    expect(d.store.item("item-a")!.status).toBe("open");
+    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
+  });
+
+  test("an item whose lane came back to life is a running item again", async () => {
+    const { d, add, tick } = setup();
+    add("item-a");
+    await tick({ maxStarts: 1 });
+    const lane = d.store.lane("item-a")!;
+    const realSave = d.store.saveItem.bind(d.store);
+    d.store.saveItem = (it) => {
+      realSave(it);
+      if (it.id === "item-a" && it.status === "running")
+        d.store.saveLane({ ...lane, status: "working" } as unknown as Lane);
+    };
+
+    await tick({ maxLanes: 3, maxStarts: 2, force: true });
+
+    expect(d.store.item("item-a")!.status).toBe("running");
+    expect(d.store.lane("item-a")!.status).toBe("working");
   });
 });

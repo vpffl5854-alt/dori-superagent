@@ -42,7 +42,7 @@ describe("lanes that never work", () => {
   });
 
   // Writing over a dropped lane closes its old session first; a blocked lane waits on a person and is never written over.
-  test("an approved item whose own lane was dropped starts there, closing the old session", async () => {
+  test("an approved item whose own lane was dropped waits for the owner, and the loop closes nothing", async () => {
     const { w, d, brief, add, tick } = setup();
     add("next");
     backlogApprove(d, "next", "approved in 도리방");
@@ -51,14 +51,11 @@ describe("lanes that never work", () => {
     d.store.saveItem({ ...d.store.item("next")!, status: "running" });
 
     const run = await tick({ maxLanes: 3 });
-    expect(run.started).toEqual([]);
-    backlogApprove(d, "next", "approved in 도리방");
-    expect((await tick({ maxLanes: 3, force: true })).started).toEqual(["next (p5)"]);
 
-    expect(d.store.item("next")!.status).toBe("running");
-    expect(d.store.lane("next")!.status).toBe("working");
-    expect(d.store.lane("next")!.paneId).not.toBe(lane.paneId);
-    expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(true);
+    expect(run.started).toEqual([]);
+    expect(d.store.item("next")!.status).toBe("open");
+    expect(d.store.item("next")!.decision).toContain("lane dropped");
+    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
   });
 
   test("an approved item whose own lane is blocked is not a start candidate: no failure, no question", async () => {
