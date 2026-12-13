@@ -10,7 +10,7 @@ import type { MergeOutcome } from "./telemetry.ts";
 
 export type PrRef = { repo: string; number: number; id: string };
 
-/** A receipt keeps the reviewer's first findings and its last lines; the verdict line lives at the end. */
+/** A receipt keeps the findings head and verdict tail. */
 export const RECEIPT_SUMMARY_MAX = 8_000;
 const RECEIPT_SUMMARY_HEAD = 5_000;
 const RECEIPT_SUMMARY_TAIL = 2_500;
@@ -32,7 +32,7 @@ export async function headSha(d: Deps, pr: PrRef): Promise<string> {
   return String(out.headRefOid);
 }
 
-/** Runs a fresh, non-interactive reviewer session pinned to the PR head and records its verdict as a receipt. */
+/** Runs a reviewer session pinned to the PR head and records its verdict as a receipt. */
 export async function review(
   d: Deps,
   prId: string,
@@ -44,19 +44,15 @@ export async function review(
   if (!release) throw new Refusal(`a review or merge is already in progress at head ${sha.slice(0, 12)}`);
   let sandbox: string | undefined;
   try {
-    // Clear first: an in-flight, interrupted or failed attempt at this head must never stay merge-eligible.
     d.store.clearReceipt(pr.id, sha);
-    // hooks.reviewCommand replaces the built-in reviewer; it must print a VERDICT line like the built-in one.
+    // hooks.reviewCommand replaces the built-in reviewer; it must print a VERDICT line too.
     const hook = loadHooks(d.store.root).reviewCommand;
     const vars = { pr: pr.id, repo: pr.repo, number: String(pr.number), sha };
     const text = prompt("review.md", vars);
-    // The built-in reviewer reads its own throwaway checkout with read-only tools; a hook is the operator's own command.
     if (!hook) sandbox = await reviewSandbox(d, pr.repo, pr.number, sha);
     const [cmd, ...argv] = hook
       ? substitute(hook, { ...vars, text })
       : [d.agentCmd, "-p", "--no-session", "--tools", REVIEWER_TOOLS, ...(model ? ["--model", model] : []), text];
-    // The reviewer alone drops Bun's marker and the parent engine's trust handshake; a hook is the operator's own
-    // command and keeps its environment (2026-12-10 review: the drop was global).
     const res = await d.exec(cmd ?? d.agentCmd, argv, {
       ...(sandbox ? { cwd: sandbox } : {}),
       ...(hook ? {} : { reviewer: true }),
@@ -65,10 +61,10 @@ export async function review(
     if (res.code !== 0 || scan.kind !== "verdict") {
       const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.noverdict.txt`;
       const diagnostic = join(d.store.root, "receipts", name);
-      writeFileSync(diagnostic, res.stdout.split(/\r?\n/).slice(-200).join("\n"), { flag: "wx", mode: 0o600 });
+      writeFileSync(diagnostic, diagnosticRecord(res.code, res.stdout, res.stderr), { flag: "wx", mode: 0o600 });
       const reason =
         res.code !== 0
-          ? `reviewer exited ${res.code}${res.stderr.trim() ? `: ${res.stderr.trim()}` : ""}`
+          ? `reviewer exited ${res.code}`
           : scan.kind === "ambiguous"
             ? `reviewer printed conflicting verdicts (${scan.values.join(" and ")})`
             : "reviewer printed no VERDICT line";
@@ -97,9 +93,33 @@ export async function review(
   }
 }
 
+/** Marks every stream line, so output quoting the header stays content. */
+function mark(stream: string, marker: string): string {
+  if (stream === "") return `${marker} <empty>\n`;
+  return stream
+    .split(/\r?\n/)
+    .map((l) => `${marker} ${l}\n`)
+    .join("");
+}
+
+function keep(lines: string[], head: number, tail: number): string {
+  if (lines.length <= head + tail) return lines.join("\n");
+  return `${lines.slice(0, head).join("\n")}\n... elided ...\n${lines.slice(-tail).join("\n")}`;
+}
+
+/** The noverdict record: exit code, stdout, stderr, every line marked. */
+export function diagnosticRecord(code: number, stdout: string, stderr: string): string {
+  const out = stdout.split(/\r?\n/);
+  const err = stderr.split(/\r?\n/);
+  const record = [`dori review failure: exit ${code}; stdout and stderr follow, every line marked`];
+  record.push(`--- stdout (${out.length} lines, ${stdout.length} chars) ---`, mark(keep(out, 0, 200), "stdout| "));
+  record.push(`--- stderr (${err.length} lines, ${stderr.length} chars) ---`, mark(keep(err, 200, 200), "stderr| "));
+  return record.join("\n");
+}
+
 type Check = { name: string; bucket: string };
 
-/** Merge only when the exact current head has a CLEAR review receipt and every check passed. An empty check list is never green. */
+/** Merge only on a CLEAR receipt at the exact head and every check passed; empty checks are never green. */
 export async function mergeGate(d: Deps, prId: string, opts: { dryRun?: boolean } = {}): Promise<string> {
   const pr = parsePr(prId);
   const sha = await headSha(d, pr);

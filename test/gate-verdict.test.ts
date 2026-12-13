@@ -115,7 +115,15 @@ describe("review verdict parsing", () => {
       (n) => n.endsWith(".noverdict.txt") && n.startsWith("o__r_52@"),
     );
     expect(files).toHaveLength(1);
-    expect(readFileSync(join(d.store.root, "receipts", files[0]!), "utf8")).toBe("**VERDICT: CLEAR**");
+    expect(readFileSync(join(d.store.root, "receipts", files[0]!), "utf8").split("\n")).toEqual([
+      "dori review failure: exit 9; stdout and stderr follow, every line marked",
+      "--- stdout (1 lines, 18 chars) ---",
+      "stdout|  **VERDICT: CLEAR**",
+      "",
+      "--- stderr (1 lines, 0 chars) ---",
+      "stderr|  <empty>",
+      "",
+    ]);
   });
 
   test("the shipped review prompt's template never parses as a verdict", async () => {
@@ -148,7 +156,11 @@ describe("review verdict parsing", () => {
     expect(failure.message).toContain("no VERDICT");
     expect(failure.message).toContain(diagnostic);
     expect(statSync(diagnostic).mode & 0o777).toBe(0o600);
-    expect(readFileSync(diagnostic, "utf8").split("\n")).toEqual(lines.slice(5));
+    const record = readFileSync(diagnostic, "utf8").split("\n");
+    expect(record[1]).toBe("--- stdout (205 lines, 1736 chars) ---");
+    // stdout keeps its last 200 lines; the middle is named as elided rather than silently dropped.
+    expect(record.slice(4, -4).at(-1)).toBe("stdout|  line-205");
+    expect(record.slice(-3)).toEqual(["--- stderr (1 lines, 0 chars) ---", "stderr|  <empty>", ""]);
     expect(d.store.receipt("o/r#8", head)).toBeUndefined();
   });
 
@@ -168,7 +180,16 @@ describe("review verdict parsing", () => {
     const diagnostic = join(d.store.root, "receipts", name);
     expect(failure.message).toContain("reviewer exited 9");
     expect(failure.message).toContain(diagnostic);
-    expect(readFileSync(diagnostic, "utf8")).toBe("partial reviewer output");
+    expect(statSync(diagnostic).size).toBeGreaterThan(0);
+    expect(readFileSync(diagnostic, "utf8").split("\n")).toEqual([
+      "dori review failure: exit 9; stdout and stderr follow, every line marked",
+      "--- stdout (1 lines, 23 chars) ---",
+      "stdout|  partial reviewer output",
+      "",
+      "--- stderr (1 lines, 0 chars) ---",
+      "stderr|  <empty>",
+      "",
+    ]);
     expect(statSync(diagnostic).mode & 0o777).toBe(0o600);
     expect(d.store.receipt("o/r#9", head)).toBeUndefined();
   });
