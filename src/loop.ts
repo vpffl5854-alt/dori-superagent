@@ -73,7 +73,10 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
   }
 }
 
-const isOpenLane = (status: string): boolean => status !== "done" && status !== "lost";
+// A lane file can carry `dropped` or `blocked` even though LaneStatus does not name them: a dropped lane
+// finished without READY and a blocked one rests on a person, so neither works or holds a slot.
+export const isOpenLane = (status: string): boolean =>
+  status !== "done" && status !== "lost" && status !== "dropped" && status !== "blocked";
 
 async function pull(
   d: Deps,
