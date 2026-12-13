@@ -5,6 +5,7 @@ import { prompt, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { loadHooks, substitute } from "./hooks.ts";
 import { REVIEWER_TOOLS, reviewSandbox } from "./review-sandbox.ts";
+import { diagnosticRecord } from "./review-diagnostic.ts";
 import { scanVerdicts } from "./verdict.ts";
 import type { MergeOutcome } from "./telemetry.ts";
 
@@ -65,7 +66,7 @@ export async function review(
     if (res.code !== 0 || scan.kind !== "verdict") {
       const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.noverdict.txt`;
       const diagnostic = join(d.store.root, "receipts", name);
-      writeFileSync(diagnostic, res.stdout.split(/\r?\n/).slice(-200).join("\n"), { flag: "wx", mode: 0o600 });
+      writeFileSync(diagnostic, diagnosticRecord(res.code, res.stdout, res.stderr), { flag: "wx", mode: 0o600 });
       const reason =
         res.code !== 0
           ? `reviewer exited ${res.code}${res.stderr.trim() ? `: ${res.stderr.trim()}` : ""}`

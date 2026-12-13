@@ -70,13 +70,31 @@ describe("review + merge gate", () => {
     // The failed run's diagnostic is kept beside the receipt it invalidated.
     const diagnostics = readdirSync(join(d.store.root, "receipts")).filter((n) => n.endsWith(".noverdict.txt"));
     expect(diagnostics).toHaveLength(1);
+    // The diagnostic opens with a header line (exit, sizes) and marks every stream line, so stdout cannot pass for it.
     expect(readFileSync(join(d.store.root, "receipts", diagnostics[0]!), "utf8")).toBe(
-      "reviewer output without a verdict",
+      [
+        "dori review failure: exit 0; stdout and stderr follow, every line marked",
+        "--- stdout (1 lines, 33 chars) ---",
+        "stdout|  reviewer output without a verdict",
+        "",
+        "--- stderr (1 lines, 0 chars) ---",
+        "stderr|  <empty>",
+        "",
+      ].join("\n"),
     );
 
     // A reviewer that exits non-zero cannot leave its own verdict, or an earlier one, behind.
     w.reviewer = () => ({ code: 3, stdout: "no findings\nVERDICT: CLEAR", stderr: "model overloaded" });
     await expect(review(d, "o/r#70")).rejects.toThrow("reviewer exited 3");
+    // The exit reason reaches the file too: the throw alone would die with its terminal.
+    const exitFiles = readdirSync(join(d.store.root, "receipts")).filter((n) => n.endsWith(".noverdict.txt"));
+    const exitText = readFileSync(
+      join(d.store.root, "receipts", exitFiles.filter((n) => n !== diagnostics[0]).at(-1)!),
+      "utf8",
+    );
+    expect(exitText).toContain("dori review failure: exit 3;");
+    expect(exitText.split("\n")).toContain("stderr|  model overloaded");
+    expect(exitText.split("\n")).toContain("stdout|  no findings");
     expect(d.store.receipt("o/r#70", head)).toBeUndefined();
     await expect(mergeGate(d, "o/r#70")).rejects.toThrow("no review receipt");
 

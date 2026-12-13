@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -38,6 +38,7 @@ clear) printf 'no findings\\nVERDICT: CLEAR\\n' ;;
 block) printf 'finding\\nVERDICT: BLOCK\\n' ;;
 fail) printf 'partial output\\n'; exit 9 ;;
 failclear) printf 'no findings\\nVERDICT: CLEAR\\n'; exit 9 ;;
+loudfail) printf 'partial output\\n'; printf 'Error: reviewer profile hit its daily limit\\n' >&2; exit 9 ;;
 noverdict) printf 'partial output\\n' ;;
 esac
 `,
@@ -93,6 +94,19 @@ esac
   expect(receipts().filter((n) => n.endsWith(".json"))).toEqual([]);
   expect(receipts().filter((n) => n.endsWith(".noverdict.txt"))).toHaveLength(2);
   await refused(`no review receipt at head ${head.slice(0, 12)}`);
+
+  // A reviewer that dies with only stderr used to leave a 0-byte diagnostic; the cause must survive in the file.
+  setMode("loudfail");
+  const before = receipts();
+  const loud = await run("review", "o/r#123");
+  expect(loud.code).toBe(1);
+  expect(loud.err).toContain("reviewer exited 9");
+  const loudFiles = receipts().filter((n) => n.endsWith(".noverdict.txt"));
+  expect(loudFiles).toHaveLength(3);
+  const loudText = readFileSync(join(home, "receipts", loudFiles.filter((n) => !before.includes(n)).at(0)!), "utf8");
+  expect(loudText.split("\n")[0]).toStartWith("dori review failure: exit 9;");
+  expect(loudText).toContain("stderr|  Error: reviewer profile hit its daily limit");
+  expect(loudText).toContain("stdout|  partial output");
 
   setMode("clear");
   expect((await run("review", "o/r#123")).code).toBe(0);
