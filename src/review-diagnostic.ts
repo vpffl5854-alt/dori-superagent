@@ -1,16 +1,21 @@
-/** Every stream line carries a marker, so output quoting this header stays content. */
-function mark(stream: string, marker: string): string {
-  if (stream === "") return `${marker} <empty>\n`;
-  return stream
-    .split(/\r?\n/)
-    .map((l) => `${marker} ${l}\n`)
-    .join("");
+function splitLines(stream: string): string[] {
+  if (stream === "") return [];
+  return stream.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
 }
 
-/** The bounded slice a stream keeps: stdout its tail; stderr both ends, since a stack trace overflows the middle. */
-function keep(lines: string[], head: number, tail: number): string {
-  if (lines.length <= head + tail) return lines.join("\n");
-  return `${lines.slice(0, head).join("\n")}\n... elided ...\n${lines.slice(-tail).join("\n")}`;
+function block(name: string, stream: string, head: number, tail: number): string[] {
+  const lines = splitLines(stream);
+  const out = [`--- ${name} (${lines.length} lines, ${stream.length} chars) ---`];
+  if (lines.length === 0) return [...out, `${name}| <empty>`];
+  const kept = head + tail;
+  if (lines.length <= kept) return [...out, ...lines.map((l) => `${name}| ${l}`)];
+  const clipped = [...lines.slice(0, head), ...lines.slice(-tail)];
+  return [
+    ...out,
+    ...clipped.slice(0, head).map((l) => `${name}| ${l}`),
+    `[... ${lines.length - kept} lines elided ...]`,
+    ...clipped.slice(head).map((l) => `${name}| ${l}`),
+  ];
 }
 
 /**
@@ -18,10 +23,8 @@ function keep(lines: string[], head: number, tail: number): string {
  * first and last 200 lines, because a stack trace overflows the middle while the cause sits at the top.
  */
 export function diagnosticRecord(code: number, stdout: string, stderr: string): string {
-  const out = stdout.split(/\r?\n/);
-  const err = stderr.split(/\r?\n/);
   const record = [`dori review failure: exit ${code}; stdout and stderr follow, every line marked`];
-  record.push(`--- stdout (${out.length} lines, ${stdout.length} chars) ---`, mark(keep(out, 0, 200), "stdout| "));
-  record.push(`--- stderr (${err.length} lines, ${stderr.length} chars) ---`, mark(keep(err, 200, 200), "stderr| "));
+  record.push(...block("stdout", stdout, 0, 200));
+  record.push(...block("stderr", stderr, 200, 200));
   return record.join("\n");
 }

@@ -105,8 +105,8 @@ esac
   expect(loudFiles).toHaveLength(3);
   const loudText = readFileSync(join(home, "receipts", loudFiles.filter((n) => !before.includes(n)).at(0)!), "utf8");
   expect(loudText.split("\n")[0]).toStartWith("dori review failure: exit 9;");
-  expect(loudText).toContain("stderr|  Error: reviewer profile hit its daily limit");
-  expect(loudText).toContain("stdout|  partial output");
+  expect(loudText).toContain("stderr| Error: reviewer profile hit its daily limit");
+  expect(loudText).toContain("stdout| partial output");
 
   setMode("clear");
   expect((await run("review", "o/r#123")).code).toBe(0);

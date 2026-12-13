@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { review } from "../src/gate.ts";
+import { diagnosticRecord } from "../src/review-diagnostic.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
 
@@ -118,11 +119,9 @@ describe("review verdict parsing", () => {
     expect(readFileSync(join(d.store.root, "receipts", files[0]!), "utf8").split("\n")).toEqual([
       "dori review failure: exit 9; stdout and stderr follow, every line marked",
       "--- stdout (1 lines, 18 chars) ---",
-      "stdout|  **VERDICT: CLEAR**",
-      "",
-      "--- stderr (1 lines, 0 chars) ---",
-      "stderr|  <empty>",
-      "",
+      "stdout| **VERDICT: CLEAR**",
+      "--- stderr (0 lines, 0 chars) ---",
+      "stderr| <empty>",
     ]);
   });
 
@@ -159,8 +158,13 @@ describe("review verdict parsing", () => {
     const record = readFileSync(diagnostic, "utf8").split("\n");
     expect(record[1]).toBe("--- stdout (205 lines, 1736 chars) ---");
     // stdout keeps its last 200 lines; the middle is named as elided rather than silently dropped.
-    expect(record.slice(4, -4).at(-1)).toBe("stdout|  line-205");
-    expect(record.slice(-3)).toEqual(["--- stderr (1 lines, 0 chars) ---", "stderr|  <empty>", ""]);
+    expect(record[2]).toBe("[... 5 lines elided ...]");
+    expect(record[3]).toBe("stdout| line-6");
+    expect(record[4]).toBe("stdout| line-7");
+    expect(record.slice(2, -3)).not.toContain("stdout| ");
+    expect(record.slice(-2)).toEqual(["--- stderr (0 lines, 0 chars) ---", "stderr| <empty>"]);
+    expect(record.filter((l) => l === "stdout| line-205")).toHaveLength(1);
+    expect(record.filter((l) => l === "")).toEqual([]);
     expect(d.store.receipt("o/r#8", head)).toBeUndefined();
   });
 
@@ -184,13 +188,45 @@ describe("review verdict parsing", () => {
     expect(readFileSync(diagnostic, "utf8").split("\n")).toEqual([
       "dori review failure: exit 9; stdout and stderr follow, every line marked",
       "--- stdout (1 lines, 23 chars) ---",
-      "stdout|  partial reviewer output",
-      "",
-      "--- stderr (1 lines, 0 chars) ---",
-      "stderr|  <empty>",
-      "",
+      "stdout| partial reviewer output",
+      "--- stderr (0 lines, 0 chars) ---",
+      "stderr| <empty>",
     ]);
     expect(statSync(diagnostic).mode & 0o777).toBe(0o600);
     expect(d.store.receipt("o/r#9", head)).toBeUndefined();
+  });
+
+  test("stderr over 400 lines keeps its first and last 200 around a bare, single-spaced elision notice", () => {
+    const stderr = Array.from({ length: 500 }, (_, i) => `stack-${i + 1}`).join("\n");
+    const record = diagnosticRecord(1, "out", stderr).split("\n");
+    const start = record.indexOf(`--- stderr (500 lines, ${stderr.length} chars) ---`);
+    expect(start).toBeGreaterThan(-1);
+    expect(record.slice(start + 1, start + 4)).toEqual(["stderr| stack-1", "stderr| stack-2", "stderr| stack-3"]);
+    expect(record[start + 200]).toBe("stderr| stack-200");
+    expect(record[start + 201]).toBe("[... 100 lines elided ...]");
+    expect(record[start + 202]).toBe("stderr| stack-301");
+    expect(record.at(-1)).toBe("stderr| stack-500");
+    expect(record.filter((l) => l === "stderr| stack-250")).toEqual([]);
+    expect(record.filter((l) => l.startsWith("[..."))).toEqual(["[... 100 lines elided ...]"]);
+  });
+
+  test("headers count the real lines: an empty stream is 0 lines and a trailing newline closes the last one", () => {
+    expect(diagnosticRecord(2, "", "").split("\n")).toEqual([
+      "dori review failure: exit 2; stdout and stderr follow, every line marked",
+      "--- stdout (0 lines, 0 chars) ---",
+      "stdout| <empty>",
+      "--- stderr (0 lines, 0 chars) ---",
+      "stderr| <empty>",
+    ]);
+    expect(diagnosticRecord(0, "a\nb\nc\n", "x\ry\r\n").split("\n")).toEqual([
+      "dori review failure: exit 0; stdout and stderr follow, every line marked",
+      "--- stdout (3 lines, 6 chars) ---",
+      "stdout| a",
+      "stdout| b",
+      "stdout| c",
+      "--- stderr (2 lines, 5 chars) ---",
+      "stderr| x",
+      "stderr| y",
+    ]);
   });
 });

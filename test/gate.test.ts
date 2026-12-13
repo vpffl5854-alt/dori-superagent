@@ -75,11 +75,9 @@ describe("review + merge gate", () => {
       [
         "dori review failure: exit 0; stdout and stderr follow, every line marked",
         "--- stdout (1 lines, 33 chars) ---",
-        "stdout|  reviewer output without a verdict",
-        "",
-        "--- stderr (1 lines, 0 chars) ---",
-        "stderr|  <empty>",
-        "",
+        "stdout| reviewer output without a verdict",
+        "--- stderr (0 lines, 0 chars) ---",
+        "stderr| <empty>",
       ].join("\n"),
     );
 
@@ -93,8 +91,8 @@ describe("review + merge gate", () => {
       "utf8",
     );
     expect(exitText).toContain("dori review failure: exit 3;");
-    expect(exitText.split("\n")).toContain("stderr|  model overloaded");
-    expect(exitText.split("\n")).toContain("stdout|  no findings");
+    expect(exitText.split("\n")).toContain("stderr| model overloaded");
+    expect(exitText.split("\n")).toContain("stdout| no findings");
     expect(d.store.receipt("o/r#70", head)).toBeUndefined();
     await expect(mergeGate(d, "o/r#70")).rejects.toThrow("no review receipt");
 
