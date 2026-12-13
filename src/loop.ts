@@ -50,7 +50,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           item.status = "open";
           item.decision = `lane dropped; reopen it, fix the brief, or drop the item?`;
           run.findings.push(`${item.id} 는 레인이 dropped 라 멈췄다 (running 아님)`);
-          log(d, item, "ask", "lane dropped");
+          log(d, item, "drop", "lane dropped");
         } else if (lane?.status === ("blocked" as LaneStatus)) {
           run.findings.push(`${item.id} 는 running 인데 레인이 blocked 다 (사람 결정 대기)`);
           run.named.push(item.id);
@@ -60,7 +60,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
           const m = lane.final?.evidence.map((e) => PR_RE.exec(e)).find(Boolean);
           if (m && (await ghState(d, "pr", m[1]!, m[2]!)) === "MERGED") {
             item.status = "done";
-            log(d, item, "done", `PR merged: dori done ${item.id}`);
+            log(d, item, "done", "PR merged");
             run.synced.push(`${item.id} done (PR merged)`);
             run.findings.push(`${item.id} READY and its PR merged: dori done ${item.id}`);
           }
@@ -236,6 +236,7 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
  * between checks instead of spinning.
  */
 export function msUntilNext(d: Deps, interval: number): number {
-  const due = (d.store.lastRun()?.at ?? d.now()) + interval - d.now();
+  const last = d.store.lastRun();
+  const due = last ? last.at + interval - d.now() : 0;
   return due > 0 ? Math.max(1000, due) : interval;
 }

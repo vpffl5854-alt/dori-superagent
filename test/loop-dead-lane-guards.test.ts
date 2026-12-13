@@ -55,6 +55,32 @@ describe("the hourly loop's lock", () => {
 });
 
 describe("a finished, stuck or unreadable lane", () => {
+  test("a dropped lane whose session cannot be read is not overwritten", async () => {
+    const { w, d, brief } = setup();
+    const lane = await startLane(d, "paused", brief, { group: "w1" });
+    w.addPane(lane.paneId, "unknown");
+    w.forgetPane(lane.paneId);
+    w.addPane(lane.paneId, "unknown");
+    d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
+
+    await expect(startLane(d, "paused", brief, { group: "w1" })).rejects.toThrow(/is unreadable/);
+    expect(d.store.lane("paused")!.sessionRef.id).toBe(lane.sessionRef.id);
+    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
+  });
+
+  test("a dropped lane whose probe throws is not overwritten", async () => {
+    const { w, d, brief } = setup();
+    const lane = await startLane(d, "paused", brief, { group: "w1" });
+    w.forgetPane(lane.paneId);
+    d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
+    const real = d.runtimes.for(lane.sessionRef);
+    d.runtimes.for = () =>
+      Object.assign(Object.create(real) as typeof real, { probe: () => Promise.reject(new Error("herdr down")) });
+
+    await expect(startLane(d, "paused", brief, { group: "w1" })).rejects.toThrow(/is unreadable/);
+    expect(d.store.lane("paused")!.status as string).toBe("dropped");
+  });
+
   test("a session the probe cannot read (unknown) is left alone, and the overwrite goes ahead", async () => {
     const { w, d, brief } = setup();
     const lane = await startLane(d, "done", brief, { group: "w1" });
@@ -85,7 +111,7 @@ describe("a finished, stuck or unreadable lane", () => {
     w.addPane(lane.paneId, "working");
     d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
 
-    await expect(startLane(d, "busy", brief, { group: "w1" })).rejects.toThrow(/its session .* is still working/);
+    await expect(startLane(d, "busy", brief, { group: "w1" })).rejects.toThrow(/its session .* is working/);
     expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(false);
   });
 });

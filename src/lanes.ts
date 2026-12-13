@@ -57,18 +57,26 @@ export async function startLane(
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
   // Past every refusal: the record overwritten may still have a session, and closing it must not be a refused start's
-  // side effect. A session that is working or stuck keeps the overwrite refused, as `done()` refuses one. A probe that
-  // throws says nothing about the session, so it is left alone and the start goes on.
+  // side effect. A dropped lane still takes report/ready, so a session anyone might still speak through keeps the
+  // overwrite refused; a done or lost lane reports nowhere, and a session it cannot name is left alone.
   if (closed) {
     const old = d.runtimes.for(closed.sessionRef);
-    const { status } = await old.probe(closed.sessionRef).catch(() => ({ status: "gone" as const }));
-    if (status === "working" || status === "blocked")
+    const probed = await old.probe(closed.sessionRef).then(
+      (r) => r.status as string,
+      () => "unknown",
+    );
+    const unknown = probed === "unknown";
+    if (probed === "working" || probed === "blocked" || (unknown && closed.status === ("dropped" as LaneStatus)))
       throw new Refusal(
-        `lane ${key} was ${closed.status} but its session ${refText(closed.sessionRef)} is still ${status}`,
+        `lane ${key} was ${closed.status} but its session ${refText(closed.sessionRef)} is ${unknown ? "unreadable" : probed}`,
       );
-    // Only a session known to be dead or idle is closed: `unknown` says nothing about it, so it is left alone.
-    const closable = ["idle", "done", "error", "shell", "gone"];
-    if (closable.includes(status) && status !== "gone") await old.close(closed.sessionRef).catch(() => undefined);
+    // Only a session known to be dead or idle is closed; anything else is left alone and the start goes on.
+    if (["idle", "done", "error", "shell"].includes(probed))
+      await old.close(closed.sessionRef).catch((e: Error) => {
+        process.stderr.write(
+          `dori: could not close ${refText(closed.sessionRef)} before reopening ${key}: ${e.message}\n`,
+        );
+      });
   }
   const briefPath = d.store.briefPath(key);
   const footer = prompt("lane-footer.md", { key, ...promptVars(d) });
