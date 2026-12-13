@@ -74,6 +74,18 @@ test("the login form gone counts as logged in, and the web step goes on with the
   expect(r.end).toBeUndefined();
 });
 
+test("an unreadable tab is not taken for a finished login", async () => {
+  const said: string[] = [];
+  const r = await loginByOwner(config(), async () => ({ ok: false, error: "bridge down" }), "https://x", "", 7, {
+    say: async (text) => void said.push(text),
+    waitMs: 3,
+    tickMs: 1,
+    sleep: async () => undefined,
+  });
+  expect(r.ok).toBe(false);
+  expect(said.some((t) => t.includes("로그인됐어요"))).toBe(false);
+});
+
 const ctx = (login: WebCtx["login"], waitLogin?: WebCtx["waitLogin"]): WebCtx => ({
   browser: async () => ({ ok: true }),
   tab: 7,
@@ -86,7 +98,10 @@ const ctx = (login: WebCtx["login"], waitLogin?: WebCtx["waitLogin"]): WebCtx =>
 
 test("the web login step hands an unpicked login to the owner, and a picked one goes straight on", async () => {
   const asked: unknown[][] = [];
-  const wait: WebCtx["waitLogin"] = async (...a) => (asked.push(a), { ok: true, result: "지브가 로그인했어요" });
+  const wait: WebCtx["waitLogin"] = async (...a) => {
+    asked.push(a);
+    return { ok: true, result: "지브가 로그인했어요" };
+  };
   const unpicked = await doWeb(
     { do: "web", op: "login" } as never,
     ctx(async () => ({ ok: true, result: "목록을 열어 뒀어요" }), wait),
@@ -104,6 +119,14 @@ test("the web login step hands an unpicked login to the owner, and a picked one 
     ctx(async () => ({ ok: true, result: "목록" })),
   );
   expect(unwired.end?.text).toBe("목록");
+  let halted = false;
+  const login: WebCtx["login"] = async () => {
+    halted = true;
+    return { ok: false, result: "미뤘어요" };
+  };
+  const stopped = await doWeb({ do: "web", op: "login" } as never, { ...ctx(login, wait), stopped: () => halted });
+  expect(stopped).toEqual({ ok: false, result: "미뤘어요" });
+  expect(asked).toHaveLength(1);
 });
 
 test("only a tab Safari already shows is photographed, from its own window", async () => {

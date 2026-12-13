@@ -118,7 +118,8 @@ export const loginByOwner = async (
   tabId: number,
   o: Parameters<typeof waitOwner>[4] = {},
 ): Promise<WebResult> => {
-  const still = async (): Promise<boolean> => (await readPage(b, tabId))?.login === true;
+  // Only a page read back without its login form counts as logged in: an unreadable tab is not proof (리뷰 #97).
+  const still = async (): Promise<boolean> => (await readPage(b, tabId))?.login !== false;
   return (await waitOwner(config, "login", url, still, { why, ...o }))
     ? { ok: true, result: "지브가 로그인했어요. 페이지를 다시 보고 이어서 하세요" }
     : { ok: false, result: "", end: { text: `로그인을 못 해서 멈췄어요: ${why}`, held: false } };
