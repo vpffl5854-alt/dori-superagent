@@ -112,7 +112,7 @@ export type LoopRun = {
   };
   synced: string[];
   findings: string[];
-  /** Items kept running behind a dead lane (blocked, or a dropped lane's question), named so the running total does not hide them. */
+  /** Items kept running behind a blocked lane, named so the running total does not hide them. */
   named: string[];
   started: string[];
   held: string[];

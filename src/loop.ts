@@ -174,7 +174,7 @@ function ask(d: Deps, run: LoopRun): void {
 export function summary(run: LoopRun): string {
   const s = run.status!,
     kept = (run.named ?? []).length ? ` (kept running: ${run.named.join(", ")})` : "";
-  if (run.skipped) return `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] ${run.skipped}`;
+  if (run.skipped) return `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] skipped: ${run.skipped}`;
   const lines = [
     `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${s.adhoc.length ? ` (not from backlog: ${s.adhoc.join(", ")})` : ""}${kept}` +
       ` | items open ${s.items.open} (decide ${s.items.decide}) approved ${s.items.approved} running ${s.items.running}` +
@@ -188,7 +188,6 @@ export function summary(run: LoopRun): string {
 export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
   const interval = opts.interval ?? HOUR,
     stopped = d.store.stop(),
-    last = d.store.lastRun(),
     maxLanes = opts.maxLanes ?? 3,
     maxStarts = opts.maxStarts ?? 2;
   const run: LoopRun = { at: d.now(), synced: [], findings: [], started: [], held: [], asked: [], named: [] };
@@ -197,6 +196,7 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
   const lock = acquire(d);
   if ("holder" in lock) return skip(lock.holder);
   try {
+    const last = d.store.lastRun();
     if (last && !opts.force && d.now() - last.at < interval)
       return skip(`ran ${Math.floor((d.now() - last.at) / 60_000)}m ago`);
     await sync(d, run);

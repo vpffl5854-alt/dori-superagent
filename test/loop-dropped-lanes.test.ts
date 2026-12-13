@@ -160,20 +160,9 @@ describe("a blocked lane", () => {
     expect(summary(run)).toContain("(kept running: item-a)");
     expect(w.panes.size).toBeGreaterThan(0);
   });
+});
 
-  test("an error session is written over: it is closed, then a fresh lane opens", async () => {
-    const { w, d, brief } = setup();
-    const lane = await startLane(d, "done", brief, { group: "w1" });
-    w.addPane(lane.paneId, "error");
-    w.forgetPane(lane.paneId);
-    w.addPane(lane.paneId, "error");
-    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
-
-    const fresh = await startLane(d, "done", brief, { group: "w1" });
-    expect(fresh.status).toBe("working");
-    expect(w.calls.some((c) => c.argv.join(" ") === `pane close ${lane.paneId}`)).toBe(true);
-  });
-
+describe("the hourly loop's lock", () => {
   test("a stopped tick takes no lock, so the next tick still runs", async () => {
     const { d, add, tick } = setup();
     add("item-a");
@@ -183,7 +172,21 @@ describe("a blocked lane", () => {
     const run = await tick({ maxLanes: 3, force: true });
     expect(run.started).toEqual(["item-a (p5)"]);
   });
+});
 
+describe("a finished, stuck or unreadable lane", () => {
+  test("a session the probe cannot read (unknown) is left alone, and the overwrite goes ahead", async () => {
+    const { w, d, brief } = setup();
+    const lane = await startLane(d, "done", brief, { group: "w1" });
+    w.addPane(lane.paneId, "unknown");
+    w.forgetPane(lane.paneId);
+    w.addPane(lane.paneId, "unknown");
+    d.store.saveLane({ ...lane, status: "done" } as unknown as Lane);
+
+    const fresh = await startLane(d, "done", brief, { group: "w1" });
+    expect(fresh.status).toBe("working");
+    expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
+  });
   test("is not written over: startLane refuses it and says a person is waiting", async () => {
     const { d, brief } = setup();
     const lane = await startLane(d, "paused", brief, { group: "w1" });

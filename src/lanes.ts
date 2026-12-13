@@ -66,7 +66,9 @@ export async function startLane(
       throw new Refusal(
         `lane ${key} was ${closed.status} but its session ${refText(closed.sessionRef)} is still ${status}`,
       );
-    if (status !== "gone") await old.close(closed.sessionRef).catch(() => undefined);
+    // Only a session known to be dead or idle is closed: `unknown` says nothing about it, so it is left alone.
+    const closable = ["idle", "done", "error", "shell", "gone"];
+    if (closable.includes(status) && status !== "gone") await old.close(closed.sessionRef).catch(() => undefined);
   }
   const briefPath = d.store.briefPath(key);
   const footer = prompt("lane-footer.md", { key, ...promptVars(d) });
