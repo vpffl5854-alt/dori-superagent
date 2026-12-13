@@ -43,7 +43,7 @@ const WAIT_TEXT: Record<
     ask: (url, why) =>
       `🔑 맥손이 로그인에서 막혔어요: ${url}${why ? `\n${why}` : ""}\n사파리 그 탭에서 로그인하고 [했어]를 눌러 주세요(10분 기다려요).`,
     button: "했어",
-    done: "로그인됐어요. 맥손이 이어서 할게요",
+    done: "로그인 칸이 사라졌어요. 맥손이 이어서 할게요",
     timeout: "로그인을 10분 동안 기다렸는데 안 돼서 맥손이 멈췄어요",
   },
 };
@@ -80,7 +80,11 @@ export const waitOwner = async (
   const t = WAIT_TEXT[kind];
   const id = newId();
   const photo = await o.photo?.().catch(() => undefined);
-  if (photo) await (o.shot ?? shotDorichat(config))(photo, "맥손이 보고 있는 화면");
+  // The photo is a help, not the ask: a failed send must not keep [했어]/[풀었어] from going out (리뷰 #97).
+  if (photo)
+    await (o.shot ?? shotDorichat(config))(photo, "맥손이 보고 있는 화면").catch((e: unknown) =>
+      console.error(`MAC_OWNER_PHOTO_FAILED ${e instanceof Error ? e.message : String(e)}`),
+    );
   await say(t.ask(url, o.why ?? ""), {
     inline_keyboard: [[{ text: t.button, callback_data: macCallback("solved", id) }]],
   });

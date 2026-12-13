@@ -46,6 +46,20 @@ test("a login 맥손 could not finish: the tab's photo, then 했어, and a press
   expect(order.at(-1)).toContain("이어서");
 });
 
+test("a photo that fails to send still lets the ask go out", async () => {
+  const said: string[] = [];
+  await waitOwner(config(), "captcha", "https://a.b", async () => false, {
+    photo: async () => new Uint8Array([1]),
+    shot: async () => {
+      throw new Error("413");
+    },
+    say: async (text) => void said.push(text),
+    tickMs: 1,
+    sleep: async () => undefined,
+  });
+  expect(said[0]).toContain("캡챠");
+});
+
 test("a login nobody finishes gives up in time; with no photo only the ask goes out", async () => {
   const said: string[] = [];
   const shots: string[] = [];
@@ -84,7 +98,7 @@ test("an unreadable tab is not taken for a finished login", async () => {
     sleep: async () => undefined,
   });
   expect(r.ok).toBe(false);
-  expect(said.some((t) => t.includes("로그인됐어요"))).toBe(false);
+  expect(said.some((t) => t.includes("사라졌어요"))).toBe(false);
 });
 
 const ctx = (login: WebCtx["login"], waitLogin?: WebCtx["waitLogin"]): WebCtx => ({
