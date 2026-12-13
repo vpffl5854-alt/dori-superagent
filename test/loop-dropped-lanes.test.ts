@@ -91,14 +91,21 @@ describe("a dropped lane", () => {
     expect(s.d.store.item("item-a")!.decision).toBe(ASK);
   });
 
-  test("a question whose item has an answer waiting is not asked again", async () => {
-    const { d, add, tick } = setup();
-    add("item-a", { decision: "which scope?" });
-    const first = await tick({ maxLanes: 0 });
-    expect(first.asked).toHaveLength(1);
-    const second = await tick({ maxLanes: 0, force: true });
-    expect(second.asked).toEqual([]);
-    expect(d.store.item("item-a")!.decision).toBe("which scope?");
+  test("a closed source issue drops the item and takes its pending question away", async () => {
+    const closed = JSON.stringify({ state: "CLOSED" });
+    const s = setup({
+      exec: (inner) => async (cmd, argv) => (cmd === "gh" ? { code: 0, stdout: closed, stderr: "" } : inner(cmd, argv)),
+    });
+    s.add("item-a", { decision: "which scope?", source: "acme/app#4" });
+    s.d.store.saveItem({ ...s.d.store.item("item-a")!, askedAt: s.d.now(), remindedAt: s.d.now() });
+
+    const run = await s.tick({ maxLanes: 0 });
+
+    expect(s.d.store.item("item-a")!.status).toBe("dropped");
+    expect(s.d.store.item("item-a")!.decision).toBeUndefined();
+    expect(s.d.store.item("item-a")!.askedAt).toBeUndefined();
+    expect(s.d.store.item("item-a")!.remindedAt).toBeUndefined();
+    expect(run.asked).toEqual([]);
   });
 
   test("still takes a report and a READY", async () => {

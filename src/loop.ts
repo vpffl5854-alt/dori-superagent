@@ -24,7 +24,6 @@ export async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: st
   return String((JSON.parse(r.stdout) as { state?: string }).state);
 }
 
-// A yes holds after a dead lane (back to the front of the line); an unstarted item asks after MAX_ATTEMPTS.
 function reopen(d: Deps, item: Item, run: LoopRun, why: string, wasApproved: boolean): void {
   item.status = wasApproved ? "approved" : "open";
   item.attempts += 1;
@@ -78,6 +77,9 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
         const [repo, n] = item.source.split("#");
         if ((await ghState(d, "issue", repo!, n!)) === "CLOSED") {
           item.status = "dropped";
+          delete item.decision;
+          delete item.askedAt;
+          delete item.remindedAt;
           log(d, item, "drop", "source issue closed");
           run.synced.push(`${item.id} dropped (${item.source} closed)`);
         }
@@ -122,14 +124,11 @@ async function pull(
         a.createdAt - b.createdAt ||
         a.id.localeCompare(b.id),
     );
-  const limit = maxLoad ?? host.cores,
-    over = host.load1 > limit || host.memFreePct < MEM_FREE_MIN_PCT,
-    busy = `load ${host.load1.toFixed(1)} (limit ${limit}), mem free ${host.memFreePct}%`;
-  if (candidates.length > 0 && over) {
+  const busy = `load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`;
+  if (candidates.length > 0 && (host.load1 > (maxLoad ?? host.cores) || host.memFreePct < MEM_FREE_MIN_PCT)) {
     run.held.push(`host busy: ${busy}`);
     starts = 0;
   }
-  // A failed start counts toward MAX_ATTEMPTS and becomes a question, so it never blocks the items behind it.
   let tried = 0;
   for (; tried < Math.min(starts, candidates.length); tried++) {
     const item = candidates[tried]!;
