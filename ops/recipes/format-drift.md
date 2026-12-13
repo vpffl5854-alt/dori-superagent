@@ -15,10 +15,26 @@
    - 공백 2칸·탭 파일이 모두 `check` 실패 → 앞의 `fixer-brief-live-path` 레인은 그 상태로 커밋 직전까지 갔다.
 6. `formatOnMutation` 은 `~/.omo/omo.jsonc` 에 없어 기본 `{mode:"best-effort", maxFileBytes:1048576, timeoutMs:3000}` 로 돈다. 스키마가 `strict` 라 환경변수로 cwd 나 config 를 바꿀 수 없다.
 
-## 아직 못 닫은 한 다리 (정직하게)
-- 레인 세션 cwd 가 워크트리(`/Users/jib/.dori-superagent/worktrees/<lane>`)라면 설정은 워크트리 `biome.jsonc` 로 잡혀 **공백**이 나와야 한다. 그런데 같은 조건에서 이 판이 TS 파일을 고쳐도 포맷이 한 번도 안 났고, 로그의 `fix-self-20261213` 은 탭이 남았다.
-- 차이는 훅이 편집한 **파일 경로가 절대경로인지 cwd 상대경로인지**뿐이다. omo 가 상대 경로를 cwd 기준으로 풀어(WX) `spawn` cwd 도 같은 cwd 라면 둘은 같아진다.
-- 그래서 다음 확인은 **레인 판의 tool 이 넘긴 file_path 형식**이다. 세션 기록(`sessions/--Users-jib-.dori-superagent-worktrees-<lane>--/*.jsonl`)의 edit tool 입력에 `src/live-repo.ts` 같은 상대경로가 찍혀 있으면, 다음 셀 하나로 그 판 파일을 재현해 닫을 수 있다. 이 판은 다음 셀에서 그 기록을 바로 열겠다.
+## spawn cwd 확정 (omo.js 원문)
+hook 은 둘이고, 둘 다 `register(n, r)` 의 `n` 에서 **세션 cwd** 를 잡는다:
+
+```
+register(n,r){ ... let i = n.cwd ?? process.cwd(), o = e.postEdit?.runDiagnostics ?? m2(i, ...), a = pO(() => e.formatter ?? function(e={}){ ... return async function(i, o, a="anonymous"){ ... } }) ... }
+  postEdit 포매터 훅:   a.get()(s, n.cwd ?? process.cwd(), v2(i))        // spawn cwd = 세션 cwd
+  진단 훅:              runDiagnostics: m2(process.cwd()), pX(..., {cwd:i, ...}) // 프로젝트 판정도 세션 cwd
+```
+
+`w1(file, recipe, cwd, ...)` 의 cwd 는 그래서 **그 판의 세션 cwd**(= 레인 cwd)이고, `spawn(bin, ["format","--write",absFile], {cwd})` 로 그대로 넘어간다. 설정 탐색은 `ov({cwd: i})` 이므로 같은 cwd 를 본다.
+
+## 레인 세션 기록으로 본 cwd
+`sessions/--Users-jib-.dori-superagent-worktrees-fixer-brief-live-path--/2026-12-13T18-13-22-743Z_*.jsonl` 에 `"cwd":"/Users/jib/.dori-superagent/worktrees/fixer-brief-live-path"` 가 처음부터 찍혀 있다(3회). 그 판의 편집 대상은 `live-repo.ts`, `live-repo.test.ts`(상대명으로만 나온다).
+
+## 그래서 고칠 곳의 판정
+- spawn cwd 가 워크트리이고 워크트리에 `biome.jsonc` 가 있으면 biome 이 설정을 읽어 공백을 낸다 → 그때는 탭이 날 수 없다(w1 의 cwd 가 정확히 그 세션 cwd 라면).
+- 탭이 난 로그에는 `auto-formatted` 이 찍혔고(rc=0), cwd 실패 계열은 rc≠0 이라 `PX` 로 원문 복원 + `unchanged` 가 된다. 따라서 탭 브랜치가 정상 cwd 로 돈 실행이라는 모순이 남는다.
+- **고칠 곳은 여기서 omo.js 로 확정 가능한 부분까지만**: (a) 레시피 `g1()` 이 플래그 없이 biome 을 부르고, (b) 실행·설정 판정 모두 세션 cwd 에 묶여 있어 cwd 밖 파일·다중 루트에서 설정을 못 본다. 둘 다 바이너리 패치안으로만 낸다(지브 승인 필요). dori 레포에서 닫을 수 있는 것은 "탭이 들어간 커밋을 막는 게이트"뿐이고, 그 게이트는 PR #102 에 있다.
+- **남은 한 다리(미확인)**: 탭 브랜치를 만든 실제 argv/cwd 조합. 재현이 되려면 다음 중 하나가 필요한데 이 판에서는 시작할 수 없다 — 새 판의 cwd 를 탭 파일이 있는 디렉터리로 띄우고 그 판에서 편집 tool 을 쓰기(fleet transport 미연결), 또는 탭 테이블의 `node_modules` 해석 위치(`h0`)가 워크트리 밖 `node_modules` 를 잡은 경우.
+
 
 ## 재현/확인 절차
 ```
