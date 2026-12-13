@@ -1,6 +1,15 @@
-import { expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { BOOLEAN_FLAGS } from "../src/cli-args.ts";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -11,6 +20,10 @@ const realGit = Bun.which("git") ?? "/usr/bin/git";
 const { DORI_ALLOW_PUSH_DURING_REVIEW: _o, GIT_DIR: _g, GIT_WORK_TREE: _w, ...cleanEnv } = process.env;
 const gitEnv = { ...cleanEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const roots: string[] = [];
+const realTmp = tmpdir();
+const afterEachDir = () => {
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+};
 const SKIPPED = "skipped: this platform ps cannot read the process table; the stub ps cases ran";
 const SKIPPED_REVIEW = "skipped: a real review is running; the stub ps cases ran";
 const shell = "/usr/bin:/bin";
@@ -87,11 +100,13 @@ const hookCopy = (): string => {
 // inherit: a hand-typed git push hands the hook a terminal on stdin.
 const run = (path: string, extra: Record<string, string> = {}) =>
   Bun.spawnSync(["/bin/bash", hookCopy()], {
-    env: { ...gitEnv, ...extra, PATH: extra["PATH"] ?? path },
+    // gitEnv was captured at load, so a TMPDIR the test sets now would never reach the child; each call reads it anew.
+    env: { ...process.env, ...gitEnv, ...extra, PATH: extra["PATH"] ?? path },
     cwd: checkout(),
     stdin: "inherit",
   });
 const push = (line: string, extra: Record<string, string> = {}) => run(stubPath(line), extra);
+afterEach(afterEachDir);
 
 test("a review launched through any dori entry point is blocked, and each message names its PR", () => {
   const any = [review("bun ./bin/dori.js"), review("bun /Users/example/dori-superagent/src/cli.ts"), review("dori")];
@@ -193,5 +208,39 @@ test("the hook hands ps its four arguments, with no terminal path or other flag 
     `${bin}/ps -eo pid=,etime=,args= -ww`,
   ]);
 });
-// The flag cases and the two ps-warning cases live in their own files: a 9-flag loop of serial spawnSync calls sat at the
-// 5s default timeout, so they were split to hang each test well below it, and this file is at the 250-line cap.
+
+// The shared tmpdir holds every lane's entries, so this file counts its own leftovers in a TMPDIR of its own. That
+// scratch holds only this file's, and afterEach(afterEachDir) still removes every root the run registered in it.
+const TMPDIR_KEYS = ["TMPDIR", "TMP", "TEMP"] as const;
+const LEAK_PREFIXES = ["dori-prepush-", "dori-bun-", "dori-hooks-", "dori-hook-bin-", "dori-argv-"];
+const namesIn = (dir: string) =>
+  readdirSync(dir)
+    .filter((n) => LEAK_PREFIXES.some((p) => n.startsWith(p)))
+    .sort();
+// The file runs every case under one scratch TMPDIR, set here at load so both this file's runs and the afterEach cleanup
+// see it. The shared tmpdir holds every lane's entries and cannot be counted; the scratch holds only this file's. It is
+// removed in afterAll, when this file ends: bun runs several files in one process, so an exit handler would take the
+// scratch out from under a file that starts after this one and still inherits the TMPDIR.
+const scratchTmp = mkdtempSync(join(realTmp, "dori-scratch-"));
+const tmpdirBefore = Object.fromEntries(TMPDIR_KEYS.map((k) => [k, process.env[k]]));
+for (const k of TMPDIR_KEYS) process.env[k] = scratchTmp;
+afterAll(() => {
+  for (const [k, v] of Object.entries(tmpdirBefore)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  rmSync(scratchTmp, { recursive: true, force: true });
+});
+let runNames: readonly string[] = [];
+test("a run makes its directories in this file's scratch, and registers every one of them", () => {
+  const r = run(`${psStub("  101  00:01  -zsh")}:${fakeBun()}:${shell}`);
+  runNames = namesIn(scratchTmp);
+  // The run reached the real hook and made something, and every name it left sits under a root: a name no root covers is
+  // the leak the review asked this file to stop, and only the following case can see whether afterEach removed it.
+  expect([r.exitCode, runNames.length > 0]).toEqual([0, true]);
+  expect(runNames.every((n) => roots.some((root) => root.includes(n)))).toBe(true);
+});
+test("afterEach has removed every directory that run left in the scratch", () => {
+  expect(runNames.length).toBeGreaterThan(0);
+  expect(namesIn(scratchTmp).filter((n) => runNames.includes(n))).toEqual([]);
+});

@@ -113,10 +113,15 @@ test("a ps that fails is said once a day, and the override retires the record", 
     existsSync(record),
     over.stderr.toString().includes("DORI_ALLOW_PUSH_DURING_REVIEW=1"),
   ]).toEqual([0, false, true]);
+  // The record has to exist before its retirement means anything: the override left none, so a failing run makes one.
+  expect(run().stderr.toString()).toContain("could not read the process table");
+  expect(existsSync(record)).toBe(true);
+  // The marker sits only on the advancing run: it then writes the record itself, and no retirement can survive it.
+  writeFileSync(record, "marker\n");
   // A ps that answers again retires the record, and the next failure is a new one, said at once.
   run(shell);
-  const retired = !existsSync(record);
-  const after = run();
-  expect([retired, after.stderr.toString().includes("could not read the process table")]).toEqual([true, true]);
+  expect(existsSync(record)).toBe(false);
+  // The next failure is new, not the stale one this case wrote: it has to say so.
+  expect(run().stderr.toString()).toContain("could not read the process table");
 });
 afterEach(afterEachDir);

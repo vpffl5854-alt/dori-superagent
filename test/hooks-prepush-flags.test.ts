@@ -85,13 +85,23 @@ test("without bun's list the hook says its list is built in, and its copy is the
   const copy = /built-in copy[^\n]*\n\s*booleans="([^"]*)"/.exec(readFileSync(hook, "utf8"))?.[1];
   expect(copy === undefined ? "no built-in copy" : copy.split(" ")).toEqual(flags);
 });
-for (const [part, first, last] of [
-  [1, 0, 3],
-  [2, 3, 6],
-  [3, 6, 9],
-] as const)
-  test(`without bun's list, a review behind a boolean flag is still blocked (part ${part} of 3)`, () => {
-    const flags = [...BOOLEAN_FLAGS].slice(first, last);
+// Three flags per test keeps each run well inside the 5s default, and the parts are derived from the list itself: a
+// tenth flag joins the last part instead of being checked by nothing, which a fixed nine would let through unchallenged.
+const PARTS = 3;
+const flagParts = (flags: readonly string[]): readonly (readonly string[])[] => {
+  const chunk = Math.ceil(flags.length / PARTS);
+  return Array.from({ length: Math.ceil(flags.length / chunk) }, (_, i) => flags.slice(i * chunk, (i + 1) * chunk));
+};
+const parts = flagParts([...BOOLEAN_FLAGS]);
+// Every flag gets its own run: the parts are only a budget, and a hardcoded split would leave a tenth flag to no test.
+const covered = (chunks: readonly (readonly string[])[]) => chunks.flat();
+test("the flag parts cover every boolean flag once, including one the CLI gains later", () => {
+  expect([...covered(parts)].sort()).toEqual([...BOOLEAN_FLAGS].sort());
+  const grown = [...BOOLEAN_FLAGS, "freshly-added"];
+  expect(covered(flagParts(grown))).toEqual(grown);
+});
+for (const [part, flags] of parts.entries())
+  test(`without bun's list, a review behind a boolean flag is still blocked (part ${part + 1} of ${parts.length})`, () => {
     expect(flags.map((f) => [f, bareRun(anchor(`--${f} review`))])).toEqual(
       flags.map((f) => [f, f === "help" ? 0 : 1]),
     );
