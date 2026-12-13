@@ -10,7 +10,7 @@ import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession } from "./runtime/types.ts";
 import { isolateLane } from "./live-repo.ts";
-import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
+import { KEY_RE, reservedKey, type Lane, type LaneStatus } from "./store-types.ts";
 import { DEFAULT_BUDGET_MIN } from "./watchdog-rules.ts";
 
 /** The lane rules footer, cut off before a new one is written so a re-opened lane keeps exactly one copy. */
@@ -47,12 +47,11 @@ export async function startLane(
   const existing = d.store.lane(key);
   if (existing && !isReopenable(existing.status))
     throw new Refusal(
-      existing.status === "blocked"
+      existing.status === ("blocked" as LaneStatus)
         ? `lane ${key} is blocked waiting on a person in ${refText(existing.sessionRef)}; a fresh brief would overwrite it`
         : `lane ${key} is already open in ${refText(existing.sessionRef)}`,
     );
-  // Written over: the lane's record says finished, but its session may still run, and the overwrite would leave it
-  // as an orphan nobody watches. `done()` closes a record the same way before it retires it.
+  // The session the record is written over may still run; `done()` closes one the same way before retiring it.
   if (existing) {
     const old = d.runtimes.for(existing.sessionRef);
     const { status } = await old.probe(existing.sessionRef);
