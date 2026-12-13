@@ -165,21 +165,40 @@ describe("a dropped lane", () => {
     expect(w.calls.some((c) => c.argv.includes("close"))).toBe(false);
   });
 
-  test("an item whose lane came back to life is a running item again", async () => {
+  test("a dropped lane that answers with a report is the same lane again, not a new one", async () => {
     const { d, add, tick } = setup();
     add("item-a");
     await tick({ maxStarts: 1 });
     const lane = d.store.lane("item-a")!;
-    const realSave = d.store.saveItem.bind(d.store);
-    d.store.saveItem = (it) => {
-      realSave(it);
-      if (it.id === "item-a" && it.status === "running")
-        d.store.saveLane({ ...lane, status: "working" } as unknown as Lane);
-    };
+    d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
+    await tick({ maxLanes: 3, maxStarts: 2 });
+    expect(d.store.item("item-a")!.decision).toBe(ASK);
 
-    await tick({ maxLanes: 3, maxStarts: 2, force: true });
+    await report(d, "item-a", "back again", "working");
+    d.store.saveLane({ ...d.store.lane("item-a")!, status: "working" } as unknown as Lane);
+    const run = await tick({ maxLanes: 3, maxStarts: 2, force: true });
 
     expect(d.store.item("item-a")!.status).toBe("running");
-    expect(d.store.lane("item-a")!.status).toBe("working");
+    expect(run.started).toEqual([]);
+    expect(d.store.lane("item-a")!.paneId).toBe(lane.paneId);
+    expect(run.synced).toContain("item-a running again (lane working)");
+  });
+
+  test("a dropped lane that answers with a READY is the same lane again, not a new one", async () => {
+    const { d, add, tick } = setup();
+    add("item-a");
+    await tick({ maxStarts: 1 });
+    const lane = d.store.lane("item-a")!;
+    d.store.saveLane({ ...lane, status: "dropped" } as unknown as Lane);
+    await tick({ maxLanes: 3, maxStarts: 2 });
+
+    await ready(d, "item-a", "done", ["https://example.com/pr/1"]);
+    d.store.saveLane({ ...d.store.lane("item-a")!, status: "ready" } as unknown as Lane);
+    const run = await tick({ maxLanes: 3, maxStarts: 2, force: true });
+
+    expect(d.store.item("item-a")!.status).toBe("running");
+    expect(run.started).toEqual([]);
+    expect(d.store.lane("item-a")!.paneId).toBe(lane.paneId);
+    expect(run.synced).toContain("item-a running again (lane ready)");
   });
 });

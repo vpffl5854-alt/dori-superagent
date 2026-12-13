@@ -67,6 +67,7 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
         }
       } else if ((item.status === "open" || item.status === "approved") && lane && isOpenLane(lane.status)) {
         item.status = "running";
+        log(d, item, "reopen", `lane ${lane.status}: a run picks it up again`);
         run.synced.push(`${item.id} running again (lane ${lane.status})`);
       } else if ((item.status === "open" || item.status === "approved") && item.source) {
         const [repo, n] = item.source.split("#");
