@@ -6,6 +6,7 @@
  */
 import type { BrowserCmd, BrowserResult } from "./browser-bridge.ts";
 import { allFilledText, codeField } from "./mac-login.ts";
+import { OWNER_BUSY } from "./mac-run.ts";
 import { dangerousSteps, type MacTask } from "./mac.ts";
 import type { ActResult } from "./mac-acts.ts";
 
@@ -145,6 +146,7 @@ export type WebCtx = {
   readonly login?: ((tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>) | undefined;
   /** When this task started: a held code fill uses only texts from when the hold was placed (the later of the two). */
   readonly codeSince?: number | undefined;
+  readonly waitLogin?: WaitLogin | undefined;
 };
 export type WebResult = ActResult & { readonly tab?: number };
 export const webCtx = (
@@ -159,6 +161,7 @@ export const webCtx = (
   stopped: d.stopped,
   login: d.login,
   codeSince: d.codeSince,
+  waitLogin: d.waitLogin,
 });
 
 export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
@@ -193,9 +196,11 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (act.op === "login") {
     if (!c.page?.login) return { ok: false, result: "이 페이지엔 로그인 칸이 없어요" };
     if (!c.login) return { ok: false, result: "로그인 도구가 연결돼 있지 않아요" };
-    // The list is up in Safari for the owner to press; the task stops here and says so (mac-login.ts).
     const { picked, ...r } = await c.login(tabId);
-    return r.ok && !picked ? { ok: false, result: "", end: { text: r.result, held: false } } : r;
+    if (picked) return r;
+    // Safari's list waits for a press, or the login could not be filled: handed to the owner (장부 2026-12-13).
+    if (c.waitLogin && !c.stopped() && r.result !== OWNER_BUSY) return await c.waitLogin(c.page.url, r.result, tabId);
+    return r.ok ? { ok: false, result: "", end: { text: r.result, held: false } } : r;
   }
   if (act.op === "go" || act.op === "scroll" || act.op === "back") {
     const r = await c.browser({ op: act.op, args: { tabId, ...(act.url ? { url: act.url } : {}) } });
@@ -234,16 +239,8 @@ export type WebDeps = {
   readonly waitCaptcha?: WaitCaptcha;
   readonly login?: (tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>;
   readonly codeSince?: number;
+  readonly waitLogin?: WaitLogin;
 };
-export type WaitCaptcha = (url: string, stillUp: () => Promise<boolean>) => Promise<boolean>;
-
-/** After 진행: the held press, found again by its label on the same page (refs change with every reading). */
-export const pressAgain = async (b: Browser, w: WebPress): Promise<{ ok: boolean; note: string }> => {
-  const page = await readPage(b, w.tabId);
-  if (!page) return { ok: false, note: "그 사파리 탭을 못 읽었어요 (닫혔거나 도리 손이 꺼졌어요)" };
-  if (!samePage(page.url, w.url)) return { ok: false, note: `페이지가 바뀌어서 안 눌렀어요 (${page.url})` };
-  const item = page.items.find((i) => i.label === w.label && i.kind === w.kind);
-  if (!item) return { ok: false, note: `"${w.label}" 버튼이 페이지에 없어서 안 눌렀어요` };
-  const r = await b({ op: "click", args: { tabId: w.tabId, ref: item.ref } });
-  return r.ok ? { ok: true, note: `"${w.label}" 눌렀어요` } : { ok: false, note: why(r) };
-};
+export type WaitCaptcha = (url: string, stillUp: () => Promise<boolean>, tabId?: number) => Promise<boolean>;
+/** A login 맥손 could not finish, handed to the owner in 도리방 (mac-owner-wait.ts). */
+export type WaitLogin = (url: string, why: string, tabId: number) => Promise<WebResult>;

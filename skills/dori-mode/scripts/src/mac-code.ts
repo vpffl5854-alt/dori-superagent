@@ -29,3 +29,16 @@ export const codeAgain = async (
   const r = await fillCode(w.tabId, approved.ref, approved.label, { ...d, browser: b, stillEmpty });
   return { ok: r.ok, note: r.result };
 };
+
+/** After 진행: the held press, found again by its label on the same page (refs change with every reading). */
+export const pressAgain = async (b: Browser, w: WebPress): Promise<{ ok: boolean; note: string }> => {
+  const page = await readPage(b, w.tabId);
+  if (!page) return { ok: false, note: "그 사파리 탭을 못 읽었어요 (닫혔거나 도리 손이 꺼졌어요)" };
+  if (!samePage(page.url, w.url)) return { ok: false, note: `페이지가 바뀌어서 안 눌렀어요 (${page.url})` };
+  const item = page.items.find((i) => i.label === w.label && i.kind === w.kind);
+  if (!item) return { ok: false, note: `"${w.label}" 버튼이 페이지에 없어서 안 눌렀어요` };
+  const r = await b({ op: "click", args: { tabId: w.tabId, ref: item.ref } });
+  return r.ok
+    ? { ok: true, note: `"${w.label}" 눌렀어요` }
+    : { ok: false, note: r.error ?? "도리 손이 답을 안 했어요" };
+};

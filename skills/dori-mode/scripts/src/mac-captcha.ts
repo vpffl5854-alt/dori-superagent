@@ -15,7 +15,7 @@ export const askCaptcha = async (
   const b = d.browser;
   if (!b || tab === undefined || !page || !d.waitCaptcha || !CAPTCHA_WORDS.test(reason)) return undefined;
   const same = async () => (await readPage(b, tab))?.text === page.text;
-  if (!(await d.waitCaptcha(page.url, same))) return "stop";
+  if (!(await d.waitCaptcha(page.url, same, tab))) return "stop";
   history.push({ act: "캡챠", result: "지브가 풀었어요" });
   return "solved";
 };
@@ -34,7 +34,7 @@ export const tabPage = async (
   if (!b || tab === undefined) return {};
   const page = await readPage(b, tab);
   if (!page?.captcha) return page ? { page } : {};
-  const gone = wait && (await wait(page.url, async () => Boolean((await readPage(b, tab))?.captcha)));
+  const gone = wait && (await wait(page.url, async () => Boolean((await readPage(b, tab))?.captcha), tab));
   if (!gone) return { stop: `캡챠가 떠서 멈췄어요 (${page.url})` };
   history.push({ act: "캡챠", result: "지브가 풀었어요" });
   const after = await readPage(b, tab);

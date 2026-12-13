@@ -6,9 +6,10 @@ import { join } from "node:path";
 import type { BrowserCmd, BrowserResult } from "../src/browser-bridge.ts";
 import type { DoriConfig } from "../src/config.ts";
 import { parseAct, prompt } from "../src/mac-brain.ts";
-import { markSolved, waitCaptcha } from "../src/mac-jobs.ts";
+import { markSolved, waitCaptcha } from "../src/mac-owner-wait.ts";
 import { type MacTask, parseMacPress } from "../src/mac.ts";
-import { doWeb, pressAgain, type WebPage, webView } from "../src/mac-web.ts";
+import { pressAgain } from "../src/mac-code.ts";
+import { doWeb, type WebPage, webView } from "../src/mac-web.ts";
 
 const page = (over: Partial<WebPage> = {}): WebPage => ({
   url: "https://shop.example/cart",
