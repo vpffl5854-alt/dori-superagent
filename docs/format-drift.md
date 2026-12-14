@@ -45,6 +45,7 @@
   1. `g1()` 의 biome `args` 에 들여쓰기 플래그를 붙인다: `["format","--write","--indent-style=space","--indent-width=2"]` (5.1.106·5.1.107 두 곳, 5.1.106 은 업데이터가 덮어쓴다).
   2. `w1()` 의 `{status:"missing"}`·`"unchanged"` 를 상태 줄에 한 줄로 남긴다(`format: missing biome`).
   3. 파일이 spawn cwd(=설정 루트) 밖이면 포맷을 건너뛰거나 `--config-path` 로 파일 쪽 설정을 지정한다.
+   → **후속 처리**: 들여쓰기 플래그 대신 cwd 를 파일의 레포 루트로 옮기는 패치안을 `scripts/patches/omo-format-cwd.mjs` 에 넣었다. 탭·width4 레포를 보존하고, 레포 밖 파일은 설정 없는 임시 루트로 격리한다(본체 omo.js 는 손대지 않음).
 - **dori 레포**: 코드로 고칠 것이 없어 이 문서만 남긴다. 탭이 들어간 커밋을 막는 게이트가 필요해지면 별도 PR 로 요청한다.
 
 ## 재현 절차 (한 블록 = 한 bash 호출, 2026-12-13 두 레인에서 통과)
