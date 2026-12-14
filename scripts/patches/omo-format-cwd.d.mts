@@ -1,0 +1,10 @@
+export type PatchResult = { source: string; changed: boolean };
+export type CopyResult = { path: string; changed: boolean };
+export const SPAWN: string;
+export const ROOTED_MARK: string;
+export const RUNTIME_FN: string;
+export const PATCHED: string;
+export const BARE_ROOT: string;
+export declare function runRuntimeFn(file: string, cwd: string): string;
+export declare function patchSource(source: string): PatchResult;
+export declare function patchCopy(omoJs: string, outDir?: string): CopyResult;
