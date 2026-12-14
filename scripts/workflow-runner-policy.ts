@@ -6,7 +6,10 @@ import type { RunnerPolicy } from "./check-workflow-runners.ts";
 export const POLICY: RunnerPolicy = {
   public: true,
   keySecrets: [],
-  plainSecrets: {},
+  plainSecrets: {
+    DORI_PERSONAL_HANDLES:
+      "the owner's public handle for the PII gate; a name, not a credential, and the gate only compares files against it",
+  },
   keyWriteScopes: [],
   keyJobsOffHosted: {},
   hostedJobs: {
