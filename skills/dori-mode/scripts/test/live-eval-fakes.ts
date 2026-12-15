@@ -12,6 +12,7 @@ export const SETTINGS: EvalSettings = {
   siteAliases: ["긱뉴스"],
   answerMs: 60_000,
   macMs: 60_000,
+  handMs: 6_000,
   pollMs: 15_000,
 };
 

@@ -63,6 +63,22 @@ export const doritalkRoom: Scenario = async (deps, s) => {
 
 type Tab = { readonly tabId: number; readonly url?: string };
 
+/**
+ * A deploy restarts the bridge, and Safari's hand polls it again only some seconds later: judged at once, 도리 손 was
+ * skipped and 맥손's head failed on a hand that was simply not back yet (2026-12-13, two false roll-backs). Wait for it.
+ */
+type HandReply = { ok: boolean; data?: unknown; error?: string };
+const handTabs = async (deps: Parameters<Scenario>[0], s: Parameters<Scenario>[1]): Promise<HandReply> => {
+  let last: HandReply = { ok: false };
+  const ask = async (): Promise<HandReply | undefined> => {
+    last = await deps
+      .browser("tabs", {})
+      .catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    return last.ok ? last : undefined;
+  };
+  return (await waitFor(deps, s.handMs, 3_000, ask)) ?? last;
+};
+
 /** 도리 손 without the AI: the Safari bridge opens the site in a background tab (reusing its own tab) and reads it. */
 export const browserRead: Scenario = async (deps, s) => {
   // A bridge that is not listening throws (connection refused): that is the same "no hand here" as a refusal.
@@ -71,7 +87,7 @@ export const browserRead: Scenario = async (deps, s) => {
       ok: false,
       error: e instanceof Error ? e.message : String(e),
     }));
-  const tabs = await browser("tabs", {});
+  const tabs = await handTabs(deps, s);
   // A bridge with no Safari hand attached is this Mac's state (Safari closed, extension off), not a regression.
   if (!tabs.ok) return { status: "skip", detail: `도리 손 다리가 답하지 않아 못 돌렸어요: ${tabs.error ?? ""}`.trim() };
   const mine = ((tabs.data as Tab[] | undefined) ?? []).find((t) => t.url?.startsWith(s.site));
@@ -110,6 +126,12 @@ export const macHead: Scenario = async (deps, s) => {
   const goal = `${EVAL_GOAL_MARK} 사파리 뒤쪽 탭에서 ${s.site} 를 열고, 그 페이지의 사이트 이름만 한 줄로 답해. 다른 건 하지 마.`;
   const blocked = await deps.macBlocked();
   if (blocked) return { status: "skip", detail: `맥손이 지금 일을 받을 수 없어요: ${blocked}` };
+  // 맥손 reads the site through 도리 손: with the hand not back after the restart, the answer would test the bridge.
+  if (!(await handTabs(deps, s)).ok)
+    return {
+      status: "skip",
+      detail: `도리 손(사파리 확장)이 ${Math.round(s.handMs / 1000)}초 안에 다시 붙지 않아 못 돌렸어요`,
+    };
   const answer = await deps.macJob(goal, s.macMs);
   if (answer === undefined) {
     // The owner may have pressed 멈춰 (or 맥손 got busy) after the job was queued: that is could-not-run, not broken.
