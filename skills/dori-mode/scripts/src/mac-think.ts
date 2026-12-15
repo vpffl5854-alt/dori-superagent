@@ -1,5 +1,5 @@
 /**
- * Asking a model for the next Mac action. DeepSeek goes straight to OmO's hive2 provider (its OpenAI-style API and
+ * Asking a model for the next Mac action. DeepSeek goes straight to OmO's tokenharbor provider (hive2 was dropped 2026-12-15, its allowance used up) (its OpenAI-style API and
  * key from ~/.omo/agent): `omo -p` takes minutes to start and the briefing's own call already times out on it.
  * Sonnet is Claude Code headless on the owner's Claude subscription, no tools, one turn.
  */
@@ -20,7 +20,7 @@ export type { Thought };
 const ASK_MS = 120_000;
 
 export const askDeepseek = (c: ThinkConfig, prompt: string): Promise<Thought> =>
-  askOmoProvider(c.provider ?? "hive2", c.deepseekModel ?? "deepseek-ai/deepseek-v4.1-flash-1017", prompt, ASK_MS);
+  askOmoProvider(c.provider ?? "tokenharbor", c.deepseekModel ?? "deepseek-v4.1-flash-1017", prompt, ASK_MS);
 
 export const askSonnet = async (c: ThinkConfig, prompt: string, run: Runner, cwd: string): Promise<Thought> => {
   const r = await run(

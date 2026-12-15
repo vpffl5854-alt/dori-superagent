@@ -81,8 +81,8 @@ const runQuick = async (
     if (q.kind === "screen") return { ok: true, text: "지금 맥 화면이에요", photo };
     const t = think ?? {};
     const a = await askOmoProvider(
-      t.provider ?? "hive2",
-      t.deepseekModel ?? "deepseek-ai/deepseek-v4.1-flash-1017",
+      t.provider ?? "tokenharbor",
+      t.deepseekModel ?? "deepseek-v4.1-flash-1017",
       withImage(explainPrompt(q.question), photo),
       120_000,
     );
