@@ -53,6 +53,8 @@ export type EvalSettings = {
   /** How long a room answer may take: the lead can be mid-task, so this is minutes, not seconds. */
   readonly answerMs: number;
   readonly macMs: number;
+  /** How long Safari's hand may take to poll the restarted bridge again before the hand scenarios are judged. */
+  readonly handMs: number;
   readonly pollMs: number;
 };
 
@@ -72,6 +74,7 @@ export const evalSettings = (config: DoriConfig): EvalSettings => {
     siteAliases: c.siteAliases ?? ["긱뉴스", "hada"],
     answerMs: c.answerMs ?? 20 * 60_000,
     macMs: c.macMs ?? 6 * 60_000,
+    handMs: c.handMs ?? 90_000,
     pollMs: c.pollMs ?? 15_000,
   };
 };
