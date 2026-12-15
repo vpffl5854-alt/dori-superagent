@@ -49,7 +49,7 @@ export type GoalResult = {
   readonly history: readonly Turn[];
   readonly tiers: readonly Tier[];
   readonly held: boolean;
-  /** The state machine's moves (mac-state.ts), in order; unset for a replayed recipe or a run refused before it began. */
+  /** The state machine's moves (mac-state.ts), in order; unset only for a replayed recipe. */
   readonly trail?: readonly Step[];
   readonly plan?: readonly string[];
   /** What the gate made of the goal; its `missing` set means the run stopped there to ask the owner. */
@@ -160,8 +160,10 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     const lock = wins.find((x) => isPasswordApp(x.app));
     const locked = lock ? await locks.wait(lock.app, lock.id, acted) : "stale";
     if (locked === "stuck") return finish(false, LOCK_STUCK);
-    if (locked === "waited" && go("HUMAN_APPROVAL_GATE", "맥 암호 창") && go("STEP_EXECUTION", "암호 뒤 이어서"))
+    if (locked === "waited") {
+      if (go("HUMAN_APPROVAL_GATE", "맥 암호 창")) go("STEP_EXECUTION", "암호 뒤 이어서");
       wins = await windows();
+    }
     const w = app ? findWindow(wins, app, title) : undefined;
     const titles = w ? wins.filter((x) => x.app === w.app && x.title.trim()).map((x) => x.title) : [];
     if (w && d.photos && !before) before = await photo(e, w.id);
@@ -169,8 +171,10 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     // A password sheet inside the app's own window waits for the owner the same way (지브 2026-12-03).
     const sheet = w && sheetPassword(snapshot) ? await locks.wait(w.app, w.id, acted) : "stale";
     if (sheet === "stuck") return finish(false, LOCK_STUCK);
-    if (w && sheet === "waited" && go("HUMAN_APPROVAL_GATE", "맥 암호 칸") && go("STEP_EXECUTION", "암호 뒤 이어서"))
+    if (w && sheet === "waited") {
+      if (go("HUMAN_APPROVAL_GATE", "맥 암호 칸")) go("STEP_EXECUTION", "암호 뒤 이어서");
       snapshot = await snapshotOf(w.id);
+    }
     locks.forget([lock?.id, w?.id], wins);
     if (w && !menus.has(w.app)) menus.set(w.app, await menuView(e, w.id).catch(() => ""));
     const seen: TabSeen = onWeb ? await tabPage(d.browser, tab, d.waitCaptcha, history) : {};
@@ -227,7 +231,8 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     if (act.do !== "look") acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
     if (r.end) return finish(false, r.end.text, r.end.held);
-    if (web && act.op === "login" && r.ok && go("AUTH_VERIFIED", "로그인")) go("STEP_EXECUTION", "로그인 뒤 이어서");
+    if (web && act.op === "login" && r.ok && go("AUTH_VERIFIED", "로그인 칸 채움(로그인 성공은 다음 화면이 말한다)"))
+      go("STEP_EXECUTION", "로그인 뒤 이어서");
     history.push({ act: actLine(act) + look, result: r.result });
     // Only what worked is learned: a failed step in the recipe would fail every replay.
     if (r.ok && r.step && !web) steps.push({ app: act.app, step: r.step });
