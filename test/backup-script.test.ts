@@ -202,3 +202,15 @@ test("losing usage-bar's git repository later keeps the copy already backed up",
   expect(kept(box)).toBe("// usage\n");
   expect(pushed(box)).toBe("1");
 });
+
+test("the day's Claude Code handoff is written first and kept in the backup, from the ledger's newest lines", () => {
+  const box = sandbox();
+  const ledger = join(box.home, ".dori-superagent");
+  mkdirSync(ledger, { recursive: true });
+  writeFileSync(join(ledger, "decisions.md"), "# 장부\n- 2026-12-15 · 맨 아래 결정 (출처: 시험)\n");
+  expect(run(box).exitCode).toBe(0);
+  const handoff = readFileSync(join(ledger, "handoff", "claude-handoff.md"), "utf8");
+  expect(handoff).toContain("Devin → Claude Code 인수인계");
+  expect(handoff).toContain("맨 아래 결정");
+  expect(readFileSync(join(box.dest, "repo-local", "claude-handoff.md"), "utf8")).toBe(handoff);
+});

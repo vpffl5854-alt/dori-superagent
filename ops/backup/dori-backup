@@ -22,6 +22,8 @@ stop() {
   exit 1
 }
 
+# Claude Code 인수인계서를 먼저 새로 쓴다(지브 2026-12-15): 아래에서 백업이 멈춰도 인수인계서는 그날 것이 남는다.
+"$(dirname "$0")/claude-handoff" || log "CLAUDE_HANDOFF_FAILED"
 if [ ! -d "$DEST/.git" ]; then
   mkdir -p "$DEST" && git -C "$DEST" init -q -b main && git -C "$DEST" remote add origin "$REMOTE"
 fi
@@ -59,6 +61,7 @@ for f in config.json decisions.md roles.json; do [ -f "$HOME_DIR/$f" ] && cp "$H
 for d in briefs backlog lanes; do [ -d "$HOME_DIR/$d" ] && cp -R "$HOME_DIR/$d" "$DEST/dori-home/"; done
 cp ~/Library/LaunchAgents/com.dori.*.plist ~/Library/LaunchAgents/com.jib.devin-herdr.plist "$DEST/LaunchAgents/" 2>/dev/null
 [ -f "$HOME/dori-superagent/HANDOVER.md" ] && cp "$HOME/dori-superagent/HANDOVER.md" "$DEST/repo-local/"
+[ -f "$HOME_DIR/handoff/claude-handoff.md" ] && cp "$HOME_DIR/handoff/claude-handoff.md" "$DEST/repo-local/"
 [ -f "$HOME/.local/bin/dori-skill" ] && cp -L "$HOME/.local/bin/dori-skill" "$DEST/repo-local/"
 [ -f "$HOME/.config/devin/AGENTS.md" ] && cp "$HOME/.config/devin/AGENTS.md" "$DEST/repo-local/devin-AGENTS.md"
 [ -f "$HOME/.config/devin/hooks/jib-rules" ] && cp "$HOME/.config/devin/hooks/jib-rules" "$DEST/repo-local/devin-hook-jib-rules"
