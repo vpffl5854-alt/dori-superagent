@@ -203,7 +203,7 @@ test("losing usage-bar's git repository later keeps the copy already backed up",
   expect(pushed(box)).toBe("1");
 });
 
-test("the day's Claude Code handoff is written first and kept in the backup, from the ledger's newest lines", () => {
+test("the day's Claude Code handoff is written from the ledger's newest lines and kept out of the backup", () => {
   const box = sandbox();
   const ledger = join(box.home, ".dori-superagent");
   mkdirSync(ledger, { recursive: true });
@@ -212,5 +212,6 @@ test("the day's Claude Code handoff is written first and kept in the backup, fro
   const handoff = readFileSync(join(ledger, "handoff", "claude-handoff.md"), "utf8");
   expect(handoff).toContain("Devin → Claude Code 인수인계");
   expect(handoff).toContain("맨 아래 결정");
-  expect(readFileSync(join(box.dest, "repo-local", "claude-handoff.md"), "utf8")).toBe(handoff);
+  // It changes every run (time, live panes), so it stays out of the backup: an unchanged day still commits nothing.
+  expect(existsSync(join(box.dest, "repo-local", "claude-handoff.md"))).toBe(false);
 });
