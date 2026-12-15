@@ -8,8 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { DoriConfig } from "./config.ts";
-import { dorichatBot } from "./dorichat-bot.ts";
+import type { MacHost, MacState } from "./mac-host.ts";
 import { isPasswordApp, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
 import { macDir, newId } from "./mac-jobs.ts";
@@ -59,9 +58,9 @@ export const parseConsentPress = (data: string | undefined): { id: string; n: nu
 };
 
 /** 도리방's press, written by the listener (launchd) for 맥손 (Herdr) to carry out. */
-export const recordDecision = (config: DoriConfig, id: string, n: number): boolean => {
-  if (!existsSync(macDir(config, "consent", `${id}.json`))) return false;
-  writeFileSync(macDir(config, "consent", `${id}.decision`), String(n));
+export const recordDecision = (host: MacState, id: string, n: number): boolean => {
+  if (!existsSync(macDir(host, "consent", `${id}.json`))) return false;
+  writeFileSync(macDir(host, "consent", `${id}.decision`), String(n));
   return true;
 };
 
@@ -77,19 +76,18 @@ const waiting = new Set<string>();
 /** New prompts on screen go to 도리방 once each. */
 export const scanConsent = async (
   e: Engine,
-  config: DoriConfig,
-  wait: WaitPassword = (app, sheet) => waitPassword(config, e, app, { job: false, sheet }),
+  host: MacHost,
+  wait: WaitPassword = (app, sheet) => waitPassword(host, e, app, { job: false, sheet }),
 ): Promise<number> => {
-  const bot = dorichatBot(config);
-  const chatId = bot?.cfg.chatId;
+  const chat = host.chat();
   const wins = (((await e.call("windows")).result as Win[] | undefined) ?? []).filter((w) => PROMPT_APPS.test(w.app));
-  const saved = readdirSync(macDir(config, "consent"))
+  const saved = readdirSync(macDir(host, "consent"))
     .filter((f) => f.endsWith(".json"))
-    .map((f) => JSON.parse(readFileSync(macDir(config, "consent", f), "utf8")) as Saved);
+    .map((f) => JSON.parse(readFileSync(macDir(host, "consent", f), "utf8")) as Saved);
   // A prompt that has closed (the owner answered it at the Mac) is forgotten; a late press for it is refused.
   for (const p of saved)
-    if (!wins.some((w) => w.id === p.windowId) && !existsSync(macDir(config, "consent", `${p.id}.decision`)))
-      rmSync(macDir(config, "consent", `${p.id}.json`), { force: true });
+    if (!wins.some((w) => w.id === p.windowId) && !existsSync(macDir(host, "consent", `${p.id}.decision`)))
+      rmSync(macDir(host, "consent", `${p.id}.json`), { force: true });
   // A record still waiting for the owner's decision counts as seen; one whose press was refused does not, or the prompt it
   // was refused for would never be offered again (2026-12-10 review).
   const seen = saved.filter((p) => !p.refused).map((p) => p.key);
@@ -103,7 +101,7 @@ export const scanConsent = async (
     seen.push(key);
     const id = newId();
     writeFileSync(
-      macDir(config, "consent", `${id}.json`),
+      macDir(host, "consent", `${id}.json`),
       JSON.stringify({ id, windowId: w.id, app: w.app, key, buttons: password ? [] : v.buttons, password }),
     );
     if (password) {
@@ -139,48 +137,40 @@ export const scanConsent = async (
         void again.finally(() => pending.delete(again));
         continue;
       }
-      if (bot && chatId)
-        await bot.tg.send(
-          { chatId },
+      if (chat)
+        await chat.send(
           `맥에 암호 칸이 있는 창이 떴어요 (${w.app})\n${v.text.slice(0, 600)}\n\n암호가 필요해서 허용 버튼은 안 보냈어요. 맥에서 직접 넣어 주세요.`,
         );
       continue;
     }
     console.log(`MAC_CONSENT_ASKED ${id} ${w.app} ${v.buttons.join("|")}`);
     sent++;
-    if (!bot || !chatId) continue;
+    if (!chat) continue;
     const shot = (await e.call("capture", { target: w.id, caps: { maxWidth: 800 } })).result as
       | { data?: string }
       | undefined;
     if (shot?.data)
-      await bot.tg.sendPhoto(
-        { chatId },
-        new Uint8Array(Buffer.from(shot.data, "base64")),
-        "prompt.png",
-        "맥에 권한 창이 떴어요",
-      );
-    await bot.tg.call("sendMessage", {
-      chat_id: chatId,
-      text: `맥 권한 창 (${w.app})\n${v.text.slice(0, 600)}\n\n어떻게 할까요? 누르시면 맥손이 그대로 눌러요.`,
-      reply_markup: {
+      await chat.photo(new Uint8Array(Buffer.from(shot.data, "base64")), "prompt.png", "맥에 권한 창이 떴어요");
+    await chat.markup(
+      `맥 권한 창 (${w.app})\n${v.text.slice(0, 600)}\n\n어떻게 할까요? 누르시면 맥손이 그대로 눌러요.`,
+      {
         inline_keyboard: [v.buttons.map((b, n) => ({ text: b, callback_data: consentCallback(id, n) }))],
       },
-    });
+    );
   }
   return sent;
 };
 
 /** The owner's presses, pressed on the Mac if the very same prompt is still showing; each answer goes back to 도리방. */
-export const applyConsent = async (e: Engine, config: DoriConfig): Promise<number> => {
-  const bot = dorichatBot(config);
-  const tell = async (t: string) =>
-    bot?.cfg.chatId ? void (await bot.tg.send({ chatId: bot.cfg.chatId }, t)) : undefined;
+export const applyConsent = async (e: Engine, host: MacHost): Promise<number> => {
+  const chat = host.chat();
+  const tell = async (t: string) => (chat ? void (await chat.send(t)) : undefined);
   let done = 0;
-  for (const f of readdirSync(macDir(config, "consent")).filter((x) => x.endsWith(".decision"))) {
+  for (const f of readdirSync(macDir(host, "consent")).filter((x) => x.endsWith(".decision"))) {
     const id = f.replace(/\.decision$/, "");
-    const n = Number(readFileSync(macDir(config, "consent", f), "utf8"));
-    rmSync(macDir(config, "consent", f), { force: true });
-    const path = macDir(config, "consent", `${id}.json`);
+    const n = Number(readFileSync(macDir(host, "consent", f), "utf8"));
+    rmSync(macDir(host, "consent", f), { force: true });
+    const path = macDir(host, "consent", `${id}.json`);
     if (!existsSync(path)) continue;
     const p = JSON.parse(readFileSync(path, "utf8")) as Saved;
     // The record outlives a press that did not land: a refused password prompt or a sheet whose text changed is dropped

@@ -3,16 +3,17 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type DoriConfig, defaultConfig } from "../src/config.ts";
+import { defaultConfig } from "../src/config.ts";
+import { type MacHost, superagentHost } from "../src/mac-host.ts";
 import { decidePending, dequeue, enqueue, inHerdr, type Job, macDir, submit } from "../src/mac-jobs.ts";
 
 const steps = (j: Job | undefined) => (j && "task" in j ? j.task.steps : j);
 
 const dirs: string[] = [];
-const cfg = (): DoriConfig => {
+const cfg = (): MacHost => {
   const d = mkdtempSync(join(tmpdir(), "mac-jobs-"));
   dirs.push(d);
-  return { ...defaultConfig(d), stateDir: d };
+  return superagentHost({ ...defaultConfig(d), stateDir: d });
 };
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });

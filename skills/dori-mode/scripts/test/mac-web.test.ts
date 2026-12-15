@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import type { BrowserCmd, BrowserResult } from "../src/browser-bridge.ts";
 import type { DoriConfig } from "../src/config.ts";
+import { type MacHost, superagentHost } from "../src/mac-host.ts";
 import { parseAct, prompt } from "../src/mac-brain.ts";
 import { markSolved, waitCaptcha } from "../src/mac-owner-wait.ts";
 import { type MacTask, parseMacPress } from "../src/mac.ts";
@@ -135,7 +136,8 @@ test("after 진행 the held press is found again by its label on the same page; 
   expect(moved.sent.some((c) => c.op === "click")).toBe(false);
 });
 
-const config = (): DoriConfig => ({ stateDir: mkdtempSync(join(tmpdir(), "mac-web-")) }) as unknown as DoriConfig;
+const config = (): MacHost =>
+  superagentHost({ stateDir: mkdtempSync(join(tmpdir(), "mac-web-")) } as unknown as DoriConfig);
 
 test("a captcha waits for the owner: 풀었어 is a button, and the task goes on once the page shows none", async () => {
   const said: { text: string; markup?: unknown }[] = [];

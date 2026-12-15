@@ -8,8 +8,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { DoriConfig } from "./config.ts";
-import { dorichatBot } from "./dorichat-bot.ts";
+import type { MacHost, MacState } from "./mac-host.ts";
 import { isPasswordApp, sheetPassword, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
 import { hidIdleMs, isStopped, macConfig, newId } from "./mac-jobs.ts";
@@ -29,9 +28,9 @@ import { b64u, inbox, openSealed, PAGE, pageUrl, publicKey } from "./mac-passwor
 // The typing helper (helpers/mac-pw-type.swift), built once with swiftc: it reads the password on stdin and posts the
 // keys to the SecurityAgent process alone, and only while that sheet's focused field is a secure (password) field.
 const HELPER_SRC = join(import.meta.dir, "..", "helpers", "mac-pw-type.swift");
-export const helperPath = (config: DoriConfig): string => join(dirname(config.stateDir), "bin", "mac-pw-type");
-const helper = async (config: DoriConfig): Promise<string> => {
-  const bin = helperPath(config);
+export const helperPath = (host: MacState): string => join(dirname(host.stateDir), "bin", "mac-pw-type");
+const helper = async (host: MacState): Promise<string> => {
+  const bin = helperPath(host);
   if (!existsSync(bin) || statSync(bin).mtimeMs < statSync(HELPER_SRC).mtimeMs) {
     mkdirSync(dirname(bin), { recursive: true });
     const p = Bun.spawn(["swiftc", "-O", HELPER_SRC, "-o", bin], { stdout: "ignore", stderr: "pipe" });
@@ -41,10 +40,10 @@ const helper = async (config: DoriConfig): Promise<string> => {
   return bin;
 };
 /** 0 typed, 2 the sheet's focused field is not the password field (nothing typed), else could not type. */
-const typeInto = async (config: DoriConfig, pw: string, args: string[] = []): Promise<number> => {
+const typeInto = async (host: MacState, pw: string, args: string[] = []): Promise<number> => {
   // The helper refuses to move focus while the owner is using the Mac; its clock is the same IOHIDSystem one 주인 is.
   const idle = ["--idle-ms", String(hidIdleMs())];
-  const p = Bun.spawn([await helper(config), ...idle, ...args], {
+  const p = Bun.spawn([await helper(host), ...idle, ...args], {
     stdin: new Blob([pw]),
     stdout: "ignore",
     stderr: "pipe",
@@ -74,20 +73,17 @@ const sheetUp = async (engine: Engine, inWindow?: string, sheet?: string): Promi
 export type Tell = (text: string, markup?: unknown) => Promise<void>;
 
 export const tellDorichat =
-  (config: DoriConfig): Tell =>
-  async (text, reply_markup) => {
-    const bot = dorichatBot(config);
-    if (bot?.cfg.chatId)
-      await bot.tg.call("sendMessage", { chat_id: bot.cfg.chatId, text, ...(reply_markup ? { reply_markup } : {}) });
-  };
+  (host: MacHost): Tell =>
+  async (text, reply_markup) =>
+    void (await host.chat()?.markup(text, reply_markup));
 
 /** One 🔐 request: its id, a nonce, and the button. The button hides after one use, so "try again" sends it again. */
-export const request = async (config: DoriConfig) => {
+export const request = async (host: MacHost) => {
   const id = newId()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
   const n = b64u(crypto.getRandomValues(new Uint8Array(12)));
-  const url = pageUrl(macConfig(config).passwordPage ?? PAGE, id, n, await publicKey(config));
+  const url = pageUrl(macConfig(host).passwordPage ?? PAGE, id, n, await publicKey(host));
   return {
     id,
     n,
@@ -101,7 +97,7 @@ export const request = async (config: DoriConfig) => {
 
 /** The task waits here while the sheet is up; true once it is gone (the password went in, or the owner typed it). */
 export const waitPassword = async (
-  config: DoriConfig,
+  host: MacHost,
   engine: Engine,
   app: string,
   opts: {
@@ -111,18 +107,18 @@ export const waitPassword = async (
     readonly job?: boolean;
   } = {},
 ): Promise<boolean> => {
-  const { say = tellDorichat(config), inWindow, sheet, job = true } = opts;
+  const { say = tellDorichat(host), inWindow, sheet, job = true } = opts;
   // Outside a task (a sheet 맥손 found on its own) there is nothing to go on with or to stop.
   const goOn = job ? " 맥손이 이어서 할게요" : "";
   const stop = job ? " 맥손이 멈췄어요" : "";
   const target = inWindow ? ["--app", app] : [];
-  const c = macConfig(config);
+  const c = macConfig(host);
   const ms = c.passwordWaitMs ?? 60_000;
   const mins = Math.max(1, Math.round(ms / 60_000));
   const id = newId()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
-  const pub = await publicKey(config);
+  const pub = await publicKey(host);
   const choicesOf = (snap: string) =>
     inWindow ? { choices: [{ label: "🔐 암호 넣고 확인" }] } : passwordChoices(snap);
   const sig = (snap: string) =>
@@ -162,18 +158,18 @@ export const waitPassword = async (
   const first = await sheetUp(engine, inWindow, sheet);
   await offer(first ? await snapshotText(engine, first.id) : "", "🔐 맥 암호 창이 떴어요.");
   const done = async (text: string) => await say(text, { remove_keyboard: true });
-  for (const until = Date.now() + ms; Date.now() < until && !isStopped(config); ) {
+  for (const until = Date.now() + ms; Date.now() < until && !isStopped(host); ) {
     await Bun.sleep(c.passwordPollMs ?? 2_000);
     const w = await sheetUp(engine, inWindow, sheet);
     if (!w) {
       await done(`맥 암호 창이 닫혔어요.${goOn}`);
       return true;
     }
-    const f = inbox(config, id);
+    const f = inbox(host, id);
     if (!existsSync(f)) continue;
     const sealed = readFileSync(f, "utf8");
     rmSync(f, { force: true });
-    const got = await openSealed(config, sealed).catch(() => ({}) as { id?: string; n?: string; pw?: string });
+    const got = await openSealed(host, sealed).catch(() => ({}) as { id?: string; n?: string; pw?: string });
     const ch = offered.find((x) => x.n === got.n);
     // The page's payload is untrusted: a non-string password is refused here rather than typed at the real sheet, where a
     // wrong type would throw or send garbage (2026-12-10 review).
@@ -188,7 +184,7 @@ export const waitPassword = async (
       await offer(now, "🔐 맥 암호 창 내용이 바뀌어서 넣지 않았어요. 다시 골라 주세요.");
       continue;
     }
-    const code = await typeInto(config, got.pw, [...target, ...mark, ...(ch.press ? ["--press", ch.press] : [])]);
+    const code = await typeInto(host, got.pw, [...target, ...mark, ...(ch.press ? ["--press", ch.press] : [])]);
     if (code === 2) {
       await offer(
         await snapshotText(engine, w.id),
@@ -210,7 +206,7 @@ export const waitPassword = async (
     await say(`암호가 틀린 것 같아요. ${labels}를 다시 눌러 주세요`, button);
   }
   // Time is up (지브 2026-12-03): Escape closes the sheet as 허용 안 함, so nothing waits on a password nobody gave.
-  if (!isStopped(config)) await typeInto(config, "", ["--cancel", ...target, ...mark]).catch(() => 3);
+  if (!isStopped(host)) await typeInto(host, "", ["--cancel", ...target, ...mark]).catch(() => 3);
   await Bun.sleep(1_500);
   const left = await sheetUp(engine, inWindow, sheet);
   console.log(`MAC_PASSWORD_TIMEOUT ${left ? "still-open" : "closed"}`);

@@ -3,7 +3,8 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type DoriConfig, defaultConfig } from "../src/config.ts";
+import { defaultConfig } from "../src/config.ts";
+import { type MacHost, superagentHost } from "../src/mac-host.ts";
 import {
   applyConsent,
   consentCallback,
@@ -25,10 +26,10 @@ const PROMPT = [
 ].join("\n");
 
 const dirs: string[] = [];
-const cfg = (): DoriConfig => {
+const cfg = (): MacHost => {
   const d = mkdtempSync(join(tmpdir(), "mac-consent-"));
   dirs.push(d);
-  return { ...defaultConfig(d), stateDir: d };
+  return superagentHost({ ...defaultConfig(d), stateDir: d });
 };
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });

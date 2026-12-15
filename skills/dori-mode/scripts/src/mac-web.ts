@@ -4,7 +4,7 @@
  * stays in front and his logins carry over. A press whose label cannot be taken back waits for 도리방's 진행 like an app
  * press, and only a search box is submitted straight from typing: any other field is sent by its own button.
  */
-import type { BrowserCmd, BrowserResult } from "./browser-bridge.ts";
+import type { MacBrowserCmd as BrowserCmd, MacBrowserResult as BrowserResult } from "./mac-host.ts";
 import { allFilledText, codeField } from "./mac-login.ts";
 import { OWNER_BUSY } from "./mac-run.ts";
 import { dangerousSteps, type MacTask } from "./mac.ts";

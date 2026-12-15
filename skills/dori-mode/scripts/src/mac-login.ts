@@ -9,8 +9,7 @@ import type { Browser } from "./mac-web.ts";
 import type { Engine } from "./mac-engine.ts";
 import { findRef, type Win } from "./mac.ts";
 import { OWNER_BUSY, OWNER_IDLE_MS } from "./mac-run.ts";
-import { run } from "./run.ts";
-import { hasCode, type SmsFetch, waitSms } from "./sms.ts";
+import type { MacRunner, MacSmsFetch, MacSmsHit, MacSmsWait } from "./mac-host.ts";
 
 export type LoginDeps = {
   readonly browser: Browser;
@@ -70,9 +69,9 @@ export const accountsIn = (snapshot: string): Account[] => {
   return out;
 };
 
-export const safariToFront = async (): Promise<void> =>
+export const safariToFront = async (run: MacRunner): Promise<void> =>
   void (await run(["open", "-a", "Safari"], { timeoutMs: 10_000 }));
-export const frontBundle = async (): Promise<string | undefined> => {
+export const frontBundle = async (run: MacRunner): Promise<string | undefined> => {
   const q = 'tell application "System Events" to get bundle identifier of first process whose frontmost is true';
   const f = await run(["osascript", "-e", q], { timeoutMs: 10_000 });
   return f.code === 0 && f.out.trim() ? f.out.trim() : undefined;
@@ -117,7 +116,7 @@ const pick = async (e: Engine, lists: readonly Win[], d: LoginDeps): Promise<Omi
 };
 
 /** The real click helper, built once from ops/host/hand-click.swift. */
-export const handClick = async (x: number, y: number): Promise<void> => {
+export const handClick = async (run: MacRunner, x: number, y: number): Promise<void> => {
   const bin = `${process.env["HOME"]}/.dori-superagent/bin/hand-click`;
   if (!(await Bun.file(bin).exists()))
     await run(["swiftc", "-O", `${import.meta.dir}/../../../../ops/host/hand-click.swift`, "-o", bin], {
@@ -152,7 +151,8 @@ export type CodeDeps = {
   /** 이 일에서 인증번호를 받기 시작하는 때(ms); 보낸 이(번호·이름 일부)를 주면 그 이의 문자만 쓴다. */
   readonly since: number;
   readonly from?: string;
-  readonly latest: SmsFetch;
+  readonly latest: MacSmsFetch;
+  readonly wait: MacSmsWait;
   readonly ask: (text: string) => Promise<void>;
   readonly stopped?: () => boolean;
   /** 다시 읽은 그 칸이 아직 비었는지(기다리는 동안 지브가 넣었으면 쓰지 않는다). */
@@ -174,12 +174,12 @@ export const fillCode = async (
 ): Promise<LoginResult> => {
   const waitMs = o.waitMs ?? 60_000;
   const range = { since: d.since, ...(d.from ? { from: d.from } : {}) };
-  let hit: Awaited<ReturnType<typeof waitSms>>;
+  let hit: MacSmsHit | null;
   try {
-    hit = await waitSms(d.latest, range, {
+    hit = await d.wait(d.latest, range, {
       ...o,
       waitMs,
-      accept: hasCode,
+      accept: (h) => Boolean(h?.code),
       ...(d.stopped ? { stopped: d.stopped } : {}),
     });
   } catch (e) {

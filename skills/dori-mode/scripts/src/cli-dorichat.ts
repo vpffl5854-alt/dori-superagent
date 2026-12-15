@@ -12,6 +12,7 @@ import { parseConsentPress, recordDecision } from "./mac-consent.ts";
 import { keepSealed, parseSealed } from "./mac-password.ts";
 import { decidePending, enqueue, newId, stopPath } from "./mac-jobs.ts";
 import { markSolved } from "./mac-owner-wait.ts";
+import { superagentHost } from "./mac-host.ts";
 import { decideIphone, parseIphonePress } from "./iphone-approve.ts";
 import { type DorichatConfig, dorichatBot } from "./dorichat-bot.ts";
 import type { Telegram } from "./messenger/telegram.ts";
@@ -64,7 +65,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "주인만 누를 수 있어요" }));
     const cp = parseConsentPress(cq.data);
     if (cp) {
-      const ok = recordDecision(config, cp.id, cp.n);
+      const ok = recordDecision(superagentHost(config), cp.id, cp.n);
       const label = cq.message?.reply_markup?.inline_keyboard?.[0]?.[cp.n]?.text ?? "";
       await tg.call("answerCallbackQuery", {
         callback_query_id: cq.id,
@@ -107,13 +108,13 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
     }
     const mp = parseMacPress(cq.data);
     if (mp?.action === "solved") {
-      markSolved(config, mp.id);
+      markSolved(superagentHost(config), mp.id);
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "다시 볼게요" });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return void console.log(`DORICHAT_MAC solved ${mp.id}`);
     }
     if (mp) {
-      const ok = decidePending(config, mp.id, mp.action === "go");
+      const ok = decidePending(superagentHost(config), mp.id, mp.action === "go");
       const text = !ok
         ? `${mp.id}: 이미 처리했어요`
         : mp.action === "go"
@@ -153,14 +154,14 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
   // The sealed Mac password from the 🔐 page (mac-password.ts): kept for the waiting task, never logged.
   const sealed = m?.from?.id === cfg.ownerId ? parseSealed(m?.web_app_data?.data) : undefined;
   if (sealed) {
-    keepSealed(config, sealed);
+    keepSealed(superagentHost(config), sealed);
     return void console.log(`DORICHAT_PASSWORD ${sealed.id}`);
   }
   if (!m?.text || m.from?.id !== cfg.ownerId) return;
   if (m.text.trim() === "/start") return;
   const sw = stopWord(m.text);
-  if (sw === "stop") writeFileSync(stopPath(config), new Date().toISOString());
-  if (sw === "resume") rmSync(stopPath(config), { force: true });
+  if (sw === "stop") writeFileSync(stopPath(superagentHost(config)), new Date().toISOString());
+  if (sw === "resume") rmSync(stopPath(superagentHost(config)), { force: true });
   if (sw)
     await tg.send(
       { chatId: m.chat.id },
@@ -169,7 +170,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
   const goal = macGoal(m.text);
   if (goal) {
     const id = newId();
-    enqueue(config, { id, goal, send: true });
+    enqueue(superagentHost(config), { id, goal, send: true });
     console.log(`DORICHAT_MAC_DO ${id}`);
     return void (await tg.send({ chatId: m.chat.id }, `맥손에게 넘겼어요 (${id}). 끝나면 사진과 함께 알려 드릴게요`));
   }

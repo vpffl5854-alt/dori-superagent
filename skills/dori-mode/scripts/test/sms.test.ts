@@ -202,6 +202,7 @@ test("fillCode: 이 일을 시작한 때(since)로 문자를 묻고, 번호를 �
   const ranges: { since: number; from?: string }[] = [];
   const ok = await fillCode(7, "e1", "인증번호", {
     browser: w.browser,
+    wait: waitSms,
     since: 1_000,
     latest: async (r) => {
       ranges.push(r);
@@ -227,6 +228,7 @@ test("fillCode: 기다려도 문자가 없으면 도리방에 '문자 안 옴'�
     "인증번호",
     {
       browser: w.browser,
+      wait: waitSms,
       since: 1,
       from: "네이버",
       latest: async () => null,

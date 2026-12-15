@@ -3,8 +3,7 @@
  * finish (장부 2026-12-13). The owner's button press lands as a file under the mac state's `solved` folder.
  */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import type { DoriConfig } from "./config.ts";
-import { dorichatBot } from "./dorichat-bot.ts";
+import type { MacHost, MacState } from "./mac-host.ts";
 import { macCallback, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
 import { isStopped, macDir, newId } from "./mac-jobs.ts";
@@ -12,18 +11,15 @@ import { type Browser, readPage, type WebResult } from "./mac-web.ts";
 
 type Say = (text: string, markup?: unknown) => Promise<void>;
 const sayDorichat =
-  (config: DoriConfig): Say =>
-  async (text, reply_markup) => {
-    const bot = dorichatBot(config);
-    if (bot?.cfg.chatId)
-      await bot.tg.call("sendMessage", { chat_id: bot.cfg.chatId, text, ...(reply_markup ? { reply_markup } : {}) });
-  };
-const solvedPath = (config: DoriConfig, id: string): string => {
-  mkdirSync(macDir(config, "solved"), { recursive: true });
-  return macDir(config, "solved", id);
+  (host: MacHost): Say =>
+  async (text, reply_markup) =>
+    void (await host.chat()?.markup(text, reply_markup));
+const solvedPath = (host: MacState, id: string): string => {
+  mkdirSync(macDir(host, "solved"), { recursive: true });
+  return macDir(host, "solved", id);
 };
 /** 도리방's 풀었어 on a captcha 맥손 is waiting on. */
-export const markSolved = (config: DoriConfig, id: string): void => writeFileSync(solvedPath(config, id), "");
+export const markSolved = (host: MacState, id: string): void => writeFileSync(solvedPath(host, id), "");
 
 /** What 맥손 hands the owner on its page: a captcha to solve, or a login it could not finish (장부 2026-12-13). */
 export type OwnerWait = "captcha" | "login";
@@ -49,11 +45,9 @@ const WAIT_TEXT: Record<
 };
 type Shot = (photo: Uint8Array<ArrayBuffer>, caption: string) => Promise<void>;
 const shotDorichat =
-  (config: DoriConfig): Shot =>
-  async (photo, caption) => {
-    const bot = dorichatBot(config);
-    if (bot?.cfg.chatId) await bot.tg.sendPhoto({ chatId: bot.cfg.chatId }, photo, "page.png", caption);
-  };
+  (host: MacHost): Shot =>
+  async (photo, caption) =>
+    void (await host.chat()?.photo(photo, "page.png", caption));
 
 /**
  * A captcha or a login on 맥손's page: 도리방 gets the tab's photo when there is one, then one ask with a button. A
@@ -61,7 +55,7 @@ const shotDorichat =
  * 했어 or once the login form is gone. Both give up after `waitMs` (10 minutes) or on 멈춰.
  */
 export const waitOwner = async (
-  config: DoriConfig,
+  host: MacHost,
   kind: OwnerWait,
   url: string,
   stillUp: () => Promise<boolean>,
@@ -75,14 +69,14 @@ export const waitOwner = async (
     sleep?: (ms: number) => Promise<void>;
   } = {},
 ): Promise<boolean> => {
-  const say = o.say ?? sayDorichat(config);
+  const say = o.say ?? sayDorichat(host);
   const sleep = o.sleep ?? ((ms: number) => Bun.sleep(ms));
   const t = WAIT_TEXT[kind];
   const id = newId();
   const photo = await o.photo?.().catch(() => undefined);
   // The photo is a help, not the ask: a failed send must not keep [했어]/[풀었어] from going out (리뷰 #97).
   if (photo)
-    await (o.shot ?? shotDorichat(config))(photo, "맥손이 보고 있는 화면").catch((e: unknown) =>
+    await (o.shot ?? shotDorichat(host))(photo, "맥손이 보고 있는 화면").catch((e: unknown) =>
       console.error(`MAC_OWNER_PHOTO_FAILED ${e instanceof Error ? e.message : String(e)}`),
     );
   await say(t.ask(url, o.why ?? ""), {
@@ -91,9 +85,9 @@ export const waitOwner = async (
   let nagged = false;
   for (let left = o.waitMs ?? 600_000; left > 0; left -= o.tickMs ?? 3_000) {
     await sleep(o.tickMs ?? 3_000);
-    if (isStopped(config)) return false;
-    const pressed = existsSync(solvedPath(config, id));
-    if (pressed) rmSync(solvedPath(config, id), { force: true });
+    if (isStopped(host)) return false;
+    const pressed = existsSync(solvedPath(host, id));
+    if (pressed) rmSync(solvedPath(host, id), { force: true });
     if ((kind === "login" && pressed) || !(await stillUp())) {
       await say(t.done);
       return true;
@@ -107,15 +101,15 @@ export const waitOwner = async (
   return false;
 };
 export const waitCaptcha = (
-  config: DoriConfig,
+  host: MacHost,
   url: string,
   stillUp: () => Promise<boolean>,
   o: Parameters<typeof waitOwner>[4] = {},
-): Promise<boolean> => waitOwner(config, "captcha", url, stillUp, o);
+): Promise<boolean> => waitOwner(host, "captcha", url, stillUp, o);
 
 /** A login 맥손 could not finish, as the head's web step sees it: on once the owner logged in, else the task stops. */
 export const loginByOwner = async (
-  config: DoriConfig,
+  host: MacHost,
   b: Browser,
   url: string,
   why: string,
@@ -124,7 +118,7 @@ export const loginByOwner = async (
 ): Promise<WebResult> => {
   // Only a page read back without its login form counts as logged in: an unreadable tab is not proof (리뷰 #97).
   const still = async (): Promise<boolean> => (await readPage(b, tabId))?.login !== false;
-  return (await waitOwner(config, "login", url, still, { why, ...o }))
+  return (await waitOwner(host, "login", url, still, { why, ...o }))
     ? { ok: true, result: "지브가 로그인했어요. 페이지를 다시 보고 이어서 하세요" }
     : { ok: false, result: "", end: { text: `로그인을 못 해서 멈췄어요: ${why}`, held: false } };
 };

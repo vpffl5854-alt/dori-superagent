@@ -15,6 +15,7 @@ import { DEPLOY_SCENARIOS, SCENARIOS, SHARES_SAFARI } from "./live-eval-scenario
 import { installIn, MAC_SERVE, macStalePath, macWorking, restartAll } from "./deploy-restart.ts";
 import { cfgOf } from "./fixer-places.ts";
 import { enqueue, isStopped, macDir, newId } from "./mac-jobs.ts";
+import { superagentHost } from "./mac-host.ts";
 import { run } from "./run.ts";
 import { takeLock } from "../../../../src/inbox-lock.ts";
 import { readSecretPath } from "../../../../src/vault.ts";
@@ -83,7 +84,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
       }
       const out = join(dir, `mac-${process.pid}-${id}.txt`);
       // The answer comes back through the job's own reply hook: the last argument it is handed is the answer text.
-      enqueue(config, { id, goal, send: false, reply: replyInto(out) });
+      enqueue(superagentHost(config), { id, goal, send: false, reply: replyInto(out) });
       const text = await waitFor(deps, budgetMs, 5_000, async () =>
         existsSync(out) ? readFileSync(out, "utf8") : undefined,
       );
@@ -108,10 +109,10 @@ const realDeps = (config: DoriConfig): EvalDeps => {
       }
     },
     macBlocked: async () => {
-      if (isStopped(config)) return "멈춤 스위치가 켜져 있어요(dori-skill mac resume)";
+      if (isStopped(superagentHost(config))) return "멈춤 스위치가 켜져 있어요(dori-skill mac resume)";
       if (macWorking(config)) return "맥손이 다른 일을 하는 중이에요";
       if (existsSync(macStalePath(config))) return "맥손 탭을 새 코드로 다시 띄우지 못해 옛 코드예요";
-      const queued = readdirSync(macDir(config, "queue")).filter((f) => f.endsWith(".json")).length;
+      const queued = readdirSync(macDir(superagentHost(config), "queue")).filter((f) => f.endsWith(".json")).length;
       if (queued) return `맥손 줄에 다른 일이 ${queued}개 있어요`;
       const serving = await run(["pgrep", "-f", MAC_SERVE], { timeoutMs: 10_000 });
       return serving.code === 0 ? undefined : "맥손 탭(mac serve)이 안 떠 있어요";

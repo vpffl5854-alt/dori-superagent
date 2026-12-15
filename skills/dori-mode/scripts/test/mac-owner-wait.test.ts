@@ -5,13 +5,15 @@ import { join } from "node:path";
 
 import type { BrowserCmd, BrowserResult } from "../src/browser-bridge.ts";
 import type { DoriConfig } from "../src/config.ts";
+import { type MacHost, superagentHost } from "../src/mac-host.ts";
 import { parseMacPress } from "../src/mac.ts";
 import type { Engine } from "../src/mac-engine.ts";
 import { OWNER_BUSY } from "../src/mac-run.ts";
 import { loginByOwner, markSolved, tabShot, waitOwner } from "../src/mac-owner-wait.ts";
 import { doWeb, type WebCtx, type WebPage } from "../src/mac-web.ts";
 
-const config = (): DoriConfig => ({ stateDir: mkdtempSync(join(tmpdir(), "owner-wait-")) }) as unknown as DoriConfig;
+const config = (): MacHost =>
+  superagentHost({ stateDir: mkdtempSync(join(tmpdir(), "owner-wait-")) } as unknown as DoriConfig);
 const idOf = (markup: unknown): string =>
   parseMacPress((markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]?.[0]?.callback_data)
     ?.id ?? "";

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 
-import type { DoriConfig } from "../src/config.ts";
+import type { MacHost } from "../src/mac-host.ts";
 import { stopPath } from "../src/mac-jobs.ts";
 import { askPassword, type Clock } from "../src/mac-password-ask.ts";
 import { keepSealed, publicKey } from "../src/mac-password.ts";
@@ -20,7 +20,7 @@ const fakeClock = (): Clock => {
 
 /** A 도리방 stand-in: when the 🔐 button goes out, the page answers with what `answer` builds from its id and nonce. */
 const pageAnswers =
-  (c: DoriConfig, pub: string, said: string[], answer: (id: string, n: string) => unknown) =>
+  (c: MacHost, pub: string, said: string[], answer: (id: string, n: string) => unknown) =>
   async (text: string, markup?: unknown) => {
     said.push(text);
     const url = (markup as { keyboard?: { web_app: { url: string } }[][] })?.keyboard?.[0]?.[0]?.web_app.url;
@@ -47,7 +47,7 @@ test("a bare 🔐 ask refuses a password sealed for another request and gives up
 
 test("the power 🔐 wait has its own setting: the sheet's passwordWaitMs does not shorten it", async () => {
   const said: string[] = [];
-  const c = { ...cfg(), mac: { passwordWaitMs: 1, powerPasswordWaitMs: 2_100 } } as DoriConfig;
+  const c = { ...cfg(), mac: { passwordWaitMs: 1, powerPasswordWaitMs: 2_100 } };
   let t = 0;
   const clock = {
     now: () => t,
@@ -62,7 +62,7 @@ test("the power 🔐 wait has its own setting: the sheet's passwordWaitMs does n
 
 test("with only the sheet's passwordWaitMs set, the power 🔐 waits its own 3 minutes (fake clock)", async () => {
   const said: string[] = [];
-  const c = { ...cfg(), mac: { passwordWaitMs: 1 } } as DoriConfig;
+  const c = { ...cfg(), mac: { passwordWaitMs: 1 } };
   expect(await askPassword(c, "맥 종료", async (x) => void said.push(x), undefined, fakeClock())).toBeUndefined();
   expect(said[0]).toContain("(3분 기다려요)");
   expect(said.at(-1)).toBe("암호가 안 와서 그만뒀어요");

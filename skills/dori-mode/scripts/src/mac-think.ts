@@ -4,8 +4,7 @@
  * Sonnet is Claude Code headless on the owner's Claude subscription, no tools, one turn.
  */
 import type { Tier } from "./mac-brain.ts";
-import { askOmoProvider, type Thought } from "./omo-provider.ts";
-import type { Runner } from "./run.ts";
+import type { MacHost, MacRunner, Thought } from "./mac-host.ts";
 
 export type ThinkConfig = {
   /** OmO provider DeepSeek is reached through, and its model id there. */
@@ -19,10 +18,10 @@ export type { Thought };
 
 const ASK_MS = 120_000;
 
-export const askDeepseek = (c: ThinkConfig, prompt: string): Promise<Thought> =>
-  askOmoProvider(c.provider ?? "tokenharbor", c.deepseekModel ?? "deepseek-v4.1-flash-1017", prompt, ASK_MS);
+export const askDeepseek = (host: Pick<MacHost, "ask">, c: ThinkConfig, prompt: string): Promise<Thought> =>
+  host.ask(c.provider ?? "tokenharbor", c.deepseekModel ?? "deepseek-v4.1-flash-1017", prompt, ASK_MS);
 
-export const askSonnet = async (c: ThinkConfig, prompt: string, run: Runner, cwd: string): Promise<Thought> => {
+export const askSonnet = async (c: ThinkConfig, prompt: string, run: MacRunner, cwd: string): Promise<Thought> => {
   const r = await run(
     [
       c.claude ?? "claude",
@@ -49,5 +48,10 @@ export const askSonnet = async (c: ThinkConfig, prompt: string, run: Runner, cwd
   return { text: o.result };
 };
 
-export const ask = (tier: Tier, c: ThinkConfig, prompt: string, run: Runner, cwd: string): Promise<Thought> =>
-  tier === "sonnet" ? askSonnet(c, prompt, run, cwd) : askDeepseek(c, prompt);
+export const ask = (
+  host: Pick<MacHost, "ask" | "run">,
+  tier: Tier,
+  c: ThinkConfig,
+  prompt: string,
+  cwd: string,
+): Promise<Thought> => (tier === "sonnet" ? askSonnet(c, prompt, host.run, cwd) : askDeepseek(host, c, prompt));

@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, sep } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { isStopped, newId } from "./mac-jobs.ts";
+import { superagentHost } from "./mac-host.ts";
 
 const iphoneDir = (config: DoriConfig, ...parts: string[]): string => {
   const dir = join(config.stateDir, "iphone");
@@ -188,7 +189,8 @@ const within = async <T>(p: Promise<T>, ms: number): Promise<T> => {
 /** Asks 도리방 and waits; true only when the owner pressed 진행. */
 export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps): Promise<boolean> => {
   const shot = takeShot(a.shot);
-  if (isStopped(config)) {
+  const stopped = () => isStopped(superagentHost(config));
+  if (stopped()) {
     console.log("IPHONE_APPROVE_STOPPED");
     return false;
   }
@@ -224,8 +226,8 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
     console.log(`IPHONE_APPROVE_HELD ${id} ${pending}`);
     for (let t = waitMs; t > 0 && left() > 0; t -= tickMs) {
       await sleep(tickMs);
-      if (isStopped(config) || d.aborted?.()) {
-        why = isStopped(config) ? '"멈춰"라서' : "아이폰 손이 기다림을 그만둬서";
+      if (stopped() || d.aborted?.()) {
+        why = stopped() ? '"멈춰"라서' : "아이폰 손이 기다림을 그만둬서";
         break;
       }
       if (existsSync(decided)) return take(decided) === "go";

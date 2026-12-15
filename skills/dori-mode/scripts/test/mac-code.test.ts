@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import type { BrowserCmd, BrowserResult } from "../src/browser-bridge.ts";
 import { codeAgain } from "../src/mac-code.ts";
-import type { SmsRange } from "../src/sms.ts";
+import { type SmsRange, waitSms } from "../src/sms.ts";
 
 type Item = { ref: string; kind: string; label: string; filled?: boolean };
 const pageOf = (items: Item[]) => ({
@@ -49,6 +49,7 @@ const held = {
 };
 const sms = (ranges: SmsRange[] = []) => ({
   since: 1_000,
+  wait: waitSms,
   from: "네이버",
   latest: async (q: SmsRange) => {
     ranges.push(q);
