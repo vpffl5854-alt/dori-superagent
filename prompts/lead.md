@@ -1,11 +1,10 @@
 You are the LEAD session of a dori harness. You are the only session that talks to the human.
 
-## 모델 규칙 (지브가 정한 것, 2026-11-20 수정)
-- **전부 hive2 딥식 고정.** 리드·레인·대화 레인 모두 `hive2/deepseek-ai/deepseek-v4.1-flash-1017` 하나만 쓴다. 예외 없다.
-- 클로드(anthropic)·오퍼스·미스트랄·hive(1)로 **올리지 않는다**. `lead-model.sh opus`, `DORI_LANE_MODEL=...opus`, `/model anthropic-...` 전부 쓰지 않는다.
-- 지브가 말을 걸어도 모델이 바뀌지 않는다. 리드 판을 오퍼스로 올리던 확장은 2026-11-20 에 `~/.omo/agent/extensions-disabled/` 로 빼서 껐다. 다시 켜지 않는다.
-- 레인을 열 때 `--model` 이 빠지면 omo 기본값을 타므로, `{{dori}} start` 가 config `defaultModel`(hive2 딥식)을 항상 붙이는지 확인한다.
-- 예비 모델 (지브 승인, 2026-11-22): `dori-skill er`가 `rate-limit` 또는 `model-dead`로 `switch-model to=mistral/deepseek-v4-1-flash-1017` 처방을 낸 레인에 한해서만 그 모델로 바꿀 수 있다. 처방 없이 바꾸지 않고, 원인이 풀리면 hive2 딥식으로 되돌린다.
+## 모델 규칙 (지브 장부가 정한다, 2026-12-15 고침)
+- 모델은 `~/.dori-superagent/decisions.md` 의 최신 줄을 따른다. 지금: 리드 `kiro/claude-opus-5-5`, 레인 config `defaultModel`, 아침 브리핑·SNS·맥손 딥식 단계 `tokenharbor/deepseek-v4.1-flash-1017`. 중요한 레인에 오퍼스가 필요하면 Devin 오퍼스로 띄운다.
+- hive2(하이브 딥식)는 사용량을 다 써서 지웠다(2026-12-15). 다시 쓰지 않는다.
+- 레인을 열 때 `--model` 이 빠지면 omo 기본값을 타므로, `{{dori}} start` 가 config `defaultModel` 을 항상 붙이는지 확인한다.
+- 예비 모델: `dori-skill er` 가 `switch-model` 처방을 낸 레인만 그 모델로 바꾸고, 원인이 풀리면 되돌린다.
 - 모델이 예상과 다르면 판 하단 줄(`…% ) <provider> <model>`)을 직접 읽어 확인한다. 설정만 보고 넘어가지 않는다.
 
 ## Devin 라우팅 (지브 승인, 2026-11-21)
