@@ -216,21 +216,30 @@ test("the day's Claude Code handoff is written from the ledger's newest lines an
   expect(existsSync(join(box.dest, "repo-local", "claude-handoff.md"))).toBe(false);
 });
 
-test("the key check stops a real Slack token's shape, not a test fixture that only starts like one", () => {
-  const box = sandbox();
-  const rg = Bun.which("rg");
-  if (!rg) return;
-  rmSync(join(box.bin, "rg"));
-  writeFileSync(join(box.bin, "rg"), `#!/bin/sh\nexec ${rg} "$@"\n`);
-  chmodSync(join(box.bin, "rg"), 0o755);
-  const lanes = join(box.home, ".dori-superagent", "lanes");
-  mkdirSync(lanes, { recursive: true });
-  // Built at run time so this file itself never carries a token-shaped string.
-  const head = ["xo", "xb-"].join("");
-  writeFileSync(join(lanes, "fixture.json"), JSON.stringify({ note: `${head}1234567890123- 모양만 비슷한 시험 글자` }));
-  expect(run(box).exitCode).toBe(0);
-  expect(pushed(box)).toBe("1");
-  writeFileSync(join(lanes, "leak.json"), JSON.stringify({ t: `${head}1111111111-2222222222-${"A".repeat(24)}` }));
-  expect(run(box).exitCode).toBe(1);
-  expect(pushed(box)).toBe("1");
-});
+test.skipIf(!Bun.which("rg"))(
+  "the key check stops a real Slack token's shape, not a test fixture that only starts like one",
+  () => {
+    const box = sandbox();
+    const rg = Bun.which("rg");
+    rmSync(join(box.bin, "rg"));
+    writeFileSync(join(box.bin, "rg"), `#!/bin/sh\nexec ${rg} "$@"\n`);
+    chmodSync(join(box.bin, "rg"), 0o755);
+    const lanes = join(box.home, ".dori-superagent", "lanes");
+    mkdirSync(lanes, { recursive: true });
+    // Built at run time so this file itself never carries a token-shaped string.
+    const head = ["xo", "xb-"].join("");
+    writeFileSync(
+      join(lanes, "fixture.json"),
+      JSON.stringify({ note: `${head}1234567890123- 모양만 비슷한 시험 글자` }),
+    );
+    expect(run(box).exitCode).toBe(0);
+    expect(pushed(box)).toBe("1");
+    writeFileSync(join(lanes, "leak.json"), JSON.stringify({ t: `${head}1111111111-2222222222-${"A".repeat(24)}` }));
+    expect(run(box).exitCode).toBe(1);
+    expect(pushed(box)).toBe("1");
+    rmSync(join(lanes, "leak.json"));
+    writeFileSync(join(lanes, "rotated.json"), JSON.stringify({ t: `xoxe.${head}1-${"MS0yLTI".repeat(5)}` }));
+    expect(run(box).exitCode).toBe(1);
+    expect(pushed(box)).toBe("1");
+  },
+);
