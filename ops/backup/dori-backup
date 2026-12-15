@@ -22,6 +22,9 @@ stop() {
   exit 1
 }
 
+# Claude Code 인수인계서를 먼저 새로 쓴다(지브 2026-12-15): 아래에서 백업이 멈춰도 인수인계서는 그날 것이 남는다.
+# 시각·판 상태가 늘 바뀌는 글이라 백업 저장소엔 넣지 않는다(넣으면 "바뀐 게 없으면 커밋 없음"이 깨진다).
+DORI_HOME="$HOME_DIR" "$(dirname "$0")/claude-handoff" || log "CLAUDE_HANDOFF_FAILED"
 if [ ! -d "$DEST/.git" ]; then
   mkdir -p "$DEST" && git -C "$DEST" init -q -b main && git -C "$DEST" remote add origin "$REMOTE"
 fi
