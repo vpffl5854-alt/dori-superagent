@@ -4,7 +4,7 @@
  */
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { DoriConfig } from "./config.ts";
+import type { MacState } from "./mac-host.ts";
 import { macDir } from "./mac-jobs.ts";
 import { type PowerJob, powerJobStale, powerStaleSay } from "./mac-power.ts";
 
@@ -28,9 +28,9 @@ export const reportQueuedPower = async (
 };
 
 /** `mac stop`: drops every queued power-off and answers their ids; other queued work stays. */
-export const dropQueuedPower = (config: DoriConfig): string[] => {
+export const dropQueuedPower = (host: MacState): string[] => {
   const dropped: string[] = [];
-  const dir = macDir(config, "queue");
+  const dir = macDir(host, "queue");
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
     const path = join(dir, f);
     const job = JSON.parse(readFileSync(path, "utf8")) as { id?: string; power?: unknown };

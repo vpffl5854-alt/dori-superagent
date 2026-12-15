@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { codeField, fillCode } from "../src/mac-login.ts";
+import { waitSms } from "../src/sms.ts";
 import { doWeb, type WebPage } from "../src/mac-web.ts";
 
 test("codeField: 차 있는 칸은 건너뛰고 빈 칸을 고르며, 모두 차 있으면 넣을 칸을 주지 않는다", () => {
@@ -54,6 +55,7 @@ test("fillCode: 문자를 기다리는 사이 칸이 차면 넣지 않는다(지
   const sent: unknown[] = [];
   const deps = {
     browser: async (c: unknown) => (sent.push(c), { ok: true }),
+    wait: waitSms,
     since: 1,
     from: "네이버",
     latest: async () => ({ t: 1, from: "네이버", text: "[Web발신] 인증번호 [482911]", code: "482911" }),

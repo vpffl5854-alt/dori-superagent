@@ -6,13 +6,12 @@
  * normal path.)
  */
 import { appendFileSync } from "node:fs";
-import type { DoriConfig } from "./config.ts";
+import type { MacHost, MacRunner } from "./mac-host.ts";
 import { isStopped, macDir } from "./mac-jobs.ts";
 import { askPassword } from "./mac-password-ask.ts";
-import { run, type Runner } from "./run.ts";
 
 export type PowerDeps = {
-  readonly run: Runner;
+  readonly run: MacRunner;
   readonly askPassword: (why: string) => Promise<string | undefined>;
   readonly sudo: (pw: string, argv: readonly string[]) => Promise<{ code: number; err: string }>;
   /** The owner's 멈춰 (`mac stop`): read before every step, so a wrongly routed "컴 꺼줘" can still be stopped. */
@@ -74,12 +73,12 @@ export const sudoWith = async (pw: string, argv: readonly string[]): Promise<{ c
 };
 
 /** The real deps: 도리방's 🔐, `sudo -S`, the owner's 멈춰 and `<stateDir>/mac/power.log`. */
-export const powerDeps = (config: DoriConfig): PowerDeps => ({
-  run,
+export const powerDeps = (host: MacHost): PowerDeps => ({
+  run: host.run,
   sudo: sudoWith,
-  askPassword: (why) => askPassword(config, why),
-  stopped: () => isStopped(config),
-  record: (line) => appendFileSync(macDir(config, "power.log"), `${line}\n`),
+  askPassword: (why) => askPassword(host, why),
+  stopped: () => isStopped(host),
+  record: (line) => appendFileSync(macDir(host, "power.log"), `${line}\n`),
 });
 
 /** How long a queued power-off stays valid: a `mac do` or a 멈춰 that kept 맥손 busy must not turn the Mac off later. */

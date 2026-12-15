@@ -3,15 +3,16 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type DoriConfig, defaultConfig } from "../src/config.ts";
+import { defaultConfig } from "../src/config.ts";
+import { type MacHost, superagentHost } from "../src/mac-host.ts";
 import { hidIdleMs } from "../src/mac-jobs.ts";
 import type { Engine, Reply } from "../src/mac-engine.ts";
 import { sheetMark } from "../src/mac-password-choices.ts";
 import { helperPath, keepSealed, passwordChoices, publicKey, sheetAsks, waitPassword } from "../src/mac-password.ts";
 
-export const cfg = (): DoriConfig => {
+export const cfg = (): MacHost => {
   const d = mkdtempSync(join(tmpdir(), "mac-pw-"));
-  return { ...defaultConfig(d), stateDir: join(d, "state") };
+  return superagentHost({ ...defaultConfig(d), stateDir: join(d, "state") });
 };
 /** What the 🔐 page does in Telegram: seal {id, n, pw} with the Mac's public key. */
 export const seal = async (pub: string, body: unknown): Promise<string> => {
@@ -198,7 +199,7 @@ const kbOf = (markup: unknown) =>
   );
 
 test("when the sheet changes while 도리방 answers, nothing is typed and new buttons go out", async () => {
-  const c = { ...cfg(), mac: { passwordPollMs: 100 } } as DoriConfig;
+  const c = { ...cfg(), mac: { passwordPollMs: 100 } };
   const pub = await publicKey(c);
   const { e, shows } = sheets({ "9": access("dori-discord-token") });
   const said: { text: string; markup?: unknown }[] = [];
@@ -223,7 +224,7 @@ test("when the sheet changes while 도리방 answers, nothing is typed and new b
 });
 
 test("with two sheets up, the one being answered is the one watched", async () => {
-  const c = { ...cfg(), mac: { passwordPollMs: 100 } } as DoriConfig;
+  const c = { ...cfg(), mac: { passwordPollMs: 100 } };
   const { e, shows } = sheets({ "8": plain, "9": access("dori-x") });
   setTimeout(() => delete shows["9"], 300);
   const said: string[] = [];

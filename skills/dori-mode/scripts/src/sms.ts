@@ -2,8 +2,6 @@
  * 인증문자: 지브 아이폰 단축어가 도리톡 대문에 보낸 문자를 맥손이 꺼내 쓴다. 보내는 열쇠는 폰 단축어에만 있고,
  * 꺼내는 열쇠는 맥 다리와 같은 허브 열쇠(키체인 doritalk-hub-key 또는 DORITALK_HUB_KEY)다. 맥은 묻기만 하고 문자를 남기지 않는다.
  */
-import type { DoriConfig } from "./config.ts";
-import { dorichatBot } from "./dorichat-bot.ts";
 import { run } from "./run.ts";
 
 export const SMS_API = "https://doritalk.lsh5854.workers.dev/api";
@@ -127,21 +125,6 @@ export const waitSms = async (
     left -= step;
   }
 };
-
-export const sayRoom =
-  (config: DoriConfig) =>
-  async (text: string): Promise<void> => {
-    const bot = dorichatBot(config);
-    if (bot?.cfg.chatId) await bot.tg.send({ chatId: bot.cfg.chatId }, text);
-  };
-
-/** What 맥손's code op needs from this Mac: the door, 도리방, the stop switch, and when the task started. */
-export const smsDeps = (config: DoriConfig, since: number, stopped: () => boolean) => ({
-  since,
-  latest: smsFetchOf(),
-  ask: sayRoom(config),
-  stopped,
-});
 
 /** The stderr line: never the code itself, since the pane log keeps it. */
 export const smsLine = (s: SmsHit): string =>

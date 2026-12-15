@@ -4,8 +4,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readSecretValue, writeSecretOnce } from "../../../../src/vault.ts";
-import type { DoriConfig } from "./config.ts";
+import type { MacHost, MacState } from "./mac-host.ts";
 import { macDir } from "./mac-jobs.ts";
 
 export const PAGE = "https://doritalk.lsh5854.workers.dev/pw";
@@ -13,18 +12,18 @@ const RSA = { name: "RSA-OAEP", hash: "SHA-256" } as const;
 export const b64u = (b: ArrayBuffer | Uint8Array): string => Buffer.from(b as ArrayBuffer).toString("base64url");
 
 const KEY_NAME = "mac-password.key";
-const keyFile = (config: DoriConfig): string => join(dirname(config.stateDir), "secrets", KEY_NAME);
+const keyFile = (host: MacState): string => join(dirname(host.stateDir), "secrets", KEY_NAME);
 /** The Mac's key pair: keychain `dori-mac-password.key` first, else the 0600 file. */
-const readKey = (config: DoriConfig): string => {
-  const value = readSecretValue(dirname(keyFile(config)), KEY_NAME);
-  if (!value) throw new Error(`no Mac password key (keychain dori-${KEY_NAME}, or ${keyFile(config)})`);
+const readKey = (host: MacHost): string => {
+  const value = host.secrets.read(dirname(keyFile(host)), KEY_NAME);
+  if (!value) throw new Error(`no Mac password key (keychain dori-${KEY_NAME}, or ${keyFile(host)})`);
   return value;
 };
 
 /** The Mac's key pair, made once: the private half in a 0600 file next to the other secrets, the public half returned. */
-export const publicKey = async (config: DoriConfig): Promise<string> => {
-  const f = keyFile(config);
-  if (!readSecretValue(dirname(f), KEY_NAME)) {
+export const publicKey = async (host: MacHost): Promise<string> => {
+  const f = keyFile(host);
+  if (!host.secrets.read(dirname(f), KEY_NAME)) {
     const k = await crypto.subtle.generateKey(
       { ...RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
       true,
@@ -34,16 +33,13 @@ export const publicKey = async (config: DoriConfig): Promise<string> => {
       priv: b64u(await crypto.subtle.exportKey("pkcs8", k.privateKey)),
       pub: b64u(await crypto.subtle.exportKey("spki", k.publicKey)),
     };
-    writeSecretOnce(f, JSON.stringify(pair));
+    host.secrets.writeOnce(f, JSON.stringify(pair));
   }
-  return (JSON.parse(readKey(config)) as { pub: string }).pub;
+  return (JSON.parse(readKey(host)) as { pub: string }).pub;
 };
 
-export const openSealed = async (
-  config: DoriConfig,
-  sealed: string,
-): Promise<{ id?: string; n?: string; pw?: string }> => {
-  const { priv } = JSON.parse(readKey(config)) as { priv: string };
+export const openSealed = async (host: MacHost, sealed: string): Promise<{ id?: string; n?: string; pw?: string }> => {
+  const { priv } = JSON.parse(readKey(host)) as { priv: string };
   const key = await crypto.subtle.importKey("pkcs8", Buffer.from(priv, "base64url"), RSA, false, ["decrypt"]);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(RSA, key, Buffer.from(sealed, "base64"))));
 };
@@ -59,12 +55,12 @@ export const parseSealed = (data: string | undefined): { id: string; c: string }
     return undefined;
   }
 };
-export const inbox = (config: DoriConfig, id: string): string => {
-  mkdirSync(macDir(config, "password"), { recursive: true, mode: 0o700 });
-  return macDir(config, "password", id);
+export const inbox = (host: MacState, id: string): string => {
+  mkdirSync(macDir(host, "password"), { recursive: true, mode: 0o700 });
+  return macDir(host, "password", id);
 };
 /** 도리방's listener drops the sealed text here for the task that asked (only the owner's message counts). */
-export const keepSealed = (config: DoriConfig, s: { id: string; c: string }): void =>
-  writeFileSync(inbox(config, s.id), s.c, { mode: 0o600 });
+export const keepSealed = (host: MacState, s: { id: string; c: string }): void =>
+  writeFileSync(inbox(host, s.id), s.c, { mode: 0o600 });
 
 export const pageUrl = (base: string, id: string, n: string, pub: string): string => `${base}#id=${id}&n=${n}&k=${pub}`;

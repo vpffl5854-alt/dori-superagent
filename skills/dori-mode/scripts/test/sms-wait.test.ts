@@ -99,6 +99,7 @@ test("fillCode: 대문에 못 물으면 '문자 안 옴'이 아니라 그 까닭
     "인증번호",
     {
       browser: w.browser,
+      wait: waitSms,
       since: 1,
       latest: async () => {
         throw new Error("허브 열쇠가 없어요 (키체인 doritalk-hub-key 또는 DORITALK_HUB_KEY)");
@@ -120,6 +121,7 @@ test("fillCode: 대문에 못 물으면 '문자 안 옴'이 아니라 그 까닭
     "인증번호",
     {
       browser: w.browser,
+      wait: waitSms,
       since: 1,
       from: "네이버",
       latest: async (r) => {
