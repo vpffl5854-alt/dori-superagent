@@ -111,8 +111,10 @@ Mac 에만 있던 것. 비밀 값(토큰)은 없다 — 다시 발급해서 `~/.
 MD
 
 # 비밀 값 검사: 텔레그램·디스코드 봇 토큰, OpenAI·GitHub·Slack·Google 키 모양. 하나라도 나오면 올리지 않는다.
+# 슬랙은 진짜 토큰 모양(xoxb-숫자-숫자-긴 글자)만 잡는다: 레인 기록 속 시험용 "xoxb-1234…-" 한 줄이
+# 2026-12-13부터 사흘 동안 백업을 통째로 막았다(지브 승인 2026-12-15).
 hits=$(rg -n -l -e '\b[0-9]{8,10}:[A-Za-z0-9_-]{30,}\b' -e '\b[MN][A-Za-z0-9_-]{23,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}\b' \
-  -e '\bsk-[A-Za-z0-9_-]{20,}' -e '\bgh[pousr]_[A-Za-z0-9]{30,}' -e '\bxox[abpr]-[A-Za-z0-9-]{10,}' -e '\bAIza[0-9A-Za-z_-]{30,}' \
+  -e '\bsk-[A-Za-z0-9_-]{20,}' -e '\bgh[pousr]_[A-Za-z0-9]{30,}' -e '\bxox[abpr]-[0-9]+-[0-9]+-[A-Za-z0-9-]{20,}' -e '\bAIza[0-9A-Za-z_-]{30,}' \
   "$DEST" --glob '!.git' 2>/dev/null)
 if [ -n "$hits" ]; then
   log "BACKUP_BLOCKED secret-looking text in: $(echo "$hits" | tr '\n' ' ')"
