@@ -596,9 +596,7 @@ def code_option_text(queue):
     return ""
 
 
-def launches(segment, depth=0, quote=None, outer=False, tail=False):
-    if tail:
-        return None
+def launches(segment, depth=0, quote=None, outer=False):
     """이 조각이 디버거를 띄우면 그 이름, 아니면 None. outer 면 사용자가 쓴 명령 그 자체의 조각이다."""
     queue = list(words(segment, quote))
 
@@ -775,11 +773,8 @@ def find_command(cmd, depth=0, code=False):
         if hit:
             return hit
     pieces = split_code(cmd) if code else split_unquoted(cmd)
-    csplit = pieces
-    for k, (seg, quote) in enumerate(pieces):
-        tail = len(seg.strip()) > 1 and seg.lstrip()[:1] == SUBSTITUTION
-        body = seg.lstrip().lstrip(SUBSTITUTION) if tail else seg
-        hit = launches(body, depth, quote, depth == 0, tail)
+    for seg, quote in pieces:
+        hit = launches(seg, depth, quote, depth == 0)
         if hit:
             return hit
         body = seg.lstrip()
