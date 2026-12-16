@@ -74,6 +74,9 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     "php -r 'system(\"lldb\")'",
     "Deno.run({cmd:[\"lldb\"]})",
     "node -e 'require(\"child_process\").execFile(\"/usr/bin/lldb\")'",
+    "python3 -c 'import subprocess; subprocess.check_call([\"lldb\"])'",
+    "python3 -c 'import os; os.execvp(\"lldb\", [\"lldb\"])'",
+    "perl -e 'exec \"lldb\"'",
   ])
     expect([c, run(c)]).toEqual([c, 2]);
 });
@@ -115,8 +118,15 @@ test("reading about a debugger, or another tool, is let through", () => {
     "bun test && git commit -m 'drop spawn(\"lldb\")'",
     "python3 -c 'print(\"lldb\")'",
     "node -e 'console.log(\"lldb\")'",
+    "echo '-c lldb'",
+    "rg -c lldb src/",
+    "tmux ls",
+    "screen -ls",
+    "watch -n1 date",
+    "osascript -e 'display notification \"x\"'",
   ])
     expect([c, run(c)]).toEqual([c, 0]);
+  for (const c of ["tmux ls; lldb ./a", "watch -n1 lldb"]) expect([c, run(c)]).toEqual([c, 2]);
   expect(run("lldb ./a.out", "read")).toBe(0);
   expect(run("lldb ./a.out", "edit")).toBe(0);
 });

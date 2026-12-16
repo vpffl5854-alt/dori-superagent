@@ -24,11 +24,7 @@ MEASURE_ONLY = {"nohup", "command", "time"}
 SEPARATORS = {"$(", "`", "(", ")", "&&", "||", ";", "&", "|", "\n"}
 DOUBLE_QUOTED_SEPARATORS = {"$(", "`"}
 # 글 한가운데 온 구분자($(·` 밖의 ; 등)는 새 명령이 아니라 앞 낱말에 이어지는 글자다.
-SUBSTUTION = "\x7f"
-# 낱말이 따옴표에서 시작했거나(그 안에서 끝난 모양) 그 낱말 앞에 따옴표만 있던 자리. 낱말 경계가 따옴표로 어긋났다.
-UNQUOTED = "\x7e"
-# 열린 따옴표에서 끝난 낱말 끝 표식.
-# 따옴표로 끝난 낱말 끝에 붙는 표식: 그 낱말 경계는 따옴표 안이다.
+SUBSTITUTION = "\x7f"
 # 값 있는 옵션(-n 5, -o 값)의 값은 건너뛰고 실행 명령을 찾는다. None 이면 이 명령의 옵션은 모두 값 없음.
 ARG_TAKING = {
     "xargs": {"-a", "-d", "-e", "-E", "-I", "-L", "-n", "-P", "-s"},
@@ -62,7 +58,13 @@ MAX_DEPTH = 4
 # 호출 인자: spawn("lldb"), spawn(["lldb", ...]), execFile('/usr/bin/lldb'), subprocess.run(["lldb"]).
 # 이름을 정규식 안에서 | 로 잇지 않고 하나씩 돌린다(이 맥의 python3.9 re 에서 이름을 이은 패턴이 안 맞는다).
 EXEC_CALLS = (
-    "system(", "exec(", "shell_exec(", "passthru(", "popen(", "proc_open(", "require(")
+    "system(",
+    "exec(",
+    "shell_exec(",
+    "passthru(",
+    "popen(",
+    "proc_open(",
+)
 EXEC_NAMES = (
     "spawn",
     "spawnSync",
@@ -75,6 +77,20 @@ EXEC_NAMES = (
     "call",
     "Popen",
     "Command",
+    "check_call",
+    "check_output",
+    "execv",
+    "execve",
+    "execvp",
+    "execvpe",
+    "execl",
+    "execlp",
+    "spawnv",
+    "spawnve",
+    "spawnvp",
+    "spawnl",
+    "posix_spawn",
+    "posix_spawnp",
 )
 # 경계는 ^·.$·공백·;|&() 중 하나로만 본다. 부정 문자클래스([^…])로 경계를 보면 이 맥의 python3.9 re 가
 # ".spawn(" 뒤 이름을 놓친다(실측).
@@ -95,7 +111,7 @@ def words(segment, quote=None):
     그 따옴표를 짝지어(앞에 열린 것이 없으면 앞에, 끝에 열린 것이 아니면 끝에) 닫는다.
     작은따옴표 조각은 모두 글이라 따옴표를 떼고 읽는다.
     """
-    segment = segment.replace(SUBSTUTION, "")
+    segment = segment.replace(SUBSTITUTION, "")
     if segment.endswith("'") or quote == "'":
         return _split(segment.replace("'", ""))
     if segment.endswith('"'):
@@ -160,7 +176,7 @@ def subst_end(text, start):
     return n
 
 
-def split_unquoted(text, separators=SEPARATORS, inherit=False):
+def split_unquoted(text, separators=SEPARATORS):
     """따옴표 밖에서만 구분자로 쪼갠다. 작은따옴표 안은 쪼개지 않고, 큰따옴표 안은 $( 와 ` 만 쪼갠다(실제로 실행된다).
 
     조각마다 (글, 그 조각이 시작할 때 열려 있던 따옴표) 를 들려준다. 큰따옴표 안의 $( 로 가른
@@ -193,23 +209,23 @@ def split_unquoted(text, separators=SEPARATORS, inherit=False):
             continue
         if quote == '"' and pair == "$(":
             joined = "".join(buf).split()
-            buf.append(SUBSTUTION)
+            buf.append(SUBSTITUTION)
             pieces.append(("".join(buf), quote))
             end = subst_end(text, i)
             for seg, q in split_unquoted(text[i + 2 : end - 1], separators):
                 pieces.append((seg, q))
             # 치환은 한 낱말 안에 이어진다: "$(x); y" 의 ; 는 낱말 글자다.
-            buf = [SUBSTUTION] if joined else []
+            buf = [SUBSTITUTION] if joined else []
             i = end
             continue
         if quote == '"' and ch == "`":
             joined = "".join(buf).split()
-            buf.append(SUBSTUTION)
+            buf.append(SUBSTITUTION)
             pieces.append(("".join(buf), quote))
             end = backtick_end(text, i)
             for seg, q in split_unquoted(text[i + 1 : end - 1], separators):
                 pieces.append((seg, q))
-            buf = [SUBSTUTION] if joined else []
+            buf = [SUBSTITUTION] if joined else []
             i = end
             continue
         if pair in separators and (quote is None or pair in DOUBLE_QUOTED_SEPARATORS):
@@ -262,13 +278,25 @@ def sh_code(args):
     return None
 
 
-def runner_sources(name, args, segment=None):
+def runner_sources(name, args):
     """인용 인자로 띄우는 러너가 실행할 문자열들. watch·script·tmux new -d·screen -dm·osascript -e."""
     args = [bare(a) for a in args if a]
     if not args:
         return []
     if name == "watch":
-        return [" ".join(args)]
+        found = []
+        skip = False
+        for arg in args:
+            if skip:
+                skip = False
+                continue
+            if arg in ("-n", "--interval"):
+                skip = True
+                continue
+            if arg.startswith(("-n", "--interval=")):
+                continue
+            found.append(arg)
+        return [" ".join(found)]
     if name == "script":
         return [args[-1]]
     if name == "tmux":
@@ -305,16 +333,10 @@ def runner_sources(name, args, segment=None):
         found = [" ".join(scripts)] if scripts else []
     return found
 
-
-def expand_sh(args):
-    """sh -c 는 다음 한 인자, -lc 처럼 붙은 ci 도 그 뒤 인자를 코드로 받는다."""
-    return sh_code(args)
-
-
 def code_sources(name, args):
     """이 명령에서 코드로 실행되는 문자열들. sh 계열이면 스크립트 한 덩이, 코드를 받는 명령만 코드 옵션 뒤 전부."""
     if name in SHELLS:
-        script = expand_sh(args)
+        script = sh_code(args)
         return [script] if script is not None else []
     if name in EVAL_LIKE:
         return [" ".join(args)] if args else []
@@ -337,14 +359,6 @@ def code_sources(name, args):
         if arg.startswith(("-e", "-c")) and len(arg) > 2:
             found.append(arg[2:])
         i += 1
-    return found
-
-
-def call_arguments(text):
-    """호출 인자 자리에 오는 따옴표 낱말들. 글을 출력하는 명령(echo·printf·git …)의 인자는 실행이 아니라 글이라 보지 않는다."""
-    found = []
-    for name in EXEC_NAMES:
-        found.extend(m.group(2) for m in re.finditer(ARG_HEAD % name, text))
     return found
 
 
@@ -387,12 +401,12 @@ def shell_code_check(queue, depth):
 def skip_past_code(args):
     for i, arg in enumerate(args):
         if sh_flag(bare(arg)):
-            return [t for t in args[i + 2 :] if t and t != UNQUOTED]
-    return [t for t in args if t and t != UNQUOTED]
+            return [t for t in args[i + 2 :] if t]
+    return [t for t in args if t]
 
 
 def embedded_shell(queue):
-    queue = [t for t in queue if t and t != SUBSTUTION]
+    queue = [t for t in queue if t and t != SUBSTITUTION]
     for k, t in enumerate(queue):
         if os.path.basename(bare(t).lstrip("'").lstrip('"')) not in SHELLS:
             continue
@@ -418,7 +432,7 @@ def runner_fragment(name, segment):
 
 
 def quoted_executable(segment):
-    plain = [t.replace('"', "") for t in segment.replace(SUBSTUTION, "").split()]
+    plain = [t.replace('"', "") for t in segment.replace(SUBSTITUTION, "").split()]
     for i, tok in enumerate(plain):
         name = os.path.basename(tok)
         if name in DEBUGGERS:
@@ -452,31 +466,43 @@ def split_code(text):
     return pieces
 
 
+    if not host_text:
+        return None
+    for word in joined.split():
+        if word.rstrip("([").endswith(EXEC_CALLS):
+            break
+    else:
+        return None
+    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", joined):
+        if m.group().rsplit(".", 1)[-1] not in EXEC_NAMES:
+            continue
+        after = joined[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
+        target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
+        if target in DEBUGGERS:
+            return target
+
+    return code_debugger(joined, True)
+
 def code_arguments(name, args, host_text=False):
     """코드 호스트가 옵션 뒤 낱말을 코드로 받으면 그 글을 본다.
 
-    글자 그대로는 글이다(print("lldb"), console.log("lldb")). 프로그램을 넘기는 호출(spawn("lldb"), Popen(["lldb"]))
-    자리에서 실행 이름이 나오거나, 코드 표기를 읽어 이름이 늘어놓은 낱말(process.spawn)이 있을 때만 막는다.
+    글자 그대로는 글이다(print("lldb")). 실행 자리의 이름(호출 인자·`exec lldb` 처럼 기호로 시작하는 조용한 실행 낱말)만 본다.
+    host_text 면 이 명령에 프로그램을 넘기는 호출이 있어 경로 인자(/usr/bin/lldb)도 실행 자리로 본다.
     """
     joined = " ".join(args)
     if name == "osascript":
-        osa = re.findall(r"[\\s\"'](?:[^\"'\\s]*/)?(lldb|lldb-server|debugserver)[\"'\\s;]?", joined)
+        osa = re.findall(r"[\s\"'](?:[^\"'\s]*/)?(lldb|lldb-server|debugserver)[\"'\s;]?", joined)
         if osa:
             return osa[0]
-    for call in EXEC_CALLS:
-        at = joined.find(call)
-        while at >= 0:
-            target = re.split(r"[\"'(),\s\]]", joined[at + len(call) :].lstrip(" \"'(["))[0]
-            if target and os.path.basename(target) in DEBUGGERS:
-                return os.path.basename(target)
-            at = joined.find(call, at + 1)
-    if not invokes_program(joined) and not host_text:
-        return None
-    for call in EXEC_NAMES:
-        for m in re.finditer(ARG_HEAD % call, joined):
-            target = os.path.basename(m.group(2))
-            if target in DEBUGGERS:
-                return target
+    # 따옴표가 풀린 코드의 호출 이름(execvp·check_call·system) 바로 뒤(괄호·따옴표·괄호열기)에 오는 이름만 본다.
+    calls = tuple(c.rstrip("(") for c in EXEC_CALLS) + EXEC_NAMES
+    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", joined):
+        if m.group().rsplit(".", 1)[-1] not in calls:
+            continue
+        after = joined[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
+        target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
+        if target in DEBUGGERS and os.path.basename(target) not in calls:
+            return target
     return None
 
 
@@ -490,32 +516,29 @@ def code_has_call(queue):
 
 
 def embedded_code(head, queue, segment):
-    code_at = [j for j, t in enumerate(queue) if j and SUBSTUTION in t] or [1]
-    hit = code_arguments(head, [bare(u) for u in queue[code_at[0] :]], invokes_program(segment))
+    code_at = [j for j, t in enumerate(queue) if j and SUBSTITUTION in t] or [1]
+    args = [bare(u) for u in queue[code_at[0] :]]
+    hit = code_arguments(head, args, invokes_program(segment))
     if hit:
         return hit
-    if invokes_program(segment):
-        for arg in call_arguments(segment):
-            if os.path.basename(arg) in DEBUGGERS:
-                return os.path.basename(arg)
-    return None
+    return code_debugger(" ".join(args), True)
 
 
 def launches(segment, depth=0, quote=None, outer=False):
     """이 조각이 디버거를 띄우면 그 이름, 아니면 None. outer 면 사용자가 쓴 명령 그 자체의 조각이다."""
     queue = list(words(segment, quote))
-    ragged = bool(quote) or any(SUBSTUTION in t or UNQUOTED in t for t in queue)
+    ragged = bool(quote) or any(SUBSTITUTION in t for t in queue)
     while queue:
         if not queue[0]:
             queue = queue[1:]
             continue
         head = os.path.basename(bare(queue[0]))
         if head in CODE_HOSTS or head in SHELLS or head in RUNNERS or head in SUBCOMMAND_OPTIONS or head in WRAPPERS:
-            queue = [t for t in queue if t not in (SUBSTUTION, UNQUOTED)]
+            queue = [t for t in queue if t != SUBSTITUTION]
             if not queue:
                 return None
             head = os.path.basename(bare(queue[0]))
-        if head not in SHELLS and any(SUBSTUTION in t for t in queue):
+        if head not in SHELLS and any(SUBSTITUTION in t for t in queue):
             embedded = embedded_shell(queue)
             if embedded:
                 return embedded
@@ -525,7 +548,7 @@ def launches(segment, depth=0, quote=None, outer=False):
                 return hit
             queue = skip_past_code(queue[1:])
             continue
-        if queue[0] == SUBSTUTION:
+        if queue[0] == SUBSTITUTION:
             ragged = True
             queue = [t for t in queue[1:] if t]
             continue
@@ -583,6 +606,10 @@ def launches(segment, depth=0, quote=None, outer=False):
         hit = find_command(source, depth + 1, True)
         if hit:
             return hit
+    if len(queue) > 2 and sh_flag(bare(queue[0])):
+        hit = find_command(" ".join(bare(t) for t in queue[1:]), depth + 1, True)
+        if hit:
+            return hit
     if ragged:
         return quoted_executable(segment)
     return None
@@ -590,13 +617,34 @@ def launches(segment, depth=0, quote=None, outer=False):
 
 def loose_code_names(head, queue):
     """따옴표가 풀린 코드 낱말 안에 프로그램 이름이 늘어놓여 있는지(Deno.Command("lldb"), system("lldb"))."""
-    if not any(SUBSTUTION in t for t in queue):
+    if not any(SUBSTITUTION in t for t in queue):
         return None
     for word in queue[1:]:
         for piece in re.split(r"[(\s]", bare(word)):
             tail = piece.split(".")[-1].strip("'\"")
             if tail in DEBUGGERS:
                 return tail
+    return None
+
+
+def code_debugger(text, quote=False):
+    """이 글에서 실행 이름으로 부르는 디버거. quote 면 따옴표 이름("lldb")도 본다.
+
+    글자 그대로는 글이다(print("lldb")). 호출·실행 이름 바로 뒤(괄호·따옴표·괄호열기)에 온 낱말만 본다.
+    """
+    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", text):
+        call = m.group().rsplit(".", 1)[-1]
+        if call not in EXEC_NAMES and call not in EXEC_CALLS:
+            continue
+        after = text[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
+        target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
+        if target in DEBUGGERS and os.path.basename(target) not in EXEC_NAMES:
+            return target
+    if quote:
+        for name in EXEC_NAMES:
+            hit = re.search(ARG_HEAD % name, text)
+            if hit and os.path.basename(hit.group(2)) in DEBUGGERS:
+                return os.path.basename(hit.group(2))
     return None
 
 
@@ -612,15 +660,6 @@ def find_command(cmd, depth=0, code=False):
             return hit
         if not hit and seg.lstrip().startswith("{"):
             hit = next((m for m in DEBUGGERS if m in seg), None)
-            if hit:
-                return hit
-        head = bare(seg).split()
-        if head and os.path.basename(head[0]) in RUNNERS:
-            for source in runner_sources(os.path.basename(head[0]), head[1:]):
-                hit = find_command(source, depth + 1, True)
-                if hit:
-                    return hit
-            hit = runner_quoted(os.path.basename(head[0]), seg)
             if hit:
                 return hit
     return None
