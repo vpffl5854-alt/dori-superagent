@@ -101,7 +101,16 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   let side =
     d.side && sideWas?.length === 2 && sideWas[0] && sideWas[1] ? { from: sideWas[0], to: sideWas[1] } : undefined;
   // Marked but never moved (a run that died before taking it, or a take that went back): nothing of 맥손's to check.
-  if (side && (await d.side?.head()) === side.from) {
+  // A checkout git cannot read is refused with the gate's own message, as plan() does, not thrown out of the deploy.
+  const sideAt = side
+    ? await d.side?.head().catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
+    : "";
+  if (sideAt instanceof Error) {
+    const why = `${d.side?.name} 저장소 — 확인 실패: ${sideAt.message.slice(0, 160)}`;
+    await d.tell({ outcome: "unsafe", to: head, text: `[배포] 배포본을 건드리지 않았어요: ${why}` });
+    return { outcome: "unsafe", from: head, to: head, lines: [why] };
+  }
+  if (side && sideAt === side.from) {
     d.state.write(SIDE_PENDING, "");
     side = undefined;
   }
@@ -138,7 +147,9 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   const same = to === head || (await d.git(["diff", "--quiet", head, to])).code === 0;
   const target = same ? head : to;
   // Remembered as keepOrRollBack writes it: with 맥손 moving, by what gets checked out (the live head if only 맥손 moves).
-  if (!o.force && d.state.read(BLOCKED) === blockKey(moved ? target : to, moved)) {
+  // A live tip that failed on its own stays refused while it would be taken again, even when 맥손 also moves.
+  const blocked = d.state.read(BLOCKED);
+  if (!o.force && (blocked === blockKey(moved ? target : to, moved) || (moved && !same && blocked === to))) {
     await d.tell({
       outcome: "blocked",
       to,
@@ -183,7 +194,8 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   if ((ff && ff.code !== 0) || sideFf) {
     // A live checkout that could not be put back holds untested code: the next run checks it instead of "nothing new".
     d.state.write(PENDING, undone && undone.code !== 0 ? `${head} ${to}` : "");
-    // Kept when 맥손 would not take: if it could not go back either, the next run checks it (else the mark is dropped).
+    // Kept whenever 맥손 would not take: the next run drops it when 맥손 is already back at `moved.from` (above), and
+    // checks it only when 맥손 could not go back.
     d.state.write(SIDE_PENDING, sideFf && moved ? `${moved.from} ${moved.to}` : "");
     const err = sideFf ? `${d.side?.name} 저장소: ${sideFf}` : (ff?.err ?? "");
     await d.tell({

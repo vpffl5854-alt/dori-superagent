@@ -13,7 +13,9 @@
 `macson-contract.ts`(맥손 `src/mac-host.ts` 와 글자까지 같아야 함), 배포가 맥손도 같이 받는 `deploy-side.ts` 만 남았다.
 
 ```
-도리방 "맥 …" / dori-skill mac do --text G [--queue]
+[슈퍼도리] 도리방 "맥 …" / dori-skill mac do --text G [--queue]
+  └ macson.ts 가 ~/macson 을 찾아 macson.cli(host, …) 로 넘김 (host = MacHost, 약속은 macson-contract.ts)
+[맥손 저장소 src/]
   └ mac-do.ts doAndReport
       ├ mac-quick.ts       빠른 명령(화면·볼륨·앱 열기): 모델 없이
       └ doGoal
@@ -23,16 +25,18 @@
               ├ 턴 반복(MAX_TURNS 25): prompt → think → parseDecision → doAct / doWeb
               │    실패 수로 딥식 → 소넷(nextTier, DEEPSEEK_FAILS 2, SONNET_FAILS 3)
               ├ mac-acts.ts   앱 손(엔진 AX 누르기·메뉴·단축키·입력)
-              ├ mac-web.ts    사파리 손(도리 손 확장 ↔ browser-bridge.ts 127.0.0.1:47613)
+              ├ mac-web.ts    사파리 손(MacHost.browser → 슈퍼도리 browser-bridge.ts 127.0.0.1:47613 → 도리 손 확장)
               ├ mac-login.ts  로그인 순간만 사파리 앞으로, 저장 암호 고르기
               ├ mac-captcha.ts / mac-password.ts / mac-code.ts  캡차·맥 암호·인증번호는 지브에게
               └ hold → mac-jobs.ts submit  위험 단계(결제·삭제·보내기·게시)는 도리방 [진행]/[버리기]
-mac-jobs.ts   큐(state/mac/queue), 승인 대기(pending), 멈춤 스위치(stop)
-mac-learn.ts  history.jsonl(밤 점검 재료), tips.json(앱마다 배운 요령 6개)
-cli-mac.ts    mac recipe save|run|list (recipes.json, 손으로 적은 순서)
-cli-approve.ts dori approve iphone (아이폰 손의 승인)
-mac-think.ts  딥식(omo hive2 직접) / 소넷(claude -p)
-live-eval-scenarios.ts macHead  배포 관문: 맥손 머리 시험
+맥손 mac-jobs.ts   큐(state/mac/queue), 승인 대기(pending), 멈춤 스위치(stop; 파일 위치는 약속 파일 stopFile)
+맥손 mac-learn.ts  history.jsonl(밤 점검 재료), tips.json(앱마다 배운 요령 6개)
+맥손 cli.ts        mac recipe save|run|list (recipes.json, 손으로 적은 순서)
+맥손 mac-think.ts  딥식(MacHost.ask → omo tokenharbor) / 소넷(claude -p)
+슈퍼도리 cli-mac.ts           `mac …` 명령을 맥손에 넘김(맥손이 없으면 맥손 기능만 꺼짐)
+슈퍼도리 cli-approve.ts       dori approve iphone (아이폰 손의 승인)
+슈퍼도리 macson-contract.ts   맥손 src/mac-host.ts 와 글자까지 같은 약속(멈춤 스위치 stopFile·stopWord 포함)
+슈퍼도리 live-eval-scenarios.ts macHead  배포 관문: 맥손 머리 시험
 ```
 
 ## 2. 설계서 ↔ 지금 ↔ 할 일
@@ -59,6 +63,8 @@ live-eval-scenarios.ts macHead  배포 관문: 맥손 머리 시험
 ## 4. 단계 계획 (작은 PR 하나씩)
 
 각 PR: 테스트(`bun run ci`) → `dori review` CLEAR → `dori merge` → 배포 뒤 맥손 머리 시험(`macHead`) 통과 확인.
+맥손 본체를 바꾸는 단계는 맥손 저장소(`~/macson`)에서 그 저장소의 `bun run ci` 로 시험한다. 약속(`src/mac-host.ts`)을
+바꾸면 슈퍼도리 `macson-contract.ts` 도 같은 글자로 같이 바꾼다.
 한 PR 은 동작을 바꾸지 않는 정리, 그다음 PR 이 새 동작, 식으로 나눈다.
 
 0. 이 문서.
