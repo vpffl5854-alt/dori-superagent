@@ -89,6 +89,9 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     "npx tsx -e 'require(\"child_process\").spawn(\"lldb\")'",
     "bunx -e 'require(\"child_process\").spawn(\"lldb\")'",
     "lua -e 'os.execute(\"lldb\")'",
+    "tsx -e 'require(\"child_process\").spawn(\"lldb\")'",
+    "ts-node -e 'require(\"child_process\").spawn(\"lldb\")'",
+    "Rscript -e 'system(\"lldb\")'",
     'echo "$(lldb)"',
   ])
     expect([c, run(c)]).toEqual([c, 2]);
@@ -140,6 +143,8 @@ test("reading about a debugger, or another tool, is let through", () => {
     'node "$(pwd)/a.js"',
     "uv run python -c 'print(1)'",
     "npx tsc --version",
+    "grep -c 'spawn(\"lldb\")' src/",
+    "echo 'os.execute(\"lldb\")'",
     "python3 tool.py --run lldb",
     "node x.js --exec lldb",
     'python3 "$(pwd)/x.py"',

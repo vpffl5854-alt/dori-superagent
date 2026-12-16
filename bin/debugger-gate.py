@@ -287,6 +287,10 @@ def bare(word):
     return word
 
 
+def code_flag(word):
+    flag = bare(word)
+    return flag in CODE_OPTIONS and flag != "-c"
+
 def sh_flag(word):
     flag = bare(word)
     return flag == "-c" or (flag.startswith("-") and not flag.startswith("--") and "c" in flag[1:])
@@ -569,11 +573,12 @@ def launches(segment, depth=0, quote=None, outer=False):
             queue = [t for t in queue if t != SUBSTITUTION]
             if not queue:
                 return None
-        if head not in CODE_HOSTS and not article:
+        if head not in CODE_HOSTS and head not in ("grep", "rg", "sed", "awk", "find") and not article:
             code = code_option_text(queue)
             hit = code_arguments("", [code]) if code else None
             if hit:
                 return hit
+            head = os.path.basename(bare(queue[0]))
             head = os.path.basename(bare(queue[0]))
         if head not in SHELLS and any(SUBSTITUTION in t for t in queue):
             embedded = embedded_shell(queue)
@@ -595,11 +600,10 @@ def launches(segment, depth=0, quote=None, outer=False):
                 if hit:
                     return hit
             return runner_fragment(head, segment)
-        if head in CODE_HOSTS:
-            if outer or code_has_call(queue):
-                hit = embedded_code(head, queue)
-                if hit:
-                    return hit
+        if head in CODE_HOSTS and (outer or code_has_call(queue) or any(code_flag(bare(t)) for t in queue[1:])):
+            hit = embedded_code(head, queue)
+            if hit:
+                return hit
         if ASSIGNMENT.match(queue[0]):
             if queue[0].startswith("BUN_DEBUGGER="):
                 return "BUN_DEBUGGER (테스트가 lldb-server 를 띄운다)"
@@ -679,11 +683,16 @@ def code_debugger(text, quote=False):
 
 
 
+def unescaped(src):
+    return src.replace(chr(92) + chr(34), chr(34)).replace(chr(92) + chr(39), chr(39))
+
+
 def find_command(cmd, depth=0, code=False):
     if ENV_DEBUG.search(cmd):
         return "BUN_DEBUGGER (테스트가 lldb-server 를 띄운다)"
     if len(cmd) >= 2 and cmd[0] == cmd[-1] and cmd[0] in "'\"":
         cmd = cmd[1:-1]
+    cmd = unescaped(cmd) if unescaped(cmd) != cmd else cmd
     pieces = split_code(cmd) if code else split_unquoted(cmd)
     for seg, quote in pieces:
         hit = launches(seg, depth, quote, depth == 0)
