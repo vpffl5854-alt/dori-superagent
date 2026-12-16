@@ -84,6 +84,8 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     "{ cd /tmp && lldb ./a; } 2>&1",
     "for f in *; do lldb $f; done",
     "if x; then lldb; fi",
+    "uv run python -c 'import subprocess; subprocess.run([\"lldb\"])'",
+    "pnpm exec node -e 'require(\"child_process\").spawn(\"lldb\")'",
     'echo "$(lldb)"',
   ])
     expect([c, run(c)]).toEqual([c, 2]);
@@ -133,6 +135,8 @@ test("reading about a debugger, or another tool, is let through", () => {
     "osascript -e 'display notification \"x\"'",
     "{ grep lldb log; } 2>&1",
     'node "$(pwd)/a.js"',
+    "python3 tool.py --run lldb",
+    "node x.js --exec lldb",
     'python3 "$(pwd)/x.py"',
     "{ grep lldb log; } > out",
     "{ ps aux | grep debugserver; }",

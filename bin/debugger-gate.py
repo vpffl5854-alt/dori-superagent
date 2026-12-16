@@ -20,7 +20,7 @@ import sys
 
 DEBUGGERS = {"lldb", "lldb-server", "debugserver"}
 WRAPPERS = {"sudo", "env", "xcrun", "exec", "command", "nohup", "time", "nice"}
-MEASURE_ONLY = {"nohup", "command", "time"}
+MEASURE_ONLY = {"nohup", "command"}
 SEPARATORS = {"$(", "`", "(", ")", "&&", "||", ";", "&", "|", "\n"}
 DOUBLE_QUOTED_SEPARATORS = {"$(", "`"}
 # 글 한가운데 온 구분자($(·` 밖의 ; 등)는 새 명령이 아니라 앞 낱말에 이어지는 글자다.
@@ -32,12 +32,22 @@ ARG_TAKING = {
 }
 # timeout 은 옵션(-s SIG, -k N) 뒤에 기간(5, 30s) 하나를 먼저 걷어 내고 실행 명령을 본다.
 TIMEOUT_OPTIONS = {"-s", "--signal", "-k", "--kill-after"}
+# 러너 접두어의 하위 명령 낱말(uv run, pnpm exec …)은 그 자체가 프로그램이 아니다.
+RUN_SUBCOMMANDS = {"run", "exec", "dlx", "x"}
 SUBCOMMAND_OPTIONS = {
     "nice": {"-n", "--adjustment"},
     "sudo": {"-u", "-g", "-p", "-C", "-h", "-U"},
     "env": {"-u", "--unset"},
     "xcrun": {"-sdk", "--sdk", "-toolchain", "--toolchain"},
     "caffeinate": {"-t", "-w"},
+    # 러너 접두어 뒤의 프로그램이 실제 명령 머리다(uv run python …, npx tsx …, pnpm exec node …).
+    "uv": {"--python", "--project", "--directory", "--with"},
+    "npx": {"-p", "--package", "-c"},
+    "bunx": {"-p", "--package"},
+    "poetry": set(),
+    "pipx": set(),
+    "pnpm": set(),
+    "yarn": set(),
 }
 # 코드 문자열을 받아 실행하는 명령만 spawn·Popen 같은 호출을 실제로 띄운다. echo·grep·xargs 는 인자를 글로만 쓴다.
 CODE_HOSTS = {
@@ -56,7 +66,6 @@ CODE_HOSTS = {
 }
 MAX_DEPTH = 4
 # 호출 인자: spawn("lldb"), spawn(["lldb", ...]), execFile('/usr/bin/lldb'), subprocess.run(["lldb"]).
-# 이름을 정규식 안에서 | 로 잇지 않고 하나씩 돌린다(이 맥의 python3.9 re 에서 이름을 이은 패턴이 안 맞는다).
 EXEC_CALLS = (
     "system(",
     "exec(",
@@ -94,8 +103,7 @@ EXEC_NAMES = (
     "posix_spawn",
     "posix_spawnp",
 )
-# 경계는 ^·.$·공백·;|&() 중 하나로만 본다. 부정 문자클래스([^…])로 경계를 보면 이 맥의 python3.9 re 가
-# ".spawn(" 뒤 이름을 놓친다(실측).
+# 낱말 앞 경계(문장 시작 또는 이름 글자가 아닌 한 글자)는 모든 호출 쪽에서 잇는다. 앞 글자가 _ 인 check_call 도 잡는다.
 ARG_HEAD = r'(?:^|[^A-Za-z0-9_$])%s\s*\(\s*(?:\[\s*|\{\s*[^{}\n]{0,60}?\[?\s*)?(["\'])([^"\']+)'
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 EVAL_LIKE = {"eval", "source", "."}
@@ -265,13 +273,9 @@ def split_unquoted(text, separators=SEPARATORS):
 
 
 # 인용 인자를 그대로 실행하는 러너. 그 문자열을 코드로 다시 본다.
-RUNNER_OPTIONS = {
-    "osascript": {"-l", "-s"},
-    "tmux": {"-c", "-f", "-L", "-S", "-T"},
-    "screen": {"-c", "-S", "-p", "-t", "-X"},
-    "script": {"-t"},
-}
-RUNNERS = set(RUNNER_OPTIONS) | {"watch"}
+# 값 있는 옵션: 스크립트 언어(-l)와 tmux 의 -c·-L 같은 것.
+TMUX_OPTIONS = {"-c", "-f", "-L", "-S", "-T"}
+RUNNERS = {"osascript", "tmux", "screen", "script", "watch"}
 
 
 def bare(word):
@@ -322,7 +326,7 @@ def runner_sources(name, args):
             if skip:
                 skip = False
                 continue
-            if arg in RUNNER_OPTIONS["tmux"]:
+            if arg in TMUX_OPTIONS:
                 skip = True
                 continue
             if arg.startswith("-"):
@@ -482,6 +486,37 @@ def split_code(text):
     return pieces
 
 
+def code_text(segment):
+    """조각 끝의 따옴표로 감싸인 코드 글을 떼어 낸다(npx tsx -e '<code>' 는 앞 낱말의 인자다)."""
+    seg = segment.strip()
+    for open_q, close_q in (("'", "'"), ('"', '"')):
+        if seg.endswith(close_q):
+            at = seg.rfind(open_q, 0, len(seg) - 1)
+            if at > 0:
+                return seg[at + 1 : -1]
+    return seg
+
+
+def nonspace(text):
+    """코드에서 글자 사이 빈칸은 의미가 없다(. 괄호 따옴표 앞뒤). 낱말 사이 빈칸만 남긴다."""
+    return re.sub(r"\s*([.,()\[\]\"'])\s*", r"\1", text)
+
+
+def code_words(segment):
+    pieces = [f for f in split_unquoted(segment, SEPARATORS - {'(', ')'}) if f[0].strip()]
+    return ' '.join(bare(u) for seg, q in pieces for u in words(seg, q))
+
+
+def codestring_debugger(source):
+    """따옴표로 감싼 코드에서 프로그램 이름을 부른 자리(호출 이름 뒤 괄호·따옴표)만 본다."""
+    return code_debugger(source, False) if source else None
+
+
+def codestring_debugger(source):
+    """되살린 코드에서 프로그램 이름을 부른 자리(호출 이름 뒤 괄호·따옴표)만 본다."""
+    return code_debugger(source, False) if source else None
+
+
 def code_arguments(name, args):
     """코드 호스트가 옵션 뒤 낱말을 코드로 받으면 그 글을 본다.
 
@@ -489,13 +524,16 @@ def code_arguments(name, args):
     따옴표가 풀려 lldb 가 따로 남은 경우는 code_debugger 가 같은 규칙으로 본다.
     """
     joined = " ".join(args)
+    if code_debugger(nonspace(joined), False) and nonspace(joined) != joined:
+        # 따옴표로 갈린 이름(require(child_process).spawn(lldb))은 원래 글자 모양으로 이어 다시 본다.
+        return code_debugger(nonspace(joined), False)
     if name == "osascript":
         osa = re.findall(r"[\s\"'](?:[^\"'\s]*/)?(lldb|lldb-server|debugserver)[\"'\s;]?", joined)
         if osa:
             return osa[0]
     calls = tuple(c.rstrip("(") for c in EXEC_CALLS) + EXEC_NAMES
-    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", joined):
-        if m.group().rsplit(".", 1)[-1] not in calls:
+    for m in re.finditer(r"(?:^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)", joined):
+        if m.group(1).rsplit(".", 1)[-1] not in calls:
             continue
         after = joined[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
         target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
@@ -525,10 +563,18 @@ def embedded_code(head, queue):
 def launches(segment, depth=0, quote=None, outer=False):
     """이 조각이 디버거를 띄우면 그 이름, 아니면 None. outer 면 사용자가 쓴 명령 그 자체의 조각이다."""
     queue = list(words(segment, quote))
+
     ragged = bool(quote) or any(SUBSTITUTION in t for t in queue)
+    # 앞 조각(치환 자리)에서 말이 끊긴 꼬리면 이 조각의 첫 낱말은 앞 명령의 인자다(글 'Bun.spawn…' · 옵션 값).
+    article = bool(queue and queue[0] == SUBSTITUTION)
+    if segment.lstrip()[:1] in ("'", '"') and code_arguments('', [segment]):
+        return None
     while queue:
         if not queue[0]:
             queue = queue[1:]
+            continue
+        if queue[0] in RUN_SUBCOMMANDS:
+            queue = [t for t in queue[1:] if t]
             continue
         if queue[0] in SHELL_KEYWORDS:
             queue = [t for t in queue[1:] if t]
@@ -607,6 +653,12 @@ def launches(segment, depth=0, quote=None, outer=False):
         hit = find_command(source, depth + 1, True)
         if hit:
             return hit
+    if host not in CODE_HOSTS and not article and any(sh_flag(bare(t)) for t in queue[1:]):
+        # 모르는 러너(uv run python -c …, npx tsx -e …)가 옵션 뒤 코드를 받으면 그 코드 글을 본다.
+        hit = code_arguments("", [nonspace(code_words(segment))])
+
+        if hit:
+            return hit
     if len(queue) > 2 and sh_flag(bare(queue[0])):
         hit = find_command(" ".join(bare(t) for t in queue[1:]), depth + 1, True)
         if hit:
@@ -635,8 +687,8 @@ def code_debugger(text, quote=False):
     문법 낱말(if·return·echo …)은 실행 이름이 아니고, 자기 이름이 실행 이름인 낱말(exec)은 디버거가 될 수 없다.
     """
     calls = tuple(c.rstrip("(") for c in EXEC_CALLS) + EXEC_NAMES
-    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", text):
-        call = m.group().rsplit(".", 1)[-1]
+    for m in re.finditer(r"(?:^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)", text):
+        call = m.group(1).rsplit(".", 1)[-1]
         if call not in calls or call in SYNTAX_WORDS:
             continue
         after = text[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
