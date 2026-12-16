@@ -19,7 +19,7 @@ import shlex
 import sys
 
 DEBUGGERS = {"lldb", "lldb-server", "debugserver"}
-WRAPPERS = {"sudo", "env", "xcrun", "exec", "command", "nohup", "time", "nice"}
+WRAPPERS = {"sudo", "env", "xcrun", "exec", "command", "nohup", "time", "nice", "arch", "stdbuf"}
 MEASURE_ONLY = {"nohup", "command"}
 SEPARATORS = {"$(", "`", "(", ")", "&&", "||", ";", "&", "|", "\n"}
 DOUBLE_QUOTED_SEPARATORS = {"$(", "`"}
@@ -39,6 +39,9 @@ SUBCOMMAND_OPTIONS = {
     "sudo": {"-u", "-g", "-p", "-C", "-h", "-U"},
     "env": {"-u", "--unset"},
     "xcrun": {"-sdk", "--sdk", "-toolchain", "--toolchain"},
+    "arch": {"-arch", "-m", "-e"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "exec": {"-a"},
     "caffeinate": {"-t", "-w"},
     # 러너 접두어 뒤의 프로그램이 실제 명령 머리다(uv run python …, npx tsx …, pnpm exec node …).
     "uv": {"--python", "--project", "--directory", "--with"},
@@ -122,22 +125,22 @@ SYNTAX_WORDS = {"if", "then", "else", "elif", "while", "for", "return", "print",
 ENV_DEBUG = re.compile(r"(^|\s)BUN_DEBUGGER\s*=")
 
 
-def words(segment, quote=None):
+def words(segment, quote=None, keep=False):
     """조각을 인자로 나눈다. 이 조각이 부모 명령의 따옴표 안에서 시작하면 그 상태를 앞에 되살려 shlex 가 균형을 맞추게 한다.
 
     글 끝에 남은 따옴표는 이 조각에서 닫히지 않은 따옴표다(lldb -p "$(pgrep …)" 의 앞 조각은 lldb -p " ).
     그 따옴표를 짝지어(앞에 열린 것이 없으면 앞에, 끝에 열린 것이 아니면 끝에) 닫는다.
     작은따옴표 조각은 모두 글이라 따옴표를 떼고 읽는다.
     """
-    segment = segment.replace(SUBSTITUTION, "")
+    if keep:
+        return _split(segment)
+    replaced = segment.replace(SUBSTITUTION, "")
+    segment = replaced
     if segment.endswith("'") or quote == "'":
         return _split(segment.replace("'", ""))
-    if segment.count('"') % 2 == 1:
-        if segment.endswith('"') and quote is None:
-            segment = '"' + segment
-        else:
-            segment = segment + '"'
-    elif quote == '"':
+    if segment.endswith('"'):
+        segment = segment + '"'
+    elif quote == '"' or (quote is None and segment.count('"') % 2 == 1):
         segment = '"' + segment
         if segment.count('"') % 2 == 1:
             segment = segment + '"'
@@ -314,12 +317,13 @@ def split_unquoted(text, separators=SEPARATORS):
 
 def bare(word):
     """낱말을 감싼 따옴표를 벗긴 모양."""
+    word = word.replace(SUBSTITUTION, "") if SUBSTITUTION in word else word
     if len(word) >= 2 and word[0] == word[-1] and word[0] in "'\"":
         return word[1:-1]
     return word
 
 
-TMUX_OPTIONS = {"-c", "-f", "-L", "-S", "-T"}
+TMUX_OPTIONS = {"-c", "-f", "-L", "-S", "-T", "-s", "-n", "-t", "-x", "-y", "-e"}
 RUNNERS = {"osascript", "tmux", "screen", "script", "watch"}
 
 def code_flag(word):
@@ -360,7 +364,9 @@ def runner_sources(name, args):
         joined = " ".join(found)
         return [joined.replace('"', " ").strip() if joined[:1] in "\"'" else joined]
     if name == "script":
-        return [args[-1]]
+        logs = {"/dev/null"}
+        rest = [a for a in args if not a.startswith("-") and a not in logs]
+        return [" ".join(rest)] if rest else []
     if name == "tmux":
         sub = []
         skip = False
@@ -380,9 +386,16 @@ def runner_sources(name, args):
         rest = [a for a in sub[1:] if not a.startswith("-")]
         return [rest[0]] if rest else []
     if name == "screen":
+        skip = False
         for j, arg in enumerate(args):
+            if skip:
+                skip = False
+                continue
             if arg == "-X":
                 return [" ".join(args[j + 1 :])] if args[j + 1 :] else []
+            if arg.startswith("-dm") or arg in ("-S", "-t"):
+                skip = True
+                continue
             if not arg.startswith("-"):
                 return [arg]
         return []
@@ -443,7 +456,7 @@ def executed_words(words_after_command, arg_options):
             j += 1
             continue
         if arg.startswith("-"):
-            j += 1 if arg_options is None else (2 if arg in arg_options else 1)
+            j += 1 if arg_options is None or arg not in arg_options else 2
             continue
         if ASSIGNMENT.match(arg):
             j += 1
@@ -597,9 +610,11 @@ def code_option_text(queue):
     return ""
 
 
-def launches(segment, depth=0, quote=None, outer=False):
+def launches(segment, depth=0, quote=None, outer=False, tail=False):
     """이 조각이 디버거를 띄우면 그 이름, 아니면 None. outer 면 사용자가 쓴 명령 그 자체의 조각이다."""
-    queue = list(words(segment, quote))
+    queue = list(words(segment, quote, True))
+    if tail and any(SUBSTITUTION in words(t, quote, True) for t in queue):
+        return None
 
     ragged = bool(quote) or any(SUBSTITUTION in t for t in queue)
     # 앞 조각(치환 자리)에서 말이 끊긴 꼬리면 이 조각의 첫 낱말은 앞 명령의 인자다(글 'Bun.spawn…' · 옵션 값).
@@ -610,7 +625,7 @@ def launches(segment, depth=0, quote=None, outer=False):
         if not queue[0]:
             queue = queue[1:]
             continue
-        if queue[0] in RUN_SUBCOMMANDS:
+        if queue[0] in RUN_SUBCOMMANDS and os.path.basename(bare(queue[0])) not in WRAPPERS:
             queue = [t for t in queue[1:] if t]
             continue
         if queue[0] in SHELL_KEYWORDS:
@@ -630,6 +645,10 @@ def launches(segment, depth=0, quote=None, outer=False):
             hit = code_arguments("", [code]) if code else None
             if hit:
                 return hit
+            if any(code_flag(bare(t)) or sh_flag(bare(t)) or bare(t) == "-c" for t in queue[1:2]):
+                hit = find_command(" ".join(bare(u) for u in queue[1:]), depth + 1, True)
+                if hit:
+                    return hit
             head = os.path.basename(bare(queue[0]))
         if head not in SHELLS and any(SUBSTITUTION in t for t in queue):
             embedded = embedded_shell(queue)
@@ -777,12 +796,15 @@ def find_command(cmd, depth=0, code=False):
         if hit:
             return hit
     pieces = split_code(cmd) if code else split_unquoted(cmd)
+    all_pieces = pieces
     for k, (seg, quote) in enumerate(pieces):
         if quote is None and pieces[k - 1][1] is None and SUBSTITUTION in pieces[k - 1][0] and seg.lstrip()[:1] == SUBSTITUTION:
             continue
         if quote is None and k and any(q is not None and SUBSTITUTION in s for s, q in pieces[:k]) and seg.lstrip()[:1] == SUBSTITUTION:
             continue
-        hit = launches(seg, depth, quote, depth == 0)
+        if k and SUBSTITUTION + chr(32) not in all_pieces[k - 1][0] and seg.lstrip()[:1] == SUBSTITUTION:
+            continue
+        hit = launches(seg, depth, quote, depth == 0, SUBSTITUTION + chr(32) in (all_pieces[k - 1][0] if k else ""))
         if hit:
             return hit
         body = seg.lstrip()

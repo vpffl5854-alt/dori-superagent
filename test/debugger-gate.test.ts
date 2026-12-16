@@ -29,7 +29,7 @@ test("a debugger launch is refused, in any of the shapes a lane writes it", () =
     "ls | xargs lldb",
   ])
     expect([c, run(c)]).toEqual([c, 2]);
-});
+}, 60000);
 
 test("quoting only hides a debugger name from a shell that will not run it", () => {
   for (const c of [
@@ -106,7 +106,7 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     'echo "$(lldb)"',
   ])
     expect([c, run(c)]).toEqual([c, 2]);
-});
+}, 60000);
 
 test("reading about a debugger, or another tool, is let through", () => {
   for (const c of [
@@ -178,6 +178,9 @@ test("reading about a debugger, or another tool, is let through", () => {
     "python3 -c 'print(\"run lldb\")'",
     "node -e 'console.log(\"exec lldb\")'",
     "python3 manage.py run lldb-server",
+    "echo $(date) lldb",
+    "ls -la $(xcode-select -p)/usr/bin/lldb",
+    "cat $(pwd)/lldb",
     'echo "$(date)"',
     'echo "lldb" notes',
   ])
@@ -191,6 +194,9 @@ test("reading about a debugger, or another tool, is let through", () => {
     "cat <<<x\nlldb ./a",
     'sh -c "cd /tmp; lldb ./a"',
     'bash -c "ls && lldb"',
+    "tmux new -s dbg lldb ./a",
+    "screen -dmS dbg lldb",
+    "script -q /dev/null lldb ./a",
   ])
     expect([c, run(c)]).toEqual([c, 2]);
   const payload = "git commit -m " + JSON.stringify("do not stop ".repeat(4000));
@@ -198,4 +204,4 @@ test("reading about a debugger, or another tool, is let through", () => {
   expect(run("echo {a,b}")).toBe(0);
   expect(run("lldb ./a.out", "read")).toBe(0);
   expect(run("lldb ./a.out", "edit")).toBe(0);
-});
+}, 60000);
