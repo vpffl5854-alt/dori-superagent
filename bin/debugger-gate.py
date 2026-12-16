@@ -101,6 +101,8 @@ CODE_OPTIONS = {"-e", "-c", "--eval", "--print", "-r", "--eval-file", "eval"}
 # 끝이 따옴표인 낱말은 따옴표가 열린 채 잘린 조각이다: 값 없이 온 옵션(-p)을 값 있는 옵션의 옵션 값으로 보지 않는다.
 TRAILING_VALUE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=|\d+$|&\d+$|['\"]$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# 코드 안에서 실행 이름처럼 보이는 문법 낱말(if exec else …). 실행 자리가 아니다.
+SYNTAX_WORDS = {"if", "then", "else", "elif", "while", "for", "return", "print", "echo", "and", "or", "not", "in", "is", "lambda", "yield", "await", "async", "def", "class", "import", "from", "with", "as"}
 ENV_DEBUG = re.compile(r"(^|\s)BUN_DEBUGGER\s*=")
 
 
@@ -447,7 +449,7 @@ def quoted_executable(segment):
                     return hit
             return runner_fragment(name, segment)
         if name in CODE_HOSTS:
-            return code_arguments(name, plain[i + 1 :], invokes_program(segment))
+            return code_arguments(name, plain[i + 1 :])
         if name in SUBCOMMAND_OPTIONS:
             opts = SUBCOMMAND_OPTIONS[name]
             j = i + 1
@@ -497,7 +499,7 @@ def code_has_call(queue):
     )
 
 
-def embedded_code(head, queue, segment):
+def embedded_code(head, queue):
     code_at = [j for j, t in enumerate(queue) if j and SUBSTITUTION in t] or [1]
     args = [bare(u) for u in queue[code_at[0] :]]
     hit = code_arguments(head, args)
@@ -542,7 +544,7 @@ def launches(segment, depth=0, quote=None, outer=False):
             return runner_fragment(head, segment)
         if head in CODE_HOSTS:
             if outer or code_has_call(queue):
-                hit = embedded_code(head, queue, segment) or loose_code_names(head, queue)
+                hit = embedded_code(head, queue) or loose_code_names(head, queue)
                 if hit:
                     return hit
         if ASSIGNMENT.match(queue[0]):
@@ -613,14 +615,16 @@ def code_debugger(text, quote=False):
     """이 글에서 실행 이름으로 부르는 디버거. quote 면 따옴표 이름("lldb")도 본다.
 
     글자 그대로는 글이다(print("lldb")). 호출·실행 이름 바로 뒤(괄호·따옴표·괄호열기)에 온 낱말만 본다.
+    문법 낱말(if·return·echo …)은 실행 이름이 아니고, 자기 이름이 실행 이름인 낱말(exec)은 디버거가 될 수 없다.
     """
+    calls = tuple(c.rstrip("(") for c in EXEC_CALLS) + EXEC_NAMES
     for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", text):
         call = m.group().rsplit(".", 1)[-1]
-        if call not in EXEC_NAMES and call not in EXEC_CALLS:
+        if call not in calls or call in SYNTAX_WORDS:
             continue
         after = text[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
         target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
-        if target in DEBUGGERS and os.path.basename(target) not in EXEC_NAMES:
+        if target in DEBUGGERS and target not in calls:
             return target
     if quote:
         for name in EXEC_NAMES:
@@ -628,6 +632,7 @@ def code_debugger(text, quote=False):
             if hit and os.path.basename(hit.group(2)) in DEBUGGERS:
                 return os.path.basename(hit.group(2))
     return None
+
 
 
 def find_command(cmd, depth=0, code=False):
@@ -659,7 +664,15 @@ def command_of(payload):
 
 
 def main():
-    raw = sys.stdin.read()
+    # 훅은 0(통과)·2(거부)만 약속한다. 게이트 자신이 터지면 막는 쪽(2)으로 끝낸다.
+    try:
+        return decide(sys.stdin.read())
+    except Exception as exc:
+        sys.stderr.write(f"DEBUGGER_GATE 오류: {type(exc).__name__}: {exc}\n게이트가 명령을 확인하지 못했으므로 막는다.\n")
+        return 2
+
+
+def decide(raw):
     if not raw.strip():
         return 0
     try:
