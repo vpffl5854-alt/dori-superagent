@@ -32,11 +32,14 @@ export const gitSide = (o: {
   readonly remote: string;
   readonly branch: string;
   readonly prefix: string;
+  /** Installs its packages after it moved either way; returns why it failed. */
+  readonly install?: () => Promise<string | undefined>;
 }): DeploySide => {
   const d = { git: o.git };
   const files = async (from: string, to: string): Promise<string[]> => {
     const r = await o.git(["diff", "--name-only", from, to]);
-    if (r.code !== 0) throw new Error(`git diff: ${r.err}`);
+    // A diff that cannot be read (a recorded commit gone) still names the checkout, so its scenario stays required.
+    if (r.code !== 0) return [`${o.prefix}(git diff 실패: ${r.err.slice(0, 60)})`];
     return r.out
       .split("\n")
       .filter(Boolean)
@@ -64,7 +67,9 @@ export const gitSide = (o: {
     },
     take: async (to) => {
       const r = await o.git(["merge", "--ff-only", to]);
-      return r.code === 0 ? undefined : r.err.slice(0, 160) || `merge exit ${r.code}`;
+      if (r.code !== 0) return r.err.slice(0, 160) || `merge exit ${r.code}`;
+      const bad = await o.install?.();
+      return bad ? `패키지 설치 실패: ${bad}` : undefined;
     },
     back: async (from, to) => {
       try {
@@ -74,7 +79,9 @@ export const gitSide = (o: {
         const why = now === to ? await unsafe(d, o.branch) : `지금 ${now.slice(0, 7)}`;
         if (why) return why;
         const r = await o.git(["reset", "--hard", from]);
-        return r.code === 0 ? undefined : r.err.slice(0, 160) || `reset exit ${r.code}`;
+        if (r.code !== 0) return r.err.slice(0, 160) || `reset exit ${r.code}`;
+        const bad = await o.install?.();
+        return bad ? `옛 코드 패키지 설치 실패: ${bad}` : undefined;
       } catch (e) {
         return `확인 실패: ${said(e)}`;
       }

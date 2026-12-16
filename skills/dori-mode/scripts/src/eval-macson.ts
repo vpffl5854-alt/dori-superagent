@@ -63,5 +63,9 @@ export const macsonSide = (config: DoriConfig): DeploySide | undefined => {
   const dir = macsonDir(config);
   if (!existsSync(join(dir, ".git"))) return undefined;
   const git = (args: readonly string[]) => run(["git", "-C", dir, ...args], { timeoutMs: 120_000 });
-  return gitSide({ name: "맥손", git, remote: "origin", branch: "main", prefix: "macson/" });
+  const install = async () => {
+    const r = await run(["bun", "install", "--frozen-lockfile"], { cwd: dir, timeoutMs: 600_000 });
+    return r.code === 0 ? undefined : (r.err || r.out).slice(-160);
+  };
+  return gitSide({ name: "맥손", git, remote: "origin", branch: "main", prefix: "macson/", install });
 };

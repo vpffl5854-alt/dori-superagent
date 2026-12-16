@@ -12,6 +12,8 @@ export type Candidate = {
   readonly source: string;
   readonly count: number;
   readonly evidence: readonly string[];
+  /** A 맥손 task's failure: fixed in 맥손's own repository, not this one (fixer-places.ts `fixPlace`). */
+  readonly place?: "macson";
 };
 
 export type FixResult = {
@@ -92,6 +94,8 @@ export type BriefPlaces = {
   readonly repo: string;
   readonly live: string;
   readonly resultPath: string;
+  /** The remote the branch is pushed to (`mine` for Dori's own repository, `origin` for 맥손's). */
+  readonly remote?: string;
 };
 
 const resultSteps = (p: BriefPlaces, json: string): string[] => [
@@ -131,8 +135,8 @@ export const selfBrief = (c: Candidate, p: BriefPlaces): string =>
     "1. Read the code that logs this line; find the cause. Read the recent git log for related changes.",
     "2. Write a test that fails because of the cause, then the smallest fix. No unrelated changes.",
     "3. Run `bun run ci` in the worktree; it must pass.",
-    `4. Commit (Korean message, why first), push the branch to remote mine, open a PR to ${p.repo} with base`,
-    `   ${p.base.replace(/^mine\//, "")} (\`gh pr create --repo ${p.repo} --base ${p.base.replace(/^mine\//, "")} --head ${p.branch}\`), Korean title and body.`,
+    `4. Commit (Korean message, why first), push the branch to remote ${p.remote ?? "mine"}, open a PR to ${p.repo} with base`,
+    `   ${p.base.replace(/^[^/]+\//, "")} (\`gh pr create --repo ${p.repo} --base ${p.base.replace(/^[^/]+\//, "")} --head ${p.branch}\`), Korean title and body.`,
     ...resultSteps(p, `{"kind":"self","summary":"…","pr":"<PR url>"}`),
     "",
     ...NEVER,

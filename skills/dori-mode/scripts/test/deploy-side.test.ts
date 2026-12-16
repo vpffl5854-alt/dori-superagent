@@ -95,7 +95,7 @@ test("맥손's Safari extension, which the deploy does not rebuild, waits for th
   expect(m.did).toEqual([]);
 });
 
-const fakeGit = (o: { dirty?: string; ahead?: boolean; head?: string } = {}) => {
+const fakeGit = (o: { dirty?: string; ahead?: boolean; head?: string; diffFails?: boolean; install?: string } = {}) => {
   const ran: string[][] = [];
   const ok = (out = ""): Ran => ({ code: 0, out, err: "" });
   const git = async (args: readonly string[]): Promise<Ran> => {
@@ -104,11 +104,13 @@ const fakeGit = (o: { dirty?: string; ahead?: boolean; head?: string } = {}) => 
     if (args[0] === "status") return ok(o.dirty ?? "");
     if (args[0] === "rev-parse") return ok(args[1] === "HEAD" ? (o.head ?? MOLD) : MNEW);
     if (args[0] === "diff" && args[1] === "--quiet") return { code: 1, out: "", err: "" };
-    if (args[0] === "diff") return ok("src/mac-do.ts\nREADME.md");
+    if (args[0] === "diff")
+      return o.diffFails ? { code: 128, out: "", err: "bad object" } : ok("src/mac-do.ts\nREADME.md");
     if (args[0] === "merge-base") return o.ahead ? { code: 1, out: "", err: "" } : ok();
     return ok();
   };
-  return { ran, side: gitSide({ name: "맥손", git, remote: "origin", branch: "main", prefix: "macson/" }) };
+  const install = async () => (ran.push(["install"]), o.install);
+  return { ran, side: gitSide({ name: "맥손", git, remote: "origin", branch: "main", prefix: "macson/", install }) };
 };
 
 test("gitSide: the files come under macson/; an edited or ahead checkout is refused; back only from where it went", async () => {
@@ -126,7 +128,7 @@ test("gitSide: the files come under macson/; an edited or ahead checkout is refu
   expect(moved.ran.some((a) => a[0] === "reset")).toBe(false);
   const there = fakeGit({ head: MNEW });
   expect(await there.side.back(MOLD, MNEW)).toBeUndefined();
-  expect(there.ran.at(-1)).toEqual(["reset", "--hard", MOLD]);
+  expect(there.ran.at(-2)).toEqual(["reset", "--hard", MOLD]);
 });
 
 test("the area patterns know 맥손's repository and 슈퍼도리's hand-off to it", async () => {
@@ -148,4 +150,16 @@ test("review LOWs: a same-tree live tip with 맥손 blocked is blocked; a 맥손
   const never = fakeGit({ head: MOLD });
   expect(await never.side.back(MOLD, MNEW)).toBeUndefined();
   expect(never.ran.some((a) => a[0] === "reset")).toBe(false);
+});
+
+test("gitSide installs 맥손's packages after it moves either way; a diff it cannot read keeps 맥손 머리 required", async () => {
+  const g = fakeGit({ head: MNEW });
+  expect(await g.side.take(MNEW)).toBeUndefined();
+  expect(g.ran.at(-1)).toEqual(["install"]);
+  expect(await g.side.back(MOLD, MNEW)).toBeUndefined();
+  expect(g.ran.slice(-2)).toEqual([["reset", "--hard", MOLD], ["install"]]);
+  expect(await fakeGit({ install: "lock" }).side.take(MNEW)).toBe("패키지 설치 실패: lock");
+  const { requiredScenarios } = await import("../src/deploy-areas.ts");
+  const files = await fakeGit({ diffFails: true }).side.files(MOLD, MNEW);
+  expect(requiredScenarios(files).has("맥손 머리")).toBe(true);
 });
