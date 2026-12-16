@@ -109,6 +109,8 @@ EXEC_NAMES = (
 ARG_HEAD = r'(?:^|[^A-Za-z0-9_$])%s\s*\(\s*(?:\[\s*|\{\s*[^{}\n]{0,60}?\[?\s*)?(["\'])([^"\']+)'
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 EVAL_LIKE = {"eval", "source", "."}
+CODE_TOOLS = {"tsx", "ts-node", "Rscript", "lua", "npx", "bunx"}
+CALL_SHAPE = re.compile("(spawn|exec|Popen|system|execute|Command|check_call|posix_spawn)")
 CODE_OPTIONS = {"-e", "-c", "--eval", "--print", "-r", "--eval-file", "eval"}
 # 끝이 따옴표인 낱말은 따옴표가 열린 채 잘린 조각이다: 값 없이 온 옵션(-p)을 값 있는 옵션의 옵션 값으로 보지 않는다.
 TRAILING_VALUE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=|\d+$|&\d+$|['\"]$")
@@ -188,6 +190,32 @@ def subst_end(text, start):
                 return i + 1
         i += 1
     return n
+
+
+HEREDOC = re.compile("<<-?\\s*[\"']?(\\w+)[\"']?")
+
+
+def strip_heredocs(cmd):
+    lines = cmd.split(chr(10))
+    kept = []
+    bodies = []
+    k = 0
+    while k < len(lines):
+        line = lines[k]
+        kept.append(line)
+        m = HEREDOC.search(line)
+        if not m:
+            k += 1
+            continue
+        mark = m.group(1)
+        body = []
+        k += 1
+        while k < len(lines) and lines[k].strip() != mark:
+            body.append(lines[k])
+            k += 1
+        bodies.append(chr(10).join(body))
+        k += 1
+    return chr(10).join(kept), bodies
 
 
 def split_unquoted(text, separators=SEPARATORS):
@@ -486,6 +514,8 @@ def quoted_executable(segment):
 def split_code(text):
     separators = SEPARATORS - {"(", ")"}
     pieces = split_unquoted(text, separators)
+    if not CALL_SHAPE.search(text):
+        return pieces
     if text.replace('"', "").replace("'", "") != text:
         pieces += [(seg, None) for seg, quot in split_unquoted(text.replace('"', " ").replace("'", " "), separators)]
     return pieces
@@ -572,7 +602,7 @@ def launches(segment, depth=0, quote=None, outer=False):
             queue = [t for t in queue if t != SUBSTITUTION]
             if not queue:
                 return None
-        if head not in CODE_HOSTS and head not in ("grep", "rg", "sed", "awk", "find") and not article:
+        if head in CODE_TOOLS and not article:
             code = code_option_text(queue)
             hit = code_arguments("", [code]) if code else None
             if hit:
@@ -704,6 +734,11 @@ def find_command(cmd, depth=0, code=False):
             inner = launches(lead + " " + cmd[close + 1 :], depth, None, depth == 0)
             if inner:
                 return inner
+    cmd, heredoc_bodies = strip_heredocs(cmd)
+    heredoc_code = code or any(os.path.basename(bare(t)) in CODE_HOSTS for t in words(cmd))
+    for body in heredoc_bodies:
+        if heredoc_code and code_debugger(body, True):
+            return code_debugger(body, True)
     pieces = split_code(cmd) if code else split_unquoted(cmd)
     for seg, quote in pieces:
         hit = launches(seg, depth, quote, depth == 0)
@@ -766,4 +801,5 @@ def decide(raw):
 
 
 if __name__ == "__main__":
+    sys.exit(main())
     sys.exit(main())

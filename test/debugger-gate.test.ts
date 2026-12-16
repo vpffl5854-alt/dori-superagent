@@ -98,6 +98,8 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     "echo ${X:-$(lldb ./a)}",
     "echo {$(lldb)}",
     "echo {; lldb ./a",
+    "python3 - <<'EOF'\nimport subprocess\nsubprocess.run([\"lldb\"])\nEOF",
+    "node <<EOF\nrequire(\"child_process\").spawn(\"lldb\")\nEOF",
     "echo }{ ; lldb",
     "npx -c 'lldb ./a'",
     String.raw`echo don\'t && lldb ./a`,
