@@ -206,9 +206,9 @@ def split_unquoted(text, separators=SEPARATORS):
     while i < n:
         ch = text[i]
         pair = text[i : i + 2]
-        if ch == "{" and quote is None:
+        if ch == '{' and quote is None:
             depth += 1
-        elif ch == "}" and quote is None and depth:
+        elif ch == '}' and quote is None and depth:
             depth -= 1
         if quote == "'":
             buf.append(ch)
@@ -226,18 +226,17 @@ def split_unquoted(text, separators=SEPARATORS):
             buf.append(ch)
             i += 1
             continue
-        if quote == '"' and pair == "$(":
+        if quote == '"' and pair == '$(':
             joined = "".join(buf).split()
             buf.append(SUBSTITUTION)
             pieces.append(("".join(buf), quote))
             end = subst_end(text, i)
             for seg, q in split_unquoted(text[i + 2 : end - 1], separators):
                 pieces.append((seg, q))
-            # 치환은 한 낱말 안에 이어진다: "$(x); y" 의 ; 는 낱말 글자다.
             buf = [SUBSTITUTION] if joined else []
             i = end
             continue
-        if quote == '"' and ch == "`":
+        if quote == '"' and ch == '`':
             joined = "".join(buf).split()
             buf.append(SUBSTITUTION)
             pieces.append(("".join(buf), quote))
@@ -247,7 +246,6 @@ def split_unquoted(text, separators=SEPARATORS):
             buf = [SUBSTITUTION] if joined else []
             i = end
             continue
-        # { } 그룹 안의 ; | & 는 그룹 안의 명령을 가를 뿐 그룹을 가르지 않는다.
         if pair in separators and (quote is None or pair in DOUBLE_QUOTED_SEPARATORS):
             if depth:
                 buf.append(pair)
@@ -264,7 +262,7 @@ def split_unquoted(text, separators=SEPARATORS):
                 buf = [" "] if "".join(buf).split() else []
             i += 1
             continue
-        if ch == "\\" and quote != "'":
+        if ch == '\\' and quote != "'":
             buf.append(text[i : i + 2])
             i += 2
             continue
@@ -274,18 +272,15 @@ def split_unquoted(text, separators=SEPARATORS):
     return pieces
 
 
-# 인용 인자를 그대로 실행하는 러너. 그 문자열을 코드로 다시 본다.
-# 값 있는 옵션: 스크립트 언어(-l)와 tmux 의 -c·-L 같은 것.
-TMUX_OPTIONS = {"-c", "-f", "-L", "-S", "-T"}
-RUNNERS = {"osascript", "tmux", "screen", "script", "watch"}
-
-
 def bare(word):
     """낱말을 감싼 따옴표를 벗긴 모양."""
     if len(word) >= 2 and word[0] == word[-1] and word[0] in "'\"":
         return word[1:-1]
     return word
 
+
+TMUX_OPTIONS = {"-c", "-f", "-L", "-S", "-T"}
+RUNNERS = {"osascript", "tmux", "screen", "script", "watch"}
 
 def code_flag(word):
     flag = bare(word)
@@ -556,7 +551,8 @@ def launches(segment, depth=0, quote=None, outer=False):
     ragged = bool(quote) or any(SUBSTITUTION in t for t in queue)
     # 앞 조각(치환 자리)에서 말이 끊긴 꼬리면 이 조각의 첫 낱말은 앞 명령의 인자다(글 'Bun.spawn…' · 옵션 값).
     article = bool(queue and queue[0] == SUBSTITUTION)
-    if segment.lstrip()[:1] in ("'", '"') and code_arguments('', [segment]):
+    if article and segment.lstrip()[:1] in ("'", '"') and code_arguments("", [segment]):
+        return None
         return None
     while queue:
         if not queue[0]:
@@ -578,7 +574,6 @@ def launches(segment, depth=0, quote=None, outer=False):
             hit = code_arguments("", [code]) if code else None
             if hit:
                 return hit
-            head = os.path.basename(bare(queue[0]))
             head = os.path.basename(bare(queue[0]))
         if head not in SHELLS and any(SUBSTITUTION in t for t in queue):
             embedded = embedded_shell(queue)
@@ -683,16 +678,35 @@ def code_debugger(text, quote=False):
 
 
 
+
+
+
 def unescaped(src):
+    if len(src) >= 2 and src[0] == src[-1] and src[0] in "'\"":
+        return src
     return src.replace(chr(92) + chr(34), chr(34)).replace(chr(92) + chr(39), chr(39))
+
 
 
 def find_command(cmd, depth=0, code=False):
     if ENV_DEBUG.search(cmd):
         return "BUN_DEBUGGER (테스트가 lldb-server 를 띄운다)"
-    if len(cmd) >= 2 and cmd[0] == cmd[-1] and cmd[0] in "'\"":
-        cmd = cmd[1:-1]
     cmd = unescaped(cmd) if unescaped(cmd) != cmd else cmd
+    if not code and cmd[:1] in ('"', "'"):
+        close = cmd.find(cmd[0], 1)
+        lead = cmd[1:close] if close > 0 else ""
+        if lead and lead.isalnum():
+            inner = launches(lead + " " + cmd[close + 1 :], depth, None, depth == 0)
+            if inner:
+                return inner
+    if not code and cmd[:1] in ('"', "'"):
+        close = cmd.find(cmd[0], 1)
+        lead = cmd[1:close] if close > 0 else ""
+        if lead and lead.isalnum():
+            tail = cmd[close + 1 :].lstrip()
+            hit = launches(lead + " " + tail, depth, None, depth == 0)
+            if hit:
+                return hit
     pieces = split_code(cmd) if code else split_unquoted(cmd)
     for seg, quote in pieces:
         hit = launches(seg, depth, quote, depth == 0)

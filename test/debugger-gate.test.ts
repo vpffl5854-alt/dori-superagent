@@ -92,6 +92,9 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     "tsx -e 'require(\"child_process\").spawn(\"lldb\")'",
     "ts-node -e 'require(\"child_process\").spawn(\"lldb\")'",
     "Rscript -e 'system(\"lldb\")'",
+    "'python3' -c 'import os; os.system(\"lldb\")'",
+    "\"node\" -e 'require(\"child_process\").spawn(\"lldb\")'",
+    "\"bun\" -e 'Bun.spawn([\"lldb\"])'",
     'echo "$(lldb)"',
   ])
     expect([c, run(c)]).toEqual([c, 2]);
