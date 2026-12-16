@@ -206,8 +206,7 @@ def split_unquoted(text, separators=SEPARATORS):
     while i < n:
         ch = text[i]
         pair = text[i : i + 2]
-        joined_text = ''.join(buf)
-        opens_group = ch == '{' and quote is None and (not joined_text.strip() or joined_text[-1:].isspace())
+        opens_group = ch == '{' and quote is None and (not buf or (buf[-1][-1:].isspace() if buf[-1] else False))
         if opens_group:
             depth += 1
         elif ch == '}' and quote is None and depth:
@@ -254,7 +253,7 @@ def split_unquoted(text, separators=SEPARATORS):
                 buf = []
             else:
                 pieces.append(("".join(buf), quote))
-                buf = [" "] if "".join(buf).split() else []
+                buf = [" "] if any(b.strip() for b in buf) else []
             i += 2
             continue
         if ch in separators and (quote is None or ch in DOUBLE_QUOTED_SEPARATORS):
@@ -263,7 +262,7 @@ def split_unquoted(text, separators=SEPARATORS):
                 buf = []
             else:
                 pieces.append(("".join(buf), quote))
-                buf = [" "] if "".join(buf).split() else []
+                buf = [" "] if any(b.strip() for b in buf) else []
             i += 1
             continue
         if ch == '\\' and quote != "'":
@@ -693,10 +692,10 @@ def unescaped(src):
 
 
 def find_command(cmd, depth=0, code=False):
+    if not cmd.strip():
+        return None
     if ENV_DEBUG.search(cmd):
         return "BUN_DEBUGGER (테스트가 lldb-server 를 띄운다)"
-    if code:
-        cmd = unescaped(cmd)
     if code:
         cmd = unescaped(cmd)
         close = cmd.find(cmd[0], 1)

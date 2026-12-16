@@ -148,6 +148,9 @@ test("reading about a debugger, or another tool, is let through", () => {
     "echo ${HOME}",
     "echo { ls; }",
     "npx -c 'echo hi'",
+    "node --eval=",
+    "watch -n 1",
+    "node -e '{}'",
     "echo '-c lldb'",
     "tmux ls",
     "screen -ls",
@@ -168,6 +171,8 @@ test("reading about a debugger, or another tool, is let through", () => {
   ])
     expect([c, run(c)]).toEqual([c, 0]);
   for (const c of ["tmux ls; lldb ./a", "watch -n1 lldb"]) expect([c, run(c)]).toEqual([c, 2]);
+  const payload = 'git commit -m ' + JSON.stringify('do not stop '.repeat(4000));
+  expect(run(payload)).toBe(0);
   expect(run("echo {a,b}")).toBe(0);
   expect(run("lldb ./a.out", "read")).toBe(0);
   expect(run("lldb ./a.out", "edit")).toBe(0);
