@@ -110,7 +110,7 @@ export const askRef = async (
 export const refsToAsk = (ref: string, backups: readonly string[], home = process.env["HOME"] ?? ""): string[] => {
   const canAsk = (r: string): boolean => {
     const m = splitModel(r);
-    return m !== undefined && provider(m.provider, home) !== undefined;
+    return m !== undefined && (m.provider === "claude" || provider(m.provider, home) !== undefined);
   };
   return [ref, ...backups].filter((r, i, all) => all.indexOf(r) === i && canAsk(r));
 };

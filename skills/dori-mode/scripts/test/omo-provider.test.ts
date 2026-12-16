@@ -60,6 +60,8 @@ test("the ref then its config backups, without repeats or refs no provider can s
   const h = twoProviders();
   expect(refsToAsk("p/m1", ["p/m1", "q/backup", "nokey/m", "nokey/m"], h)).toEqual(["p/m1", "q/backup"]);
   expect(refsToAsk("p/m1", [], h)).toEqual(["p/m1"]);
+  // "claude/<model>" is the Claude Code CLI, not an OmO provider: it is asked though models.json has no entry.
+  expect(refsToAsk("claude/claude-sonnet-5-5", ["p/m1"], h)).toEqual(["claude/claude-sonnet-5-5", "p/m1"]);
 });
 
 test("a slot that hits one provider's 502 is answered by the config backup instead of losing its work", async () => {

@@ -56,14 +56,18 @@ export const askClaude = async (
       ],
       { stdin: new Blob([input]), stdout: "pipe", stderr: "pipe", cwd: process.env["TMPDIR"] ?? "/tmp" },
     );
-    const timer = setTimeout(() => p.kill(), timeoutMs);
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      p.kill();
+    }, timeoutMs);
     const [out, err, code] = await Promise.all([
       new Response(p.stdout).text(),
       new Response(p.stderr).text(),
       p.exited,
     ]);
     clearTimeout(timer);
-    return claudeResult(out, code, err.trim());
+    return late ? { error: `claude: timed out after ${timeoutMs}ms` } : claudeResult(out, code, err.trim());
   } catch (e) {
     return { error: `claude: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
   }

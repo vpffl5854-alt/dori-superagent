@@ -35,3 +35,11 @@ test("the CLI gets the question as stream-json on stdin, with no tools and one t
   expect(JSON.parse(await Bun.file(`${dir}/stdin`).text()).message.content).toEqual([{ type: "text", text: "질문" }]);
   Bun.spawnSync(["rm", "-rf", dir]);
 });
+
+test("a CLI that runs past the time limit is stopped and the error says it timed out", async () => {
+  const dir = `${process.env["TMPDIR"] ?? "/tmp"}/claude-cli-slow-${process.pid}`;
+  await Bun.write(`${dir}/claude`, "#!/bin/sh\nexec sleep 5\n");
+  Bun.spawnSync(["chmod", "+x", `${dir}/claude`]);
+  expect(await askClaude("m", "q", 200, `${dir}/claude`)).toEqual({ error: "claude: timed out after 200ms" });
+  Bun.spawnSync(["rm", "-rf", dir]);
+});
