@@ -7,7 +7,10 @@
 설계서는 Python·FastAPI·Pydantic 으로 예를 들었지만 맥손은 Bun/TypeScript 다. 같은 언어로 짜고, 이미 있는 것을
 고쳐 쓴다. 이름만 새로 붙인 중복은 만들지 않는다.
 
-## 1. 지금 맥손 (코드는 `skills/dori-mode/scripts/src/`)
+## 1. 지금 맥손 (코드는 맥손 저장소 `vpffl5854-alt/macson` 의 `src/`, 맥에선 `~/macson`)
+
+2026-12-16 맥손을 비공개 저장소로 떼어 냈다. 슈퍼도리에는 맥손을 찾아 불러 쓰는 `macson.ts`, 약속 파일
+`macson-contract.ts`(맥손 `src/mac-host.ts` 와 글자까지 같아야 함), 배포가 맥손도 같이 받는 `deploy-side.ts` 만 남았다.
 
 ```
 도리방 "맥 …" / dori-skill mac do --text G [--queue]

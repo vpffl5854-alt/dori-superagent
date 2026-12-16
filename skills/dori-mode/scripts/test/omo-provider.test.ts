@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { askOmoProvider, askRef, askWithBackup, refsToAsk } from "../src/omo-provider.ts";
+import { askOmoProvider, askRef, askWithBackup, refsToAsk, splitModel } from "../src/omo-provider.ts";
 
 /** A home with one OmO provider "p", so the ask reaches the stubbed fetch instead of a real endpoint. */
 const home = (): string => {
@@ -99,4 +99,13 @@ test("when every model refuses the first reason is kept; an empty answer moves o
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test("an OmO model ref splits into its provider and the model id there", () => {
+  expect(splitModel("hive2/deepseek-ai/deepseek-v4.1-flash-1017")).toEqual({
+    provider: "hive2",
+    model: "deepseek-ai/deepseek-v4.1-flash-1017",
+  });
+  expect(splitModel("deepseek")).toBeUndefined();
+  expect(splitModel("hive2/")).toBeUndefined();
 });
