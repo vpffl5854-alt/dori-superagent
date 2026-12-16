@@ -5,6 +5,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { askClaude } from "./claude-cli.ts";
 
 export type Thought = { readonly text: string } | { readonly error: string };
 
@@ -48,6 +49,8 @@ export const askOmoProvider = async (
   maxTokens = 8_000,
   home = process.env["HOME"] ?? "",
 ): Promise<Thought> => {
+  // "claude/<model>" is not an OmO provider: it is the signed-in Claude Code CLI (claude-cli.ts).
+  if (name === "claude") return askClaude(model, prompt, timeoutMs);
   const p = provider(name, home);
   if (!p) return { error: `no OmO provider ${name}` };
   try {
@@ -107,7 +110,7 @@ export const askRef = async (
 export const refsToAsk = (ref: string, backups: readonly string[], home = process.env["HOME"] ?? ""): string[] => {
   const canAsk = (r: string): boolean => {
     const m = splitModel(r);
-    return m !== undefined && provider(m.provider, home) !== undefined;
+    return m !== undefined && (m.provider === "claude" || provider(m.provider, home) !== undefined);
   };
   return [ref, ...backups].filter((r, i, all) => all.indexOf(r) === i && canAsk(r));
 };
