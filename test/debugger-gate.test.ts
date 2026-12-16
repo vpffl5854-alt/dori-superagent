@@ -78,6 +78,8 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     "python3 -c 'import os; os.execvp(\"lldb\", [\"lldb\"])'",
     "perl -e 'exec \"lldb\"'",
     'node "$(pwd)/a.js"; lldb -p 1',
+    "{ lldb ./a; }",
+    "{ lldb ./a; } > out",
     'echo "$(lldb)"',
   ])
     expect([c, run(c)]).toEqual([c, 2]);
@@ -128,6 +130,8 @@ test("reading about a debugger, or another tool, is let through", () => {
     "{ grep lldb log; } 2>&1",
     'node "$(pwd)/a.js"',
     'python3 "$(pwd)/x.py"',
+    "{ grep lldb log; } > out",
+    "{ ps aux | grep debugserver; }",
     "{ cat notes/lldb.md; }",
   ])
     expect([c, run(c)]).toEqual([c, 0]);

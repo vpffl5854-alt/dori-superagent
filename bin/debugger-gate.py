@@ -188,11 +188,16 @@ def split_unquoted(text, separators=SEPARATORS):
     pieces = []
     buf = []
     quote = None
+    depth = 0
     i = 0
     n = len(text)
     while i < n:
         ch = text[i]
         pair = text[i : i + 2]
+        if ch == "{" and quote is None:
+            depth += 1
+        elif ch == "}" and quote is None and depth:
+            depth -= 1
         if quote == "'":
             buf.append(ch)
             if ch == "'":
@@ -230,14 +235,21 @@ def split_unquoted(text, separators=SEPARATORS):
             buf = [SUBSTITUTION] if joined else []
             i = end
             continue
+        # { } 그룹 안의 ; | & 는 그룹 안의 명령을 가를 뿐 그룹을 가르지 않는다.
         if pair in separators and (quote is None or pair in DOUBLE_QUOTED_SEPARATORS):
-            pieces.append(("".join(buf), quote))
-            buf = [" "] if "".join(buf).split() else []
+            if depth:
+                buf.append(pair)
+            else:
+                pieces.append(("".join(buf), quote))
+                buf = [" "] if "".join(buf).split() else []
             i += 2
             continue
         if ch in separators and (quote is None or ch in DOUBLE_QUOTED_SEPARATORS):
-            pieces.append(("".join(buf), quote))
-            buf = [" "] if "".join(buf).split() else []
+            if depth:
+                buf.append(ch)
+            else:
+                pieces.append(("".join(buf), quote))
+                buf = [" "] if "".join(buf).split() else []
             i += 1
             continue
         if ch == "\\" and quote != "'":
@@ -631,6 +643,9 @@ def code_debugger(text, quote=False):
             hit = re.search(ARG_HEAD % name, text)
             if hit and os.path.basename(hit.group(2)) in DEBUGGERS:
                 return os.path.basename(hit.group(2))
+        named = re.search(r"[A-Za-z_][A-Za-z0-9_]*\s*:\s*[\"'[](?:[\"'/]*)([A-Za-z0-9_./-]+)", text)
+        if named and os.path.basename(named.group(1)) in DEBUGGERS:
+            return os.path.basename(named.group(1))
     return None
 
 
@@ -645,8 +660,11 @@ def find_command(cmd, depth=0, code=False):
         hit = launches(seg, depth, quote, depth == 0)
         if hit:
             return hit
-        if not hit and seg.lstrip().startswith("{"):
-            hit = next((m for m in DEBUGGERS if re.search(r"[\"']" + m + r"[\"']", seg)), None)
+        body = seg.lstrip()
+        if body.startswith("{"):
+            # { 그룹은 여는 중괄호를 떼고 안쪽 머리부터 다시 본다({ grep lldb log; } 는 글, { lldb ./a; } 는 실행).
+            # 호출 객체 세부({cmd:["lldb"]})는 코드 호스트 조각에서만 본다.
+            hit = launches(body[1:].lstrip(), depth, quote, depth == 0) or code_debugger(seg, True)
             if hit:
                 return hit
     return None
