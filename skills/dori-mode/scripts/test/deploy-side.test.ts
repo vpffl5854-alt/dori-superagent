@@ -191,3 +191,26 @@ test("a 맥손 mark that never moved is dropped, and the deploy goes on as usual
 test("맥손's remote out of reach holds up nothing: nothing new from it this time", async () => {
   expect(await fakeGit({ fetchFails: true }).side.plan()).toEqual({ from: MOLD, to: MOLD, files: [] });
 });
+
+test("#112 LOWs: a live-only block holds while 맥손 moves too; a 맥손 checkout git cannot read is refused, not thrown", async () => {
+  const m = side();
+  const r = rig({ side: m.s, blocked: NEW });
+  expect((await go(r)).outcome).toBe("blocked");
+  expect(r.told[0]).toContain("맥손만 고쳐서는 안 풀려요");
+  expect(m.did).toEqual([]);
+  const broken = side();
+  const s: DeploySide = {
+    ...broken.s,
+    head: async () => {
+      throw new Error("git rev-parse HEAD: not a git repository");
+    },
+  };
+  const b = rig({ side: s });
+  b.state.set("deploy-pending-side", `${MOLD} ${MNEW}`);
+  b.state.set("deploy-pending", `${OLD} ${OLD}`);
+  const out = await go(b);
+  expect(out.outcome).toBe("unsafe");
+  expect(b.told[0]).toContain("맥손 저장소 — 확인 실패: git rev-parse HEAD");
+  expect(b.told[0]).toContain("시험이 안 끝난 코드예요");
+  expect(broken.did).toEqual([]);
+});
