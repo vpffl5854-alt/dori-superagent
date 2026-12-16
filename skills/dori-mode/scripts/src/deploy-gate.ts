@@ -89,9 +89,9 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   // The live checkout must sit on the deploy branch with no tracked edits: a merge would move another branch, and a
   // rollback would throw the edits away. Refuse and say why instead, naming untested code if a dead run left some.
   const why = await unsafe(d, o.branch);
+  const untested =
+    pending?.length === 2 && pending[1] === head ? ` — 그리고 ${short(head)} 는 시험이 안 끝난 코드예요` : "";
   if (why) {
-    const untested =
-      pending?.length === 2 && pending[1] === head ? ` — 그리고 ${short(head)} 는 시험이 안 끝난 코드예요` : "";
     await d.tell({ outcome: "unsafe", to: head, text: `[배포] 배포본을 건드리지 않았어요: ${why}${untested}` });
     return { outcome: "unsafe", from: head, to: head, lines: [why] };
   }
@@ -107,7 +107,7 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     : "";
   if (sideAt instanceof Error) {
     const why = `${d.side?.name} 저장소 — 확인 실패: ${sideAt.message.slice(0, 160)}`;
-    await d.tell({ outcome: "unsafe", to: head, text: `[배포] 배포본을 건드리지 않았어요: ${why}` });
+    await d.tell({ outcome: "unsafe", to: head, text: `[배포] 배포본을 건드리지 않았어요: ${why}${untested}` });
     return { outcome: "unsafe", from: head, to: head, lines: [why] };
   }
   if (side && sideAt === side.from) {
@@ -149,11 +149,15 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   // Remembered as keepOrRollBack writes it: with 맥손 moving, by what gets checked out (the live head if only 맥손 moves).
   // A live tip that failed on its own stays refused while it would be taken again, even when 맥손 also moves.
   const blocked = d.state.read(BLOCKED);
-  if (!o.force && (blocked === blockKey(moved ? target : to, moved) || (moved && !same && blocked === to))) {
+  const liveOnly = Boolean(moved && !same && blocked === to);
+  if (!o.force && (blocked === blockKey(moved ? target : to, moved) || liveOnly)) {
+    const fix = liveOnly
+      ? "슈퍼도리 쪽 고친 커밋이 오거나 --force, 맥손만 고쳐서는 안 풀려요"
+      : "고친 커밋이 오거나 --force";
     await d.tell({
       outcome: "blocked",
       to,
-      text: `[배포] ${short(to)} 는 전에 시험에 떨어져 되돌린 코드라 받지 않았어요(고친 커밋이 오거나 --force)`,
+      text: `[배포] ${short(to)} 는 전에 시험에 떨어져 되돌린 코드라 받지 않았어요(${fix})`,
     });
     return done("blocked", [`${short(to)} 는 전에 시험에 떨어져 되돌린 코드예요`]);
   }
