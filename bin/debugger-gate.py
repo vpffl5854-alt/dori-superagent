@@ -466,35 +466,17 @@ def split_code(text):
     return pieces
 
 
-    if not host_text:
-        return None
-    for word in joined.split():
-        if word.rstrip("([").endswith(EXEC_CALLS):
-            break
-    else:
-        return None
-    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", joined):
-        if m.group().rsplit(".", 1)[-1] not in EXEC_NAMES:
-            continue
-        after = joined[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
-        target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
-        if target in DEBUGGERS:
-            return target
-
-    return code_debugger(joined, True)
-
-def code_arguments(name, args, host_text=False):
+def code_arguments(name, args):
     """코드 호스트가 옵션 뒤 낱말을 코드로 받으면 그 글을 본다.
 
-    글자 그대로는 글이다(print("lldb")). 실행 자리의 이름(호출 인자·`exec lldb` 처럼 기호로 시작하는 조용한 실행 낱말)만 본다.
-    host_text 면 이 명령에 프로그램을 넘기는 호출이 있어 경로 인자(/usr/bin/lldb)도 실행 자리로 본다.
+    글자 그대로는 글이다(print("lldb")). 호출·실행 이름 바로 뒤(괄호·따옴표·괄호열기)에 오는 이름만 본다.
+    따옴표가 풀려 lldb 가 따로 남은 경우는 code_debugger 가 같은 규칙으로 본다.
     """
     joined = " ".join(args)
     if name == "osascript":
         osa = re.findall(r"[\s\"'](?:[^\"'\s]*/)?(lldb|lldb-server|debugserver)[\"'\s;]?", joined)
         if osa:
             return osa[0]
-    # 따옴표가 풀린 코드의 호출 이름(execvp·check_call·system) 바로 뒤(괄호·따옴표·괄호열기)에 오는 이름만 본다.
     calls = tuple(c.rstrip("(") for c in EXEC_CALLS) + EXEC_NAMES
     for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", joined):
         if m.group().rsplit(".", 1)[-1] not in calls:
@@ -518,7 +500,7 @@ def code_has_call(queue):
 def embedded_code(head, queue, segment):
     code_at = [j for j, t in enumerate(queue) if j and SUBSTITUTION in t] or [1]
     args = [bare(u) for u in queue[code_at[0] :]]
-    hit = code_arguments(head, args, invokes_program(segment))
+    hit = code_arguments(head, args)
     if hit:
         return hit
     return code_debugger(" ".join(args), True)
@@ -659,7 +641,7 @@ def find_command(cmd, depth=0, code=False):
         if hit:
             return hit
         if not hit and seg.lstrip().startswith("{"):
-            hit = next((m for m in DEBUGGERS if m in seg), None)
+            hit = next((m for m in DEBUGGERS if re.search(r"[\"']" + m + r"[\"']", seg)), None)
             if hit:
                 return hit
     return None

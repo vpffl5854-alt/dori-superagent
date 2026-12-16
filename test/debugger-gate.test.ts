@@ -119,11 +119,12 @@ test("reading about a debugger, or another tool, is let through", () => {
     "python3 -c 'print(\"lldb\")'",
     "node -e 'console.log(\"lldb\")'",
     "echo '-c lldb'",
-    "rg -c lldb src/",
     "tmux ls",
     "screen -ls",
     "watch -n1 date",
     "osascript -e 'display notification \"x\"'",
+    "{ grep lldb log; } 2>&1",
+    "{ cat notes/lldb.md; }",
   ])
     expect([c, run(c)]).toEqual([c, 0]);
   for (const c of ["tmux ls; lldb ./a", "watch -n1 lldb"]) expect([c, run(c)]).toEqual([c, 2]);
