@@ -553,7 +553,6 @@ def launches(segment, depth=0, quote=None, outer=False):
     article = bool(queue and queue[0] == SUBSTITUTION)
     if article and segment.lstrip()[:1] in ("'", '"') and code_arguments("", [segment]):
         return None
-        return None
     while queue:
         if not queue[0]:
             queue = queue[1:]
@@ -595,7 +594,7 @@ def launches(segment, depth=0, quote=None, outer=False):
                 if hit:
                     return hit
             return runner_fragment(head, segment)
-        if head in CODE_HOSTS and (outer or code_has_call(queue) or any(code_flag(bare(t)) for t in queue[1:])):
+        if head in CODE_HOSTS and (outer or code_has_call(queue) or any((code_flag(bare(t)) or sh_flag(bare(t))) and code_option_text(queue) for t in queue[1:2])):
             hit = embedded_code(head, queue)
             if hit:
                 return hit
@@ -691,22 +690,16 @@ def unescaped(src):
 def find_command(cmd, depth=0, code=False):
     if ENV_DEBUG.search(cmd):
         return "BUN_DEBUGGER (테스트가 lldb-server 를 띄운다)"
-    cmd = unescaped(cmd) if unescaped(cmd) != cmd else cmd
-    if not code and cmd[:1] in ('"', "'"):
+    if code:
+        cmd = unescaped(cmd)
+    if code:
+        cmd = unescaped(cmd)
         close = cmd.find(cmd[0], 1)
         lead = cmd[1:close] if close > 0 else ""
         if lead and lead.isalnum():
             inner = launches(lead + " " + cmd[close + 1 :], depth, None, depth == 0)
             if inner:
                 return inner
-    if not code and cmd[:1] in ('"', "'"):
-        close = cmd.find(cmd[0], 1)
-        lead = cmd[1:close] if close > 0 else ""
-        if lead and lead.isalnum():
-            tail = cmd[close + 1 :].lstrip()
-            hit = launches(lead + " " + tail, depth, None, depth == 0)
-            if hit:
-                return hit
     pieces = split_code(cmd) if code else split_unquoted(cmd)
     for seg, quote in pieces:
         hit = launches(seg, depth, quote, depth == 0)
