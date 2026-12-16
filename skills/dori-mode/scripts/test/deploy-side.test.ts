@@ -11,13 +11,14 @@ const MNEW = "d".repeat(40);
 const head: EvalResult[] = [{ name: "맥손 머리", status: "pass", detail: "", ms: 1 }];
 const failed: EvalResult[] = [{ name: "맥손 머리", status: "fail", detail: "x", ms: 1 }];
 
-const side = (o: { plan?: SidePlan; take?: string; back?: string; files?: string[] } = {}) => {
+const side = (o: { plan?: SidePlan; take?: string; back?: string; files?: string[]; head?: string } = {}) => {
   const did: string[] = [];
   const files = o.files ?? ["macson/src/mac-do.ts"];
   const s: DeploySide = {
     name: "맥손",
     plan: async () => o.plan ?? { from: MOLD, to: MNEW, files },
     files: async () => files,
+    head: async () => o.head ?? MNEW,
     take: async (to) => (did.push(`take ${to.slice(0, 1)}`), o.take),
     back: async (from) => (did.push(`back ${from.slice(0, 1)}`), o.back),
   };
@@ -68,6 +69,7 @@ test("맥손 that will not fast-forward after the live merge: the live one goes 
   expect(r.head()).toBe(OLD);
   expect(r.restarts()).toBe(0);
   expect(r.state.get("deploy-pending")).toBe("");
+  expect(r.state.get("deploy-pending-side")).toBe(`${MOLD} ${MNEW}`);
   expect(r.told[0]).toContain("맥손 저장소: not possible");
 });
 
@@ -95,13 +97,23 @@ test("맥손's Safari extension, which the deploy does not rebuild, waits for th
   expect(m.did).toEqual([]);
 });
 
-const fakeGit = (o: { dirty?: string; ahead?: boolean; head?: string; diffFails?: boolean; install?: string } = {}) => {
+const fakeGit = (
+  o: {
+    dirty?: string;
+    ahead?: boolean;
+    head?: string;
+    diffFails?: boolean;
+    install?: string;
+    fetchFails?: boolean;
+  } = {},
+) => {
   const ran: string[][] = [];
   const ok = (out = ""): Ran => ({ code: 0, out, err: "" });
   const git = async (args: readonly string[]): Promise<Ran> => {
     ran.push([...args]);
     if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return ok("main");
     if (args[0] === "status") return ok(o.dirty ?? "");
+    if (args[0] === "fetch" && o.fetchFails) return { code: 128, out: "", err: "Authentication failed" };
     if (args[0] === "rev-parse") return ok(args[1] === "HEAD" ? (o.head ?? MOLD) : MNEW);
     if (args[0] === "diff" && args[1] === "--quiet") return { code: 1, out: "", err: "" };
     if (args[0] === "diff")
@@ -162,4 +174,20 @@ test("gitSide installs 맥손's packages after it moves either way; a diff it ca
   const { requiredScenarios } = await import("../src/deploy-areas.ts");
   const files = await fakeGit({ diffFails: true }).side.files(MOLD, MNEW);
   expect(requiredScenarios(files).has("맥손 머리")).toBe(true);
+});
+
+test("a 맥손 mark that never moved is dropped, and the deploy goes on as usual; a take that fails installing goes back", async () => {
+  const m = side({ head: MOLD, plan: { from: MOLD, to: MOLD, files: [] } });
+  const r = rig({ side: m.s });
+  r.state.set("deploy-pending-side", `${MOLD} ${MNEW}`);
+  expect((await go(r)).outcome).toBe("deployed");
+  expect(m.did).toEqual([]);
+  expect(r.told[0]).not.toContain("맥손 ccccccc");
+  const g = fakeGit({ install: "lock" });
+  expect(await g.side.take(MNEW)).toBe("패키지 설치 실패: lock");
+  expect(g.ran.slice(-3)).toEqual([["install"], ["reset", "--hard", MOLD], ["install"]]);
+});
+
+test("맥손's remote out of reach holds up nothing: nothing new from it this time", async () => {
+  expect(await fakeGit({ fetchFails: true }).side.plan()).toEqual({ from: MOLD, to: MOLD, files: [] });
 });

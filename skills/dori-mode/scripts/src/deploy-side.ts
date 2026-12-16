@@ -18,7 +18,9 @@ export type DeploySide = {
   readonly plan: () => Promise<SidePlan>;
   /** The changed files between two commits, under the prefix. */
   readonly files: (from: string, to: string) => Promise<string[]>;
-  /** Fast-forwards to `to`; returns why it could not. */
+  /** Where it is now. */
+  readonly head: () => Promise<string>;
+  /** Fast-forwards to `to`; returns why it could not, and then it is where it was. */
   readonly take: (to: string) => Promise<string | undefined>;
   /** Puts `from` back, unless the checkout is no longer at `to` or was edited meanwhile; returns why it could not. */
   readonly back: (from: string, to: string) => Promise<string | undefined>;
@@ -53,8 +55,12 @@ export const gitSide = (o: {
         const why = await unsafe(d, o.branch);
         if (why) return { why };
         const fetched = await o.git(["fetch", "-q", o.remote, o.branch]);
-        if (fetched.code !== 0) return { why: `git fetch: ${fetched.err.slice(0, 160)}` };
         const from = await rev(d, "HEAD");
+        // Its remote out of reach (network, expired credentials) holds up nothing else: nothing new from it this time.
+        if (fetched.code !== 0) {
+          console.log(`DEPLOY_SIDE_FETCH_FAILED ${o.name} ${fetched.err.slice(0, 160)}`);
+          return { from, to: from, files: [] };
+        }
         const to = await rev(d, `${o.remote}/${o.branch}`);
         if (to === from || (await o.git(["diff", "--quiet", from, to])).code === 0)
           return { from, to: from, files: [] };
@@ -65,11 +71,17 @@ export const gitSide = (o: {
         return { why: `확인 실패: ${said(e)}` };
       }
     },
+    head: () => rev(d, "HEAD"),
     take: async (to) => {
+      const from = await rev(d, "HEAD");
       const r = await o.git(["merge", "--ff-only", to]);
       if (r.code !== 0) return r.err.slice(0, 160) || `merge exit ${r.code}`;
       const bad = await o.install?.();
-      return bad ? `패키지 설치 실패: ${bad}` : undefined;
+      if (!bad) return undefined;
+      // New code whose packages will not install goes back at once, so the two checkouts never split silently.
+      const back = await o.git(["reset", "--hard", from]);
+      if (back.code === 0) await o.install?.();
+      return `패키지 설치 실패: ${bad}${back.code === 0 ? "" : ` (되돌리기도 실패: ${back.err.slice(0, 80)})`}`;
     },
     back: async (from, to) => {
       try {

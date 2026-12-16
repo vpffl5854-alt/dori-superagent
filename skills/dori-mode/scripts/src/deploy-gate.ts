@@ -98,8 +98,13 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   // A run that died after the fast-forward left untested code in: check it now, against the commit it replaced.
   // Also when the checkout moved on since: what is checked out now replaced the recorded base and was never checked.
   // The second checkout's untested move (its own mark) is checked, and given back, the same way.
-  const side =
+  let side =
     d.side && sideWas?.length === 2 && sideWas[0] && sideWas[1] ? { from: sideWas[0], to: sideWas[1] } : undefined;
+  // Marked but never moved (a run that died before taking it, or a take that went back): nothing of 맥손's to check.
+  if (side && (await d.side?.head()) === side.from) {
+    d.state.write(SIDE_PENDING, "");
+    side = undefined;
+  }
   if ((pending?.length === 2 && pending[0] && pending[0] !== head) || side) {
     const base = pending?.length === 2 && pending[0] ? pending[0] : head;
     const was = (await d.git(["diff", "--name-only", base, head])).out.split("\n").filter(Boolean);
@@ -178,7 +183,8 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   if ((ff && ff.code !== 0) || sideFf) {
     // A live checkout that could not be put back holds untested code: the next run checks it instead of "nothing new".
     d.state.write(PENDING, undone && undone.code !== 0 ? `${head} ${to}` : "");
-    d.state.write(SIDE_PENDING, "");
+    // Kept when 맥손 would not take: if it could not go back either, the next run checks it (else the mark is dropped).
+    d.state.write(SIDE_PENDING, sideFf && moved ? `${moved.from} ${moved.to}` : "");
     const err = sideFf ? `${d.side?.name} 저장소: ${sideFf}` : (ff?.err ?? "");
     await d.tell({
       outcome: "not-ff",
