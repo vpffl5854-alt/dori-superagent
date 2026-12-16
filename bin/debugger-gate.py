@@ -132,9 +132,12 @@ def words(segment, quote=None):
     segment = segment.replace(SUBSTITUTION, "")
     if segment.endswith("'") or quote == "'":
         return _split(segment.replace("'", ""))
-    if segment.endswith('"'):
-        segment = segment + '"'
-    elif quote == '"' or (quote is None and segment.count('"') % 2 == 1):
+    if segment.count('"') % 2 == 1:
+        if segment.endswith('"') and quote is None:
+            segment = '"' + segment
+        else:
+            segment = segment + '"'
+    elif quote == '"':
         segment = '"' + segment
         if segment.count('"') % 2 == 1:
             segment = segment + '"'
@@ -519,13 +522,6 @@ def quoted_executable(segment):
                 j += 2 if plain[j] in opts else 1
             return quoted_executable(" ".join(plain[j:])) if j < len(plain) else None
         return None
-    for body in heredoc_bodies:
-        if heredoc_shell:
-            hit = find_command(body, depth + 1)
-        else:
-            hit = code_debugger(body, True) if heredoc_code else None
-        if hit:
-            return hit
     return None
 
 
@@ -558,7 +554,10 @@ def code_arguments(name, args):
     for m in re.finditer(r"(?:^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*(?:[.:][A-Za-z_][A-Za-z0-9_]*)*)", joined):
         if m.group(1).replace(":", ".").rsplit(".", 1)[-1] not in calls:
             continue
-        after = joined[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
+        after = joined[m.end() :].lstrip(" '")
+        if after[:1] not in ("(", "\"", "'", "[", "{") and not after.startswith("("):
+            continue
+        after = after.lstrip(" \"'([{,?").replace("\n", " ")
         target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
         if target in DEBUGGERS and os.path.basename(target) not in calls:
             return target
@@ -576,11 +575,13 @@ def code_has_call(queue):
 
 def embedded_code(head, queue):
     code_at = [j for j, t in enumerate(queue) if j and SUBSTITUTION in t] or [1]
-    args = [bare(u) for u in queue[code_at[0] :]]
-    hit = code_arguments(head, args)
+    tail = queue[code_at[0] :]
+    hit = code_arguments(head, [bare(u) for u in tail])
     if hit:
         return hit
-    return code_debugger(" ".join(args), True)
+    if not any(code_flag(bare(t)) or sh_flag(bare(t)) for t in tail[:1]):
+        return None
+    return code_debugger(" ".join(bare(u) for u in tail), True)
 
 
 def code_option_text(queue):
@@ -728,7 +729,10 @@ def code_debugger(text, quote=False):
         call = m.group(1).rsplit(".", 1)[-1]
         if call not in calls or call in SYNTAX_WORDS:
             continue
-        after = text[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
+        after = text[m.end() :].lstrip(" '")
+        if after[:1] not in ("(", "[", "{"):
+            continue
+        after = after.lstrip(" \"'([{,?").replace("\n", " ")
         target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
         if target in DEBUGGERS and target not in calls:
             return target

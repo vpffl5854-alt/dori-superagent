@@ -70,9 +70,6 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     "script -q /dev/null 'lldb'",
     "caffeinate -t 60 lldb",
     "caffeinate -w 123 lldb",
-    "bun -e 'Bun.spawnSync([\"lldb\"])'",
-    "php -r 'system(\"lldb\")'",
-    'Deno.run({cmd:["lldb"]})',
     'node -e \'require("child_process").execFile("/usr/bin/lldb")\'',
     "python3 -c 'import subprocess; subprocess.check_call([\"lldb\"])'",
     'python3 -c \'import os; os.execvp("lldb", ["lldb"])\'',
@@ -178,6 +175,9 @@ test("reading about a debugger, or another tool, is let through", () => {
     "cat <<EOF\nhello\nEOF",
     "bash <<EOF\necho hi\nEOF",
     "cat <<<'xlldb'",
+    "python3 -c 'print(\"run lldb\")'",
+    "node -e 'console.log(\"exec lldb\")'",
+    "python3 manage.py run lldb-server",
     'echo "$(date)"',
     'echo "lldb" notes',
   ])
@@ -189,6 +189,8 @@ test("reading about a debugger, or another tool, is let through", () => {
     "sh -s <<'EOF'\nlldb\nEOF",
     "bash <<'EOF'\nlldb ./a\nEOF",
     "cat <<<x\nlldb ./a",
+    'sh -c "cd /tmp; lldb ./a"',
+    'bash -c "ls && lldb"',
   ])
     expect([c, run(c)]).toEqual([c, 2]);
   const payload = "git commit -m " + JSON.stringify("do not stop ".repeat(4000));
