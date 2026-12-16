@@ -515,6 +515,13 @@ def quoted_executable(segment):
                 j += 2 if plain[j] in opts else 1
             return quoted_executable(" ".join(plain[j:])) if j < len(plain) else None
         return None
+    for body in heredoc_bodies:
+        if heredoc_shell:
+            hit = find_command(body, depth + 1)
+        else:
+            hit = code_debugger(body, True) if heredoc_code else None
+        if hit:
+            return hit
     return None
 
 
@@ -752,10 +759,15 @@ def find_command(cmd, depth=0, code=False):
             if inner:
                 return inner
     cmd, heredoc_bodies = strip_heredocs(cmd)
+    heredoc_shell = any(os.path.basename(bare(t)) in SHELLS for t in words(cmd))
     heredoc_code = code or any(os.path.basename(bare(t)) in CODE_HOSTS for t in words(cmd))
     for body in heredoc_bodies:
-        if heredoc_code and code_debugger(body, True):
-            return code_debugger(body, True)
+        if heredoc_shell:
+            hit = find_command(body, depth + 1)
+        else:
+            hit = code_debugger(body, True) if heredoc_code else None
+        if hit:
+            return hit
     pieces = split_code(cmd) if code else split_unquoted(cmd)
     for seg, quote in pieces:
         hit = launches(seg, depth, quote, depth == 0)
