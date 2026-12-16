@@ -129,7 +129,11 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     await d.tell({ outcome: "nothing", to: head, text: `[배포] 받을 새 코드가 없어요(배포본이 이미 ${short(head)})` });
     return done("nothing");
   }
-  if (!o.force && d.state.read(BLOCKED) === blockKey(to, moved)) {
+  // The same code under another commit id (a rebase or squash): nothing to take here (맥손's may still move).
+  const same = to === head || (await d.git(["diff", "--quiet", head, to])).code === 0;
+  const target = same ? head : to;
+  // Remembered as keepOrRollBack writes it: with 맥손 moving, by what gets checked out (the live head if only 맥손 moves).
+  if (!o.force && d.state.read(BLOCKED) === blockKey(moved ? target : to, moved)) {
     await d.tell({
       outcome: "blocked",
       to,
@@ -137,8 +141,6 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     });
     return done("blocked", [`${short(to)} 는 전에 시험에 떨어져 되돌린 코드예요`]);
   }
-  // The same code under another commit id (a rebase or squash): nothing to take here (맥손's may still move).
-  const same = to === head || (await d.git(["diff", "--quiet", head, to])).code === 0;
   if (same && !moved) {
     await d.tell({
       outcome: "nothing",
@@ -166,7 +168,6 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     });
     return done("needs-check", [why]);
   }
-  const target = same ? head : to;
   // Marked before the merge: a run that dies anywhere after it leaves code the next run must still check.
   d.state.write(PENDING, `${head} ${target}`);
   if (moved) d.state.write(SIDE_PENDING, `${moved.from} ${moved.to}`);

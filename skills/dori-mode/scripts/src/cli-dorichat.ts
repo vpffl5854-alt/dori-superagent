@@ -169,6 +169,9 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       { chatId: m.chat.id },
       sw === "stop" ? '맥 조작을 멈췄어요. 다시 하려면 "재개"' : "맥 조작을 다시 할 수 있어요",
     );
+  // "맥 …" without 맥손: the owner hears why instead of the lead getting it as plain text.
+  if (opened && "why" in opened && /^\s*맥(?:에서)?\s*[:：]?\s+\S/u.test(m.text))
+    return void (await tg.send({ chatId: m.chat.id }, opened.why));
   const goal = macson?.api.goalOf(m.text);
   if (macson && goal) {
     const id = newJobId();

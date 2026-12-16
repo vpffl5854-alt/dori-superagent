@@ -137,3 +137,15 @@ test("the area patterns know 맥손's repository and 슈퍼도리's hand-off to 
     expect(requiredScenarios([f]).has("맥손 머리")).toBe(true);
   expect(requiredScenarios(["macson/safari-ext/ext/content.js"]).has("사파리 확장")).toBe(true);
 });
+
+test("review LOWs: a same-tree live tip with 맥손 blocked is blocked; a 맥손 never moved counts as already back", async () => {
+  const r = rig({ sameTree: true, side: side().s, blocked: `${OLD}+${MNEW}` });
+  expect((await go(r)).outcome).toBe("blocked");
+  const m = side();
+  const failedOnce = rig({ sameTree: true, results: failed, side: m.s });
+  expect((await go(failedOnce)).outcome).toBe("rolled-back");
+  expect(failedOnce.state.get("deploy-blocked")).toBe(`${OLD}+${MNEW}`);
+  const never = fakeGit({ head: MOLD });
+  expect(await never.side.back(MOLD, MNEW)).toBeUndefined();
+  expect(never.ran.some((a) => a[0] === "reset")).toBe(false);
+});

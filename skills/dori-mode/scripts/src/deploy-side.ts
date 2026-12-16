@@ -69,6 +69,8 @@ export const gitSide = (o: {
     back: async (from, to) => {
       try {
         const now = await rev(d, "HEAD");
+        // Already there: a run that died between its mark and the merge never moved it.
+        if (now === from) return undefined;
         const why = now === to ? await unsafe(d, o.branch) : `지금 ${now.slice(0, 7)}`;
         if (why) return why;
         const r = await o.git(["reset", "--hard", from]);

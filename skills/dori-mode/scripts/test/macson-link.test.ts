@@ -74,6 +74,8 @@ test("도리방 without 맥손: its buttons say it is not installed, and 멈춰 
   const a = tg();
   await handle(c, a.t, owner, press("mac:go:mabc1"));
   expect(String(a.sent[0]?.params["text"])).toContain("맥손이 안 깔려 있어요");
+  await handle(c, a.t, owner, text("맥 계산기 열어"));
+  expect(String(a.sent.at(-1)?.params["text"])).toContain("맥손이 안 깔려 있어요");
   await handle(c, a.t, owner, text("멈춰"));
   expect(existsSync(join(c.stateDir, "mac", "stop"))).toBe(true);
   await handle(c, a.t, owner, text("재개"));
