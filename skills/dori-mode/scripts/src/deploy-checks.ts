@@ -5,14 +5,14 @@ import { type EvalResult, evalLine } from "./live-eval.ts";
 
 const short = (sha: string): string => sha.slice(0, 7);
 
-export const rev = async (d: DeployDeps, ref: string): Promise<string> => {
+export const rev = async (d: Pick<DeployDeps, "git">, ref: string): Promise<string> => {
   const r = await d.git(["rev-parse", ref]);
   if (r.code !== 0) throw new Error(`git rev-parse ${ref}: ${r.err}`);
   return r.out.trim();
 };
 
 /** The checkout is refused when it is off the deploy branch or has tracked edits; returns why, or undefined when safe. */
-export const unsafe = async (d: DeployDeps, branch: string): Promise<string | undefined> => {
+export const unsafe = async (d: Pick<DeployDeps, "git">, branch: string): Promise<string | undefined> => {
   const onR = await d.git(["rev-parse", "--abbrev-ref", "HEAD"]);
   if (onR.code !== 0) throw new Error(`git rev-parse --abbrev-ref HEAD: ${onR.err}`);
   const on = onR.out.trim();

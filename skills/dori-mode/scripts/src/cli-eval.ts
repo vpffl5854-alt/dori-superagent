@@ -14,7 +14,7 @@ import { type EvalDeps, evalLine, evalSettings, runEval } from "./live-eval.ts";
 import { DEPLOY_SCENARIOS, SCENARIOS, SHARES_SAFARI } from "./live-eval-scenarios.ts";
 import { installIn, restartAll } from "./deploy-restart.ts";
 import { cfgOf } from "./fixer-places.ts";
-import { macBlocked, macJob } from "./eval-macson.ts";
+import { macBlocked, macJob, macsonSide } from "./eval-macson.ts";
 import { run } from "./run.ts";
 import { takeLock } from "../../../../src/inbox-lock.ts";
 import { readSecretPath } from "../../../../src/vault.ts";
@@ -183,6 +183,7 @@ const deployCmd: Command = async ({ values, config }) => {
   const leftOut: string[] = [];
   const skipMac: string[] = [];
   mkdirSync(join(config.stateDir, "eval"), { recursive: true });
+  const side = macsonSide(config);
   try {
     const r = await deploy(
       {
@@ -202,6 +203,7 @@ const deployCmd: Command = async ({ values, config }) => {
         // Tens of minutes per check; a lock left by a dead run is taken over after 2 hours.
         lock: () => takeLock(lockPath, Date.now(), 2 * 3_600_000),
         pause: (ms) => Bun.sleep(ms),
+        ...(side ? { side } : {}),
       },
       deployOptions(values as Record<string, string | boolean | (string | boolean)[] | undefined>, c, fx),
     );

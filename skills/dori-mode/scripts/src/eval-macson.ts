@@ -1,11 +1,15 @@
-/** The live check's 맥손 side (`macHead`): a job through 맥손's queue, and why 맥손 cannot take one right now. */
+/**
+ * The live check's and the deploy's 맥손 side: a job through 맥손's queue (`macHead`), why 맥손 cannot take one right
+ * now, and 맥손's repository for the deploy to take along (deploy-side.ts).
+ */
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { MAC_SERVE, macStalePath, macWorking } from "./deploy-restart.ts";
+import { type DeploySide, gitSide } from "./deploy-side.ts";
 import { type EvalDeps, waitFor } from "./live-eval.ts";
 import { newJobId, stopFile } from "./macson-contract.ts";
-import { openMacson } from "./macson.ts";
+import { macsonDir, openMacson } from "./macson.ts";
 import { run } from "./run.ts";
 
 /** The 맥손 job's reply hook: it is handed `… [--photo F] "<text>"`, and the last argument (the answer) lands in `out`. */
@@ -52,4 +56,12 @@ export const macBlocked = async (config: DoriConfig): Promise<string | undefined
   if (queued) return `맥손 줄에 다른 일이 ${queued}개 있어요`;
   const serving = await run(["pgrep", "-f", MAC_SERVE], { timeoutMs: 10_000 });
   return serving.code === 0 ? undefined : "맥손 탭(mac serve)이 안 떠 있어요";
+};
+
+/** 맥손's checkout as the deploy takes it (its `origin/main`), or undefined where 맥손 is not a checkout here. */
+export const macsonSide = (config: DoriConfig): DeploySide | undefined => {
+  const dir = macsonDir(config);
+  if (!existsSync(join(dir, ".git"))) return undefined;
+  const git = (args: readonly string[]) => run(["git", "-C", dir, ...args], { timeoutMs: 120_000 });
+  return gitSide({ name: "맥손", git, remote: "origin", branch: "main", prefix: "macson/" });
 };

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { handle } from "../src/cli-dorichat.ts";
+import { macsonSide } from "../src/eval-macson.ts";
 import type { DoriConfig } from "../src/config.ts";
 import type { DorichatConfig } from "../src/dorichat-bot.ts";
 import { macsonDir, openMacson } from "../src/macson.ts";
@@ -98,3 +99,12 @@ test.skipIf(!existsSync(real))(
     expect(m.api.goalOf("맥에서 계산기 열어")).toBe("계산기 열어");
   },
 );
+
+test("the deploy takes 맥손 along only where it is a git checkout (DORI_MACSON_DIR / macson.dir / ~/macson)", async () => {
+  const c = config();
+  expect(macsonSide(c)).toBeUndefined();
+  const fake = fakeMacson();
+  expect(macsonSide(c)).toBeUndefined();
+  expect(Bun.spawnSync(["git", "init", "-q", fake.dir]).exitCode).toBe(0);
+  expect(macsonSide(c)?.name).toBe("맥손");
+});

@@ -5,7 +5,19 @@
  * branch moves on (or `--force`), so the next deploy does not bounce the same broken code in and out.
  */
 import { requiredScenarios, uncoveredFiles } from "./deploy-areas.ts";
-import { finishRollback, keptBy, rev, unsafe, verdict, waitForLock } from "./deploy-checks.ts";
+import { finishRollback, rev, unsafe, waitForLock } from "./deploy-checks.ts";
+import {
+  BLOCKED,
+  blockKey,
+  type DeployOptions,
+  keepOrRollBack,
+  PENDING,
+  ROLLBACK,
+  SIDE_PENDING,
+  short,
+  UNCOVERED,
+} from "./deploy-keep.ts";
+import type { DeploySide } from "./deploy-side.ts";
 import type { DeployOutcome, TellLine } from "./deploy-tell.ts";
 import type { EvalResult } from "./live-eval.ts";
 import type { Ran } from "./run.ts";
@@ -34,6 +46,8 @@ export type DeployDeps = {
   readonly pause: (ms: number) => Promise<void>;
   /** Takes the one-deploy-at-a-time lock; undefined when another deploy holds it. */
   readonly lock: () => (() => void) | undefined;
+  /** 맥손's repository, taken and given back together with the live checkout (deploy-side.ts); absent when not installed. */
+  readonly side?: DeploySide;
 };
 
 // Kinds live in deploy-tell.ts (a leaf the gate, the checks and the command all import).
@@ -46,23 +60,6 @@ export type DeployResult = {
   readonly to: string;
   readonly lines: readonly string[];
 };
-
-const BLOCKED = "deploy-blocked";
-const short = (sha: string): string => sha.slice(0, 7);
-
-type DeployOptions = {
-  readonly remote: string;
-  readonly branch: string;
-  readonly force?: boolean;
-  readonly evaluate?: boolean;
-};
-
-/** Written right after the fast-forward and cleared when the check is over: a run killed in between is resumed next time. */
-const PENDING = "deploy-pending";
-/** Set before a rollback's reset, cleared once the services run the old code again. */
-const ROLLBACK = "deploy-rollback";
-/** Scenarios the gate does not run yet; a change that needs one is not deployed without the owner's `--force`. */
-const UNCOVERED = "deploy-uncovered";
 
 export const deploy = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => {
   // A deploy started while another runs waits its turn (up to an hour), then takes the branch tip itself.
@@ -88,6 +85,7 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   // A rollback that died after its reset left the old code checked out but the services on the failed code.
   await finishRollback(d, head, o.branch, ROLLBACK);
   const pending = d.state.read(PENDING)?.split(" ");
+  const sideWas = d.state.read(SIDE_PENDING)?.split(" ");
   // The live checkout must sit on the deploy branch with no tracked edits: a merge would move another branch, and a
   // rollback would throw the edits away. Refuse and say why instead, naming untested code if a dead run left some.
   const why = await unsafe(d, o.branch);
@@ -99,10 +97,23 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
   }
   // A run that died after the fast-forward left untested code in: check it now, against the commit it replaced.
   // Also when the checkout moved on since: what is checked out now replaced the recorded base and was never checked.
-  if (pending?.length === 2 && pending[0] && pending[0] !== head) {
-    const was = (await d.git(["diff", "--name-only", pending[0], head])).out.split("\n").filter(Boolean);
-    return await keepOrRollBack(d, o, pending[0], head, requiredScenarios(was));
+  // The second checkout's untested move (its own mark) is checked, and given back, the same way.
+  const side =
+    d.side && sideWas?.length === 2 && sideWas[0] && sideWas[1] ? { from: sideWas[0], to: sideWas[1] } : undefined;
+  if ((pending?.length === 2 && pending[0] && pending[0] !== head) || side) {
+    const base = pending?.length === 2 && pending[0] ? pending[0] : head;
+    const was = (await d.git(["diff", "--name-only", base, head])).out.split("\n").filter(Boolean);
+    const sideFiles = side && d.side ? await d.side.files(side.from, side.to) : [];
+    return await keepOrRollBack(d, o, base, head, requiredScenarios([...was, ...sideFiles]), side);
   }
+  // 맥손's repository first: one that cannot be taken stops the deploy before anything is touched.
+  const plan = await d.side?.plan();
+  if (plan && "why" in plan) {
+    const text = `[배포] 배포본을 건드리지 않았어요: ${d.side?.name} 저장소 — ${plan.why}`;
+    await d.tell({ outcome: "unsafe", to: head, text });
+    return { outcome: "unsafe", from: head, to: head, lines: [plan.why] };
+  }
+  const moved = plan?.files.length ? plan : undefined;
   const fetched = await d.git(["fetch", "-q", o.remote, o.branch]);
   if (fetched.code !== 0) throw new Error(`git fetch: ${fetched.err}`);
   const to = await rev(d, `${o.remote}/${o.branch}`);
@@ -113,12 +124,12 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     lines,
   });
   // --force on a tip already checked out re-runs the check on it without a merge: nothing to roll back to but itself.
-  if (to === head && o.force) return await keepOrRollBack(d, o, head, head, requiredScenarios([]));
-  if (to === head) {
+  if (to === head && o.force && !moved) return await keepOrRollBack(d, o, head, head, requiredScenarios([]));
+  if (to === head && !moved) {
     await d.tell({ outcome: "nothing", to: head, text: `[배포] 받을 새 코드가 없어요(배포본이 이미 ${short(head)})` });
     return done("nothing");
   }
-  if (!o.force && d.state.read(BLOCKED) === to) {
+  if (!o.force && d.state.read(BLOCKED) === blockKey(to, moved)) {
     await d.tell({
       outcome: "blocked",
       to,
@@ -126,8 +137,9 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     });
     return done("blocked", [`${short(to)} 는 전에 시험에 떨어져 되돌린 코드예요`]);
   }
-  // The same code under another commit id (a rebase or squash): nothing to take.
-  if ((await d.git(["diff", "--quiet", head, to])).code === 0) {
+  // The same code under another commit id (a rebase or squash): nothing to take here (맥손's may still move).
+  const same = to === head || (await d.git(["diff", "--quiet", head, to])).code === 0;
+  if (same && !moved) {
     await d.tell({
       outcome: "nothing",
       to: head,
@@ -136,13 +148,14 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     return done("nothing");
   }
   // A commit made in the live checkout itself would make the merge a no-op, testing code nobody deployed.
-  const behind = await d.git(["merge-base", "--is-ancestor", "HEAD", `${o.remote}/${o.branch}`]);
-  if (behind.code !== 0) {
+  const behind = same ? undefined : await d.git(["merge-base", "--is-ancestor", "HEAD", `${o.remote}/${o.branch}`]);
+  if (behind && behind.code !== 0) {
     const why = `배포본에 ${o.remote}/${o.branch} 에 없는 커밋이 있음(${short(head)})`;
     await d.tell({ outcome: "unsafe", to: head, text: `[배포] 배포본을 건드리지 않았어요: ${why}` });
     return done("unsafe", [why]);
   }
-  const files = (await d.git(["diff", "--name-only", head, to])).out.split("\n").filter(Boolean);
+  const own = same ? [] : (await d.git(["diff", "--name-only", head, to])).out.split("\n").filter(Boolean);
+  const files = [...own, ...(moved?.files ?? [])];
   const needs = [...requiredScenarios(files)].filter((n) => NOT_IN_GATE.has(n));
   if (needs.length && !o.force) {
     const why = `${needs.join(", ")} 쪽 코드가 바뀌었는데 자동 시험이 아직 없어요`;
@@ -153,96 +166,28 @@ const gated = async (d: DeployDeps, o: DeployOptions): Promise<DeployResult> => 
     });
     return done("needs-check", [why]);
   }
+  const target = same ? head : to;
   // Marked before the merge: a run that dies anywhere after it leaves code the next run must still check.
-  d.state.write(PENDING, `${head} ${to}`);
-  const ff = await d.git(["merge", "--ff-only", to]); // the commit checked above, not a later tip
-  if (ff.code !== 0) {
-    d.state.write(PENDING, "");
+  d.state.write(PENDING, `${head} ${target}`);
+  if (moved) d.state.write(SIDE_PENDING, `${moved.from} ${moved.to}`);
+  const ff = same ? undefined : await d.git(["merge", "--ff-only", to]); // the commit checked above, not a later tip
+  // 맥손's repository after the live one; if it will not move, the live one goes back before anything restarted.
+  const sideFf = (!ff || ff.code === 0) && moved && d.side ? await d.side.take(moved.to) : undefined;
+  const undone = sideFf && ff ? await d.git(["reset", "--hard", head]) : undefined;
+  if ((ff && ff.code !== 0) || sideFf) {
+    // A live checkout that could not be put back holds untested code: the next run checks it instead of "nothing new".
+    d.state.write(PENDING, undone && undone.code !== 0 ? `${head} ${to}` : "");
+    d.state.write(SIDE_PENDING, "");
+    const err = sideFf ? `${d.side?.name} 저장소: ${sideFf}` : (ff?.err ?? "");
     await d.tell({
       outcome: "not-ff",
       to,
-      text: `[배포] ${short(head)} → ${short(to)} 를 못 받았어요(앞으로 감기 안 됨): ${ff.err.slice(0, 160)}`,
+      text: `[배포] ${short(head)} → ${short(target)} 를 못 받았어요(앞으로 감기 안 됨): ${err.slice(0, 160)}`,
     });
-    return done("not-ff", [ff.err]);
+    return done("not-ff", [err]);
   }
   const loose = uncoveredFiles(files);
   if (loose.length)
     d.state.write(UNCOVERED, loose.slice(0, 6).join(", ") + (loose.length > 6 ? ` 외 ${loose.length - 6}개` : ""));
-  return await keepOrRollBack(d, o, head, to, requiredScenarios(files));
-};
-
-/** Restarts on `to`, runs the check, and keeps `to` only if it passes; otherwise `from` comes back. */
-const keepOrRollBack = async (
-  d: DeployDeps,
-  o: DeployOptions,
-  from: string,
-  to: string,
-  required: ReadonlySet<string> = new Set(),
-): Promise<DeployResult> => {
-  const done = (outcome: DeployOutcome, lines: readonly string[] = []): DeployResult => {
-    d.state.write(PENDING, "");
-    return { outcome, from, to, lines };
-  };
-  let stuck: readonly string[] = [];
-  let results: readonly EvalResult[] = [];
-  let broke: string | undefined;
-  // Once the new code is in, nothing may skip the rollback: an error in the check is a failed check.
-  try {
-    // Packages that will not install mean the new code cannot load: roll back now, without restarting onto it.
-    const installed = await d.install();
-    stuck = installed ? [`패키지 설치 실패: ${installed}`] : await d.restart();
-    if (!installed && o.evaluate !== false) {
-      await d.settle();
-      results = await d.evaluate();
-    }
-  } catch (e) {
-    broke = `시험 중 오류: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
-  }
-  const check = { stuck, results, broke, required, force: o.force === true, evaluated: o.evaluate !== false };
-  const { lines, failed, unproven } = verdict(
-    check,
-    d.state.read(UNCOVERED),
-    d.leftOut?.() ?? [],
-    d.restartSkipped?.() ?? [],
-  );
-  if (!failed && !unproven) {
-    const how = keptBy(check);
-    const detail = lines.length ? `\n${lines.join("\n")}` : "";
-    await d.tell({ outcome: "deployed", to, text: `[배포] ${short(from)} → ${short(to)} 반영, ${how}${detail}` });
-    return done("deployed", lines);
-  }
-  // Put the old code back only if nobody moved the checkout or edited it meanwhile; otherwise leave it and say so.
-  const now = await rev(d, "HEAD").catch((e: unknown) => `? (${e instanceof Error ? e.message : String(e)})`);
-  const touched =
-    now === to
-      ? await unsafe(d, o.branch).catch((e: unknown) => `확인 실패: ${e instanceof Error ? e.message : String(e)}`)
-      : `지금 ${short(now)}`;
-  // A tip that could only not be verified is not blocked: the same commit is tried again next time.
-  if (!touched && failed) d.state.write(BLOCKED, to);
-  if (!touched) d.state.write(ROLLBACK, `${from} ${to}`);
-  const back = touched ? undefined : await d.git(["reset", "--hard", from]);
-  if (back?.code !== 0) {
-    d.state.write(ROLLBACK, "");
-    await d.tell({
-      outcome: "rollback-failed",
-      to,
-      text: `[배포] ${short(to)} 시험 실패, 그런데 되돌리지 못했어요(${touched ?? back?.err.slice(0, 120)}). 확인이 필요해요\n${lines.join("\n")}`,
-    });
-    if (failed) d.state.write(BLOCKED, to);
-    const result = done("rollback-failed", lines);
-    // The services run code that did not pass: the next deploy checks what is checked out then, instead of "nothing new".
-    if (/^[0-9a-f]{7,40}$/.test(now)) d.state.write(PENDING, `${from} ${now}`);
-    return result;
-  }
-  const reinstalled = await d.install();
-  const again = [...(reinstalled ? [`옛 코드 패키지 설치 실패: ${reinstalled}`] : []), ...(await d.restart())];
-  if (!again.length) d.state.write(ROLLBACK, "");
-  const left = again.length ? ` (다시 못 띄운 것: ${again.join(", ")})` : "";
-  const what = failed ? "시험 실패" : "확인 못 함(그 시험이 돌 수 있을 때 다시 배포하거나, 직접 확인했으면 --force)";
-  await d.tell({
-    outcome: "rolled-back",
-    to,
-    text: `[배포] ${short(to)} ${what} → ${short(from)} 로 되돌렸어요${left}\n${lines.join("\n")}`,
-  });
-  return done("rolled-back", lines);
+  return await keepOrRollBack(d, o, head, target, requiredScenarios(files), moved);
 };

@@ -1,5 +1,6 @@
 /** A fake live checkout and services for the deploy gate tests. */
 import { type DeployDeps, deploy } from "../src/deploy-gate.ts";
+import type { DeploySide } from "../src/deploy-side.ts";
 import type { TellLine } from "../src/deploy-tell.ts";
 import type { EvalResult } from "../src/live-eval.ts";
 import type { Ran } from "../src/run.ts";
@@ -23,6 +24,7 @@ export type RigOptions = {
   installFails?: string;
   changed?: string[];
   sameTree?: boolean;
+  side?: DeploySide;
 };
 
 export const rig = (o: RigOptions = {}) => {
@@ -66,6 +68,7 @@ export const rig = (o: RigOptions = {}) => {
     lock: () => (o.locked ? undefined : () => undefined),
     install: async () => o.installFails,
     pause: async () => undefined,
+    ...(o.side ? { side: o.side } : {}),
   };
   const setHead = (h: string): void => {
     head = h;
