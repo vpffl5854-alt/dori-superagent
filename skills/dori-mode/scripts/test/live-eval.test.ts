@@ -183,11 +183,12 @@ test("맥손 머리: an answer guessed without opening the site fails; the Korea
   ).toBe("pass");
 });
 
-test("the nightly fixer leaves out the live check's own 맥손 jobs", async () => {
-  const { fixableFailure } = await import("../src/mac-learn.ts");
-  const e = { at: "", id: "x", ok: false, held: false, text: "엔진을 못 찾았어요", turns: [] };
-  expect(fixableFailure({ ...e, goal: "[회귀 시험] 사파리 뒤쪽 탭에서 …" })).toBe(false);
-  expect(fixableFailure({ ...e, goal: "메모 앱에 장보기 적어" })).toBe(true);
+test("the live check's 맥손 goal carries the mark the nightly fixer leaves out (맥손 skips it by EVAL_GOAL_MARK)", async () => {
+  const { EVAL_GOAL_MARK } = await import("../src/macson-contract.ts");
+  const goals: string[] = [];
+  await macHead(fakeDeps(() => ({}), { macJob: async (goal) => void goals.push(goal) }).deps, SETTINGS);
+  expect(goals.length).toBe(1);
+  expect(goals[0]?.startsWith(`${EVAL_GOAL_MARK} `)).toBe(true);
 });
 
 test("two checks started in the same second ask different sums", async () => {

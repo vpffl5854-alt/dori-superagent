@@ -23,7 +23,7 @@ import {
 } from "./fixer.ts";
 import { cfgOf, harnessOf, readJson, resultPath } from "./fixer-places.ts";
 import { takenStore } from "./fixer-taken.ts";
-import { fixableFailure, readHistory } from "./mac-learn.ts";
+import { openMacson } from "./macson.ts";
 import { run } from "./run.ts";
 
 const DAY = 86_400_000;
@@ -72,7 +72,8 @@ const candidates = async (config: DoriConfig, since: number): Promise<Candidate[
   const open = await openIssueUrls(faults);
   const out = incidentCandidates(faults, since, (issue) => open.has(issue));
   const mac = new Map<string, Candidate>();
-  for (const e of readHistory(join(config.stateDir, "mac"), since).filter(fixableFailure)) {
+  const macson = await openMacson(config);
+  for (const e of "api" in macson ? macson.api.fixableFailures(macson.host, since) : []) {
     const sig = `mac: ${sigOf(e.text)}`;
     const was = mac.get(sig);
     const evidence = [

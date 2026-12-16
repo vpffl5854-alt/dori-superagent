@@ -18,8 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, sep } from "node:path";
 import type { DoriConfig } from "./config.ts";
-import { isStopped, newId } from "./mac-jobs.ts";
-import { superagentHost } from "./mac-host.ts";
+import { newJobId, stopFile } from "./macson-contract.ts";
 
 const iphoneDir = (config: DoriConfig, ...parts: string[]): string => {
   const dir = join(config.stateDir, "iphone");
@@ -32,7 +31,7 @@ export const iphoneDecided = (config: DoriConfig): string => iphoneDir(config, "
 
 export const iphoneCallback = (go: boolean, id: string): string => `ip:${go ? "go" : "drop"}:${id}`;
 export const parseIphonePress = (data: string | undefined): { go: boolean; id: string } | undefined => {
-  // Exactly newId()'s shape: the id becomes a file name, so nothing but m + base-36 gets through.
+  // Exactly newJobId()'s shape: the id becomes a file name, so nothing but m + base-36 gets through.
   const m = /^ip:(go|drop):(m[0-9a-z]{4,20})$/.exec(data ?? "");
   return m?.[1] && m[2] ? { go: m[1] === "go", id: m[2] } : undefined;
 };
@@ -189,7 +188,7 @@ const within = async <T>(p: Promise<T>, ms: number): Promise<T> => {
 /** Asks 도리방 and waits; true only when the owner pressed 진행. */
 export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps): Promise<boolean> => {
   const shot = takeShot(a.shot);
-  const stopped = () => isStopped(superagentHost(config));
+  const stopped = () => existsSync(stopFile(config.stateDir));
   if (stopped()) {
     console.log("IPHONE_APPROVE_STOPPED");
     return false;
@@ -200,7 +199,7 @@ export const askIphone = async (config: DoriConfig, a: IphoneAsk, d: ApproveDeps
   const deadline = Date.now() + waitMs + (d.graceMs ?? 20_000);
   const left = () => deadline - Date.now();
   pruneIphone(config);
-  const id = newId();
+  const id = newJobId();
   const pending = iphoneDir(config, "pending", `${id}.json`);
   const decided = iphoneDir(config, "decided", id);
   writeFileSync(pending, JSON.stringify({ id, pid: process.pid, iphone: { kind: a.kind, target: a.target } }));
