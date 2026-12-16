@@ -109,6 +109,8 @@ EXEC_NAMES = (
 ARG_HEAD = r'(?:^|[^A-Za-z0-9_$])%s\s*\(\s*(?:\[\s*|\{\s*[^{}\n]{0,60}?\[?\s*)?(["\'])([^"\']+)'
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 EVAL_LIKE = {"eval", "source", "."}
+AWK_LIKE = {"awk", "gawk", "mawk", "nawk"}
+AWK_RUNS = ("system(", "sprintf(", "| getline", "close(", "fprintf(", "print |")
 CODE_TOOLS = {"tsx", "ts-node", "Rscript", "lua", "npx", "bunx"}
 CALL_SHAPE = re.compile("(spawn|exec|Popen|system|execute|Command|check_call|posix_spawn)")
 CODE_OPTIONS = {"-e", "-c", "--eval", "--print", "-r", "--eval-file", "eval"}
@@ -393,6 +395,11 @@ def code_sources(name, args):
         return [script] if script is not None else []
     if name in EVAL_LIKE:
         return [" ".join(args)] if args else []
+    if name in AWK_LIKE:
+        for a in args:
+            if a and not a.startswith("-"):
+                return [a]
+        return []
     if name not in CODE_HOSTS:
         return []
     found = []
@@ -602,7 +609,11 @@ def launches(segment, depth=0, quote=None, outer=False):
             queue = [t for t in queue if t != SUBSTITUTION]
             if not queue:
                 return None
-        if head in CODE_TOOLS and not article:
+        if (head in CODE_TOOLS or head in AWK_LIKE) and not article:
+            if head in AWK_LIKE:
+                hit = awk_quoted(segment)
+                if hit:
+                    return hit
             code = code_option_text(queue)
             hit = code_arguments("", [code]) if code else None
             if hit:
@@ -671,7 +682,10 @@ def launches(segment, depth=0, quote=None, outer=False):
         return None
     args = [bare(a) for a in queue[1:]]
     host = name if name in CODE_HOSTS else name.split(".")[0]
-    for source in code_sources(host, args):
+    sources = code_sources(host, args)
+    if name in AWK_LIKE:
+        sources = [s for s in sources if any(r in s for r in AWK_RUNS)]
+    for source in sources:
         hit = find_command(source, depth + 1, True)
         if hit:
             return hit
@@ -681,6 +695,14 @@ def launches(segment, depth=0, quote=None, outer=False):
             return hit
     if ragged:
         return quoted_executable(segment)
+    return None
+
+
+def awk_quoted(segment):
+    for a, b in re.findall("'([^']*)'|\"([^\"]*)\"", segment):
+        body = a or b
+        if any(r in body for r in AWK_RUNS) and code_debugger(body, True):
+            return code_debugger(body, True)
     return None
 
 
@@ -710,15 +732,10 @@ def code_debugger(text, quote=False):
     return None
 
 
-
-
-
-
 def unescaped(src):
     if len(src) >= 2 and src[0] == src[-1] and src[0] in "'\"":
         return src
     return src.replace(chr(92) + chr(34), chr(34)).replace(chr(92) + chr(39), chr(39))
-
 
 
 def find_command(cmd, depth=0, code=False):
@@ -801,5 +818,4 @@ def decide(raw):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
     sys.exit(main())

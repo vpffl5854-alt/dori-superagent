@@ -102,6 +102,8 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     "node <<EOF\nrequire(\"child_process\").spawn(\"lldb\")\nEOF",
     "echo }{ ; lldb",
     "npx -c 'lldb ./a'",
+    "awk 'BEGIN{system(\"lldb\")}'",
+    "gawk 'BEGIN{system(\"lldb\")}'",
     String.raw`echo don\'t && lldb ./a`,
     String.raw`git commit -m "say \"hi" && lldb ./a`,
     'echo "$(lldb)"',
