@@ -1,7 +1,7 @@
 /** The live scenarios `dori eval` runs: each asks the real service something and checks the real answer. */
 import { json, question, type Scenario, saysNumber, waitFor } from "./live-eval.ts";
 import { discordRoom } from "./live-eval-discord.ts";
-import { EVAL_GOAL_MARK } from "./mac-learn.ts";
+import { EVAL_GOAL_MARK } from "./macson-contract.ts";
 
 type DoritalkMessage = { readonly id: number; readonly who: string; readonly kind: string; readonly body: string };
 

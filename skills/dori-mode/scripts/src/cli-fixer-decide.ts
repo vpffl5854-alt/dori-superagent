@@ -1,6 +1,6 @@
 /** The morning half of the nightly fixer: the results waiting for the owner, their buttons, and what a press does. */
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { FIX_PREFIX, type FixResult, fixAction, fixButtons, fixLine, parseResult } from "./fixer.ts";
@@ -33,20 +33,21 @@ export const decideFix = async (
   const a = fixAction(r);
   const h = harnessOf(config);
   const pr = r.pr ? /\/pull\/(\d+)$/.exec(r.pr)?.[1] : undefined;
+  // The PR's own repository: a 맥손 fix goes to 맥손's (fixer-places.ts fixPlace), the rest to Dori's.
+  const repo = (r.pr ? /github\.com\/([\w.-]+\/[\w.-]+)\/pull\//.exec(r.pr)?.[1] : undefined) ?? c.repo;
   let line: string;
   let deploy = false;
   if (go && a === "merge" && pr) {
-    const checks = await run(["gh", "pr", "checks", pr, "--repo", c.repo], { timeoutMs: 60_000 });
+    const checks = await run(["gh", "pr", "checks", pr, "--repo", repo], { timeoutMs: 60_000 });
     if (checks.code !== 0)
       return not(`${key}: PR 검사가 아직 초록이 아니에요. 나중에 다시 눌러 주세요\n${checks.out.trim().slice(0, 300)}`);
-    const m = await run(["gh", "pr", "merge", pr, "--repo", c.repo, "--merge", "--delete-branch"], {
+    const m = await run(["gh", "pr", "merge", pr, "--repo", repo, "--merge", "--delete-branch"], {
       timeoutMs: 120_000,
     });
     // A press killed after the merge (the listener restarted) is pressed again: an already-merged PR is a success.
     const merged =
       m.code === 0 ||
-      (await run(["gh", "pr", "view", pr, "--repo", c.repo, "--json", "state", "-q", ".state"])).out.trim() ===
-        "MERGED";
+      (await run(["gh", "pr", "view", pr, "--repo", repo, "--json", "state", "-q", ".state"])).out.trim() === "MERGED";
     if (!merged)
       return not(
         `${key}: 합치기 실패(또는 상태 확인 실패, 다시 눌러도 돼요) — ${(m.err || m.out).trim().slice(0, 200)}`,
@@ -63,12 +64,19 @@ export const decideFix = async (
     if (o.code !== 0) return not(`${key}: PR 올리기 실패 — ${(o.err || o.out).trim().slice(0, 200)}`);
     line = `${key}: PR 올렸어요 ${o.out.trim().split("\n").at(-1)}`;
   } else {
-    if (pr) await run(["gh", "pr", "close", pr, "--repo", c.repo, "--delete-branch"], { timeoutMs: 120_000 });
+    if (pr) await run(["gh", "pr", "close", pr, "--repo", repo, "--delete-branch"], { timeoutMs: 120_000 });
     line = `${key}: ${a ? "버렸어요" : "확인했어요"}`;
   }
   await run([...h, "done", key], { timeoutMs: 60_000 });
   const wt = join(c.home, "worktrees", key);
-  if (existsSync(wt)) await run(["git", "-C", c.live, "worktree", "remove", "--force", wt], { timeoutMs: 60_000 });
+  // Removed from the repository it was made in (Dori's live checkout, or 맥손's for a 맥손 fix).
+  const common = existsSync(wt)
+    ? (await run(["git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"])).out.trim()
+    : "";
+  if (existsSync(wt))
+    await run(["git", "-C", common ? dirname(common) : c.live, "worktree", "remove", "--force", wt], {
+      timeoutMs: 60_000,
+    });
   writeFileSync(join(c.dir, `${key}.done.json`), JSON.stringify({ ...r, decided: go ? "go" : "drop", line }));
   rmSync(path, { force: true });
   return { done: true, line, ...(deploy ? { deploy } : {}) };

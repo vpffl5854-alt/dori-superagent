@@ -1,6 +1,6 @@
 /** Where the nightly fixer works and keeps its files (cli-fixer.ts, cli-fixer-decide.ts, cli-incidents.ts). */
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 
@@ -68,3 +68,34 @@ export const cfgOf = (config: DoriConfig) => {
   };
 };
 export const resultPath = (dir: string, key: string): string => join(dir, `${key}.json`);
+
+/**
+ * Where a picked fault is fixed: Dori's own repository, or for a 맥손 task 맥손's (its checkout `macsonDir`, remote
+ * `origin`, branch `main`, repository config `macson.repo`), since 맥손's code no longer lives here (2026-12-16).
+ */
+export const fixPlace = (
+  config: DoriConfig,
+  c: { readonly live: string; readonly remote: string; readonly branch: string; readonly repo: string },
+  place: "macson" | undefined,
+  macsonDir: string,
+): { readonly dir: string; readonly remote: string; readonly branch: string; readonly repo: string } =>
+  place === "macson"
+    ? {
+        dir: macsonDir,
+        remote: "origin",
+        branch: "main",
+        repo: (config as { macson?: { repo?: string } }).macson?.repo ?? "vpffl5854-alt/macson",
+      }
+    : { dir: c.live, remote: c.remote, branch: c.branch, repo: c.repo };
+
+/** The fix lane that still works or waits, if any: the night opens no second one. */
+export const openFixLane = (home: string, prefix: string): string | undefined =>
+  (existsSync(join(home, "lanes")) ? readdirSync(join(home, "lanes")) : [])
+    .filter((f) => f.startsWith(prefix) && f.endsWith(".json"))
+    .map((f) => readJson<{ key?: string; status?: string }>(join(home, "lanes", f)))
+    .find((l) => l?.status === "working" || l?.status === "waiting")?.key;
+
+export const laneKeys = (home: string): string[] =>
+  (existsSync(join(home, "lanes")) ? readdirSync(join(home, "lanes")) : [])
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => basename(f, ".json"));

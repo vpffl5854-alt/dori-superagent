@@ -21,9 +21,9 @@ import {
   mentionedNumbers,
   sigOf,
 } from "./fixer.ts";
-import { cfgOf, harnessOf, readJson, resultPath } from "./fixer-places.ts";
+import { cfgOf, fixPlace, harnessOf, laneKeys, openFixLane, readJson, resultPath } from "./fixer-places.ts";
 import { takenStore } from "./fixer-taken.ts";
-import { fixableFailure, readHistory } from "./mac-learn.ts";
+import { macsonDir, openMacson } from "./macson.ts";
 import { run } from "./run.ts";
 
 const DAY = 86_400_000;
@@ -72,7 +72,8 @@ const candidates = async (config: DoriConfig, since: number): Promise<Candidate[
   const open = await openIssueUrls(faults);
   const out = incidentCandidates(faults, since, (issue) => open.has(issue));
   const mac = new Map<string, Candidate>();
-  for (const e of readHistory(join(config.stateDir, "mac"), since).filter(fixableFailure)) {
+  const macson = await openMacson(config);
+  for (const e of "api" in macson ? macson.api.fixableFailures(macson.host, since) : []) {
     const sig = `mac: ${sigOf(e.text)}`;
     const was = mac.get(sig);
     const evidence = [
@@ -83,23 +84,13 @@ const candidates = async (config: DoriConfig, since: number): Promise<Candidate[
     mac.set(sig, {
       sig,
       source: "맥손 history.jsonl",
+      place: "macson",
       count: (was?.count ?? 0) + 1,
       evidence: was?.evidence ?? evidence,
     });
   }
   return [...out, ...mac.values()];
 };
-
-const openFixLane = (home: string): string | undefined =>
-  (existsSync(join(home, "lanes")) ? readdirSync(join(home, "lanes")) : [])
-    .filter((f) => f.startsWith(FIX_PREFIX) && f.endsWith(".json"))
-    .map((f) => readJson<{ key?: string; status?: string }>(join(home, "lanes", f)))
-    .find((l) => l?.status === "working" || l?.status === "waiting")?.key;
-
-const laneKeys = (home: string): string[] =>
-  (existsSync(join(home, "lanes")) ? readdirSync(join(home, "lanes")) : [])
-    .filter((f) => f.endsWith(".json"))
-    .map((f) => basename(f, ".json"));
 
 /** An open pull request among the numbers the issue's comments mention ("Fix in progress: #47648"). */
 const openPrIn = async (repo: string, numbers: readonly string[]): Promise<string | undefined> => {
@@ -146,7 +137,7 @@ const huntPick = async (c: ReturnType<typeof cfgOf>, tried: Record<string, strin
 const night: Command = async ({ values, config }) => {
   const c = cfgOf(config);
   mkdirSync(c.dir, { recursive: true });
-  const busy = openFixLane(c.home);
+  const busy = openFixLane(c.home, FIX_PREFIX);
   if (busy) return void console.log(`FIXER_BUSY ${busy}`);
   const triedPath = join(c.dir, "tried.json");
   const tried = readJson<Record<string, string>>(triedPath) ?? {};
@@ -165,14 +156,16 @@ const night: Command = async ({ values, config }) => {
   };
   if (pick) {
     key = selfKey(now);
+    const at = fixPlace(config, c, pick.place, macsonDir(config));
     const p: BriefPlaces = {
       key,
       worktree: join(c.home, "worktrees", key),
       branch: `fix/${key}`,
-      base: `${c.remote}/${c.branch}`,
-      repo: c.repo,
-      live: c.live,
+      base: `${at.remote}/${at.branch}`,
+      repo: at.repo,
+      live: at.dir,
       resultPath: resultPath(c.dir, key),
+      remote: at.remote,
     };
     brief = selfBrief(pick, p);
     cwd = p.worktree;
@@ -180,8 +173,8 @@ const night: Command = async ({ values, config }) => {
     if (!dry) {
       taken = takenStore(c.dir, c.home);
       taken.record(key, pick.sig);
-      await run(["git", "-C", c.live, "fetch", c.remote, c.branch], { timeoutMs: 120_000 });
-      const wt = await run(["git", "-C", c.live, "worktree", "add", "-B", p.branch, cwd, p.base], {
+      await run(["git", "-C", at.dir, "fetch", at.remote, at.branch], { timeoutMs: 120_000 });
+      const wt = await run(["git", "-C", at.dir, "worktree", "add", "-B", p.branch, cwd, p.base], {
         timeoutMs: 120_000,
       });
       if (wt.code !== 0) return giveUp(`FIXER_FAILED worktree ${wt.err.trim().slice(0, 200)}`);

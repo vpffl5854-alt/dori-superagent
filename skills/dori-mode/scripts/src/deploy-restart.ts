@@ -3,8 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DoriConfig } from "./config.ts";
-import { macDir } from "./mac-jobs.ts";
-import { superagentHost } from "./mac-host.ts";
+import { macFolder } from "./macson-contract.ts";
 import { MAC_SPACE, macTab, macTabs } from "./mac-tab.ts";
 import { MAC_SERVE, restartMac } from "./deploy-restart-mac.ts";
 import { run } from "./run.ts";
@@ -26,7 +25,7 @@ export const classifyRestart = (
 /** True while `mac serve` runs a job: its marker names the serving pid, and that pid is still alive. */
 export const macWorking = (config: DoriConfig): boolean => {
   try {
-    const pid = Number(readFileSync(macDir(superagentHost(config), "working"), "utf8").split(" ")[0]);
+    const pid = Number(readFileSync(join(macFolder(config.stateDir), "working"), "utf8").split(" ")[0]);
     process.kill(pid, 0);
     return true;
   } catch {
@@ -49,7 +48,7 @@ export type RestartIo = {
 };
 
 /** Where the "맥손 tab was not restarted on the new code" mark lives; `macBlocked` reads it. */
-export const macStalePath = (config: DoriConfig): string => macDir(superagentHost(config), "stale");
+export const macStalePath = (config: DoriConfig): string => join(macFolder(config.stateDir), "stale");
 
 /** Why the app must not be driven: under the test runner from a HOME outside the temp dir (2026-12-10: a probe with
  * the owner's real HOME closed and reopened the live 맥손 tab). `undefined` means it may run. */

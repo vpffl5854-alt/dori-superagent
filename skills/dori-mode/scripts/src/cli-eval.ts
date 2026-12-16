@@ -3,19 +3,18 @@
  * dori deploy [--force] [--no-eval]: take the deploy branch into the live checkout only if the scenarios pass, else put
  * the previous commit back (deploy-gate.ts). The restarted services come from `liveEval.restart` in the config.
  */
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 import { deploy } from "./deploy-gate.ts";
 import { deployTell } from "./deploy-tell.ts";
-import { type EvalDeps, evalLine, evalSettings, runEval, waitFor } from "./live-eval.ts";
+import { type EvalDeps, evalLine, evalSettings, runEval } from "./live-eval.ts";
 import { DEPLOY_SCENARIOS, SCENARIOS, SHARES_SAFARI } from "./live-eval-scenarios.ts";
-import { installIn, MAC_SERVE, macStalePath, macWorking, restartAll } from "./deploy-restart.ts";
+import { installIn, restartAll } from "./deploy-restart.ts";
 import { cfgOf } from "./fixer-places.ts";
-import { enqueue, isStopped, macDir, newId } from "./mac-jobs.ts";
-import { superagentHost } from "./mac-host.ts";
+import { macBlocked, macJob, macsonSide } from "./eval-macson.ts";
 import { run } from "./run.ts";
 import { takeLock } from "../../../../src/inbox-lock.ts";
 import { readSecretPath } from "../../../../src/vault.ts";
@@ -39,10 +38,6 @@ const RESTART = [
   "com.dori.doritalk-mac",
 ];
 
-/** The 맥손 job's reply hook: it is handed `… [--photo F] "<text>"`, and the last argument (the answer) lands in `out`. */
-// The script is bash's own: ${@: -1} is the last positional argument, which no template string may hold unescaped —
-// the plain string is what the linter refuses and what the base's check failed on (#47).
-export const replyInto = (out: string): string[] => ["/bin/bash", "-c", `printf "%s" "\${@: -1}" > "$0"`, out];
 const stateIn = (config: DoriConfig) => {
   const dir = join(config.stateDir, "eval");
   mkdirSync(dir, { recursive: true });
@@ -71,26 +66,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     // A token file is read the way its service reads it: keychain dori-<name> first (dori vault), then the file.
     secret: readSecret,
     browser: (op, args) => sendCmd(config, { op: op as never, args }),
-    macJob: async (goal, budgetMs) => {
-      const id = newId();
-      const dir = join(config.stateDir, "eval");
-      // Answers that came too late for an earlier check are leftovers: clear those whose run (the pid in the name) is gone.
-      for (const f of readdirSync(dir).filter((n) => /^mac-\d+-.*\.txt$/.test(n))) {
-        try {
-          process.kill(Number(f.split("-")[1]), 0);
-        } catch {
-          rmSync(join(dir, f), { force: true });
-        }
-      }
-      const out = join(dir, `mac-${process.pid}-${id}.txt`);
-      // The answer comes back through the job's own reply hook: the last argument it is handed is the answer text.
-      enqueue(superagentHost(config), { id, goal, send: false, reply: replyInto(out) });
-      const text = await waitFor(deps, budgetMs, 5_000, async () =>
-        existsSync(out) ? readFileSync(out, "utf8") : undefined,
-      );
-      rmSync(out, { force: true });
-      return text;
-    },
+    macJob: (goal, budgetMs) => macJob(config, deps, goal, budgetMs),
     serviceUp: async (label) => {
       const p = await run(["launchctl", "print", `gui/${process.getuid?.() ?? 501}/${label}`], { timeoutMs: 10_000 });
       return p.code === 0 && /state = running/.test(p.out);
@@ -108,15 +84,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
         // no budget file yet: nothing to clear
       }
     },
-    macBlocked: async () => {
-      if (isStopped(superagentHost(config))) return "멈춤 스위치가 켜져 있어요(dori-skill mac resume)";
-      if (macWorking(config)) return "맥손이 다른 일을 하는 중이에요";
-      if (existsSync(macStalePath(config))) return "맥손 탭을 새 코드로 다시 띄우지 못해 옛 코드예요";
-      const queued = readdirSync(macDir(superagentHost(config), "queue")).filter((f) => f.endsWith(".json")).length;
-      if (queued) return `맥손 줄에 다른 일이 ${queued}개 있어요`;
-      const serving = await run(["pgrep", "-f", MAC_SERVE], { timeoutMs: 10_000 });
-      return serving.code === 0 ? undefined : "맥손 탭(mac serve)이 안 떠 있어요";
-    },
+    macBlocked: () => macBlocked(config),
     state,
   };
   return deps;
@@ -215,6 +183,7 @@ const deployCmd: Command = async ({ values, config }) => {
   const leftOut: string[] = [];
   const skipMac: string[] = [];
   mkdirSync(join(config.stateDir, "eval"), { recursive: true });
+  const side = macsonSide(config);
   try {
     const r = await deploy(
       {
@@ -234,6 +203,7 @@ const deployCmd: Command = async ({ values, config }) => {
         // Tens of minutes per check; a lock left by a dead run is taken over after 2 hours.
         lock: () => takeLock(lockPath, Date.now(), 2 * 3_600_000),
         pause: (ms) => Bun.sleep(ms),
+        ...(side ? { side } : {}),
       },
       deployOptions(values as Record<string, string | boolean | (string | boolean)[] | undefined>, c, fx),
     );

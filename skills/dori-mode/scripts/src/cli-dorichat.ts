@@ -6,13 +6,8 @@ import { appendDecision } from "./cli-decisions.ts";
 import type { DoriConfig } from "./config.ts";
 import { type Approval, approvalKeyboard, forwardText, parsePress, pressAnswer } from "./dorichat.ts";
 import { rememberText } from "./decisions.ts";
-import { parseMacPress, stopWord } from "./mac.ts";
-import { macGoal } from "./mac-brain.ts";
-import { parseConsentPress, recordDecision } from "./mac-consent.ts";
-import { keepSealed, parseSealed } from "./mac-password.ts";
-import { decidePending, enqueue, newId, stopPath } from "./mac-jobs.ts";
-import { markSolved } from "./mac-owner-wait.ts";
-import { superagentHost } from "./mac-host.ts";
+import { newJobId, stopFile, stopWord } from "./macson-contract.ts";
+import { openMacson } from "./macson.ts";
 import { decideIphone, parseIphonePress } from "./iphone-approve.ts";
 import { type DorichatConfig, dorichatBot } from "./dorichat-bot.ts";
 import type { Telegram } from "./messenger/telegram.ts";
@@ -63,9 +58,14 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
   if (cq) {
     if (cq.from.id !== cfg.ownerId)
       return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "주인만 누를 수 있어요" }));
-    const cp = parseConsentPress(cq.data);
-    if (cp) {
-      const ok = recordDecision(superagentHost(config), cp.id, cp.n);
+    // 맥손's buttons (perm:, mac:) and its 🔐 password need 맥손; without it the owner hears why (macson.ts).
+    const opened = await openMacson(config);
+    const macson = "api" in opened ? opened : undefined;
+    if (!macson && /^(perm|mac):/.test(cq.data ?? "") && "why" in opened)
+      return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: opened.why.slice(0, 190) }));
+    const cp = macson?.api.parseConsentPress(cq.data);
+    if (macson && cp) {
+      const ok = macson.api.recordDecision(macson.host, cp.id, cp.n);
       const label = cq.message?.reply_markup?.inline_keyboard?.[0]?.[cp.n]?.text ?? "";
       await tg.call("answerCallbackQuery", {
         callback_query_id: cq.id,
@@ -106,15 +106,15 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return;
     }
-    const mp = parseMacPress(cq.data);
-    if (mp?.action === "solved") {
-      markSolved(superagentHost(config), mp.id);
+    const mp = macson?.api.parsePress(cq.data);
+    if (macson && mp?.action === "solved") {
+      macson.api.markSolved(macson.host, mp.id);
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "다시 볼게요" });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return void console.log(`DORICHAT_MAC solved ${mp.id}`);
     }
-    if (mp) {
-      const ok = decidePending(superagentHost(config), mp.id, mp.action === "go");
+    if (macson && mp) {
+      const ok = macson.api.decidePending(macson.host, mp.id, mp.action === "go");
       const text = !ok
         ? `${mp.id}: 이미 처리했어요`
         : mp.action === "go"
@@ -152,25 +152,30 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
   }
   const m = u.message;
   // The sealed Mac password from the 🔐 page (mac-password.ts): kept for the waiting task, never logged.
-  const sealed = m?.from?.id === cfg.ownerId ? parseSealed(m?.web_app_data?.data) : undefined;
-  if (sealed) {
-    keepSealed(superagentHost(config), sealed);
+  const opened = m?.from?.id === cfg.ownerId ? await openMacson(config) : undefined;
+  const macson = opened && "api" in opened ? opened : undefined;
+  const sealed = macson?.api.parseSealed(m?.web_app_data?.data);
+  if (macson && sealed) {
+    macson.api.keepSealed(macson.host, sealed);
     return void console.log(`DORICHAT_PASSWORD ${sealed.id}`);
   }
   if (!m?.text || m.from?.id !== cfg.ownerId) return;
   if (m.text.trim() === "/start") return;
   const sw = stopWord(m.text);
-  if (sw === "stop") writeFileSync(stopPath(superagentHost(config)), new Date().toISOString());
-  if (sw === "resume") rmSync(stopPath(superagentHost(config)), { force: true });
+  if (sw === "stop") writeFileSync(stopFile(config.stateDir), new Date().toISOString());
+  if (sw === "resume") rmSync(stopFile(config.stateDir), { force: true });
   if (sw)
     await tg.send(
       { chatId: m.chat.id },
       sw === "stop" ? '맥 조작을 멈췄어요. 다시 하려면 "재개"' : "맥 조작을 다시 할 수 있어요",
     );
-  const goal = macGoal(m.text);
-  if (goal) {
-    const id = newId();
-    enqueue(superagentHost(config), { id, goal, send: true });
+  // "맥 …" without 맥손: the owner hears why instead of the lead getting it as plain text.
+  if (opened && "why" in opened && /^\s*맥(?:에서)?\s*[:：]?\s+\S/u.test(m.text))
+    return void (await tg.send({ chatId: m.chat.id }, opened.why));
+  const goal = macson?.api.goalOf(m.text);
+  if (macson && goal) {
+    const id = newJobId();
+    macson.api.enqueue(macson.host, { id, goal, send: true });
     console.log(`DORICHAT_MAC_DO ${id}`);
     return void (await tg.send({ chatId: m.chat.id }, `맥손에게 넘겼어요 (${id}). 끝나면 사진과 함께 알려 드릴게요`));
   }

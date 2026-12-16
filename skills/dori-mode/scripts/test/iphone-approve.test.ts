@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askIphone, ownShot } from "../src/iphone-approve.ts";
-import { macDir, stopPath } from "../src/mac-jobs.ts";
+import { stopFile } from "../src/macson-contract.ts";
 import { bot, cleanHomes, empty, homes, idOf, listener, press, quietly, world } from "./iphone-fakes.ts";
 
 afterEach(cleanHomes);
@@ -28,7 +28,9 @@ for (const [action, want] of [
       action === "go" ? `${idOf(b.sent)}: 진행 — 아이폰 손이 할게요` : `${idOf(b.sent)}: 버렸어요`,
     );
     empty(config);
-    expect(readdirSync(macDir(config, "queue"))).toEqual([]);
+    expect(
+      existsSync(join(config.stateDir, "mac", "queue")) ? readdirSync(join(config.stateDir, "mac", "queue")) : [],
+    ).toEqual([]);
   });
 
 test("only the owner's press counts: another user's 진행 leaves the hold waiting until it times out", async () => {
@@ -66,7 +68,7 @@ test("a 도리방 that cannot be reached, 멈춰, or an aborted wait are all a n
     ),
   ).toBe(false);
   expect(b.sent[1]?.text).toContain("그만둬서");
-  writeFileSync(stopPath(config), "now");
+  writeFileSync(stopFile(config.stateDir), "now");
   const s = bot();
   expect(await quietly(() => askIphone(config, { kind: "메시지 보내기", target: "보내기" }, s.deps))).toBe(false);
   expect(s.sent).toEqual([]);

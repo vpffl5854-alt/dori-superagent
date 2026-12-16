@@ -4,7 +4,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -22,7 +21,7 @@ import {
   parseIphonePress,
   pruneIphone,
 } from "../src/iphone-approve.ts";
-import { decidePending, macDir } from "../src/mac-jobs.ts";
+import { fakeMacson } from "./macson-fake.ts";
 import { bot, cleanHomes, empty, homes, idOf, listener, press, quietly, world } from "./iphone-fakes.ts";
 
 afterEach(cleanHomes);
@@ -94,15 +93,20 @@ test("a hold left by a killed waiter: its press is refused as expired, and the n
 test("nothing but 도리방's ip: press answers an iPhone hold: not `mac approve`, not a 맥손 button", async () => {
   const { config } = world();
   const l = listener();
+  const macson = fakeMacson();
   const b = bot(async (sent, tick) => {
     if (tick !== 1) return;
-    const id = idOf(sent);
-    expect(decidePending(config, id, true)).toBe(false);
-    await press(config, l.tg, `mac:go:${id}`);
+    await press(config, l.tg, `mac:go:${idOf(sent)}`);
   });
-  expect(await quietly(() => askIphone(config, { kind: "결제", target: "결제 버튼" }, b.deps))).toBe(false);
+  try {
+    expect(await quietly(() => askIphone(config, { kind: "결제", target: "결제 버튼" }, b.deps))).toBe(false);
+  } finally {
+    macson.off();
+  }
+  // The press went to 맥손 (which holds no such task), not to the iPhone hold, and nothing was queued.
+  expect(macson.calls).toEqual([`decide ${idOf(b.sent)} true`]);
   expect(l.answers[0]).toContain("이미 처리했어요");
-  expect(readdirSync(macDir(config, "queue"))).toEqual([]);
+  expect(macson.queued).toEqual([]);
   empty(config);
 });
 

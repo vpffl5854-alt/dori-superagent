@@ -4,6 +4,6 @@ node_modules
 .DS_Store
 .omo/
 evidence/
-skills/dori-mode/scripts/safari-ext/build/
-skills/dori-mode/scripts/safari-ext/xcode/DoriHand/DoriHand Extension/Resources/*.js
-skills/dori-mode/scripts/safari-ext/xcode/DoriHand/DoriHand Extension/Resources/manifest.json
+# 맥손 moved to its own repository (2026-12-16); a checkout where safari-ext/build.sh ran still holds the built
+# copies, background.js with the hand token among them, so the old folder stays ignored.
+skills/dori-mode/scripts/safari-ext/

@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 import { parseArgs } from "node:util";
 
-import { backgroundArgv, deployOptions, flagOn, replyInto } from "../src/cli-eval.ts";
+import { backgroundArgv, deployOptions, flagOn } from "../src/cli-eval.ts";
+import { replyInto } from "../src/eval-macson.ts";
 import { applyUpstream } from "../src/cli-upstream.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import { classifyRestart, refusalForTest } from "../src/deploy-restart.ts";
