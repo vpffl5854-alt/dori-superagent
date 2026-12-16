@@ -42,7 +42,7 @@ SUBCOMMAND_OPTIONS = {
     "caffeinate": {"-t", "-w"},
     # 러너 접두어 뒤의 프로그램이 실제 명령 머리다(uv run python …, npx tsx …, pnpm exec node …).
     "uv": {"--python", "--project", "--directory", "--with"},
-    "npx": {"-p", "--package", "-c"},
+    "npx": {"-p", "--package"},
     "bunx": {"-p", "--package"},
     "poetry": set(),
     "pipx": set(),
@@ -206,7 +206,9 @@ def split_unquoted(text, separators=SEPARATORS):
     while i < n:
         ch = text[i]
         pair = text[i : i + 2]
-        if ch == '{' and quote is None:
+        joined_text = ''.join(buf)
+        opens_group = ch == '{' and quote is None and (not joined_text.strip() or joined_text[-1:].isspace())
+        if opens_group:
             depth += 1
         elif ch == '}' and quote is None and depth:
             depth -= 1
@@ -226,7 +228,7 @@ def split_unquoted(text, separators=SEPARATORS):
             buf.append(ch)
             i += 1
             continue
-        if quote == '"' and pair == '$(':
+        if pair == '$(' and (quote is None or quote == '"'):
             joined = "".join(buf).split()
             buf.append(SUBSTITUTION)
             pieces.append(("".join(buf), quote))
@@ -236,7 +238,7 @@ def split_unquoted(text, separators=SEPARATORS):
             buf = [SUBSTITUTION] if joined else []
             i = end
             continue
-        if quote == '"' and ch == '`':
+        if ch == '`' and (quote is None or quote == '"'):
             joined = "".join(buf).split()
             buf.append(SUBSTITUTION)
             pieces.append(("".join(buf), quote))
@@ -248,7 +250,8 @@ def split_unquoted(text, separators=SEPARATORS):
             continue
         if pair in separators and (quote is None or pair in DOUBLE_QUOTED_SEPARATORS):
             if depth:
-                buf.append(pair)
+                pieces.append(("".join(buf), quote))
+                buf = []
             else:
                 pieces.append(("".join(buf), quote))
                 buf = [" "] if "".join(buf).split() else []
@@ -256,7 +259,8 @@ def split_unquoted(text, separators=SEPARATORS):
             continue
         if ch in separators and (quote is None or ch in DOUBLE_QUOTED_SEPARATORS):
             if depth:
-                buf.append(ch)
+                pieces.append(("".join(buf), quote))
+                buf = []
             else:
                 pieces.append(("".join(buf), quote))
                 buf = [" "] if "".join(buf).split() else []
@@ -317,7 +321,8 @@ def runner_sources(name, args):
             if arg.startswith(("-n", "--interval=")):
                 continue
             found.append(arg)
-        return [" ".join(found)]
+        joined = " ".join(found)
+        return [joined.replace('"', " ").strip() if joined[:1] in "\"'" else joined]
     if name == "script":
         return [args[-1]]
     if name == "tmux":
