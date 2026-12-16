@@ -773,7 +773,11 @@ def find_command(cmd, depth=0, code=False):
         if hit:
             return hit
     pieces = split_code(cmd) if code else split_unquoted(cmd)
-    for seg, quote in pieces:
+    for k, (seg, quote) in enumerate(pieces):
+        if quote is None and pieces[k - 1][1] is None and SUBSTITUTION in pieces[k - 1][0] and seg.lstrip()[:1] == SUBSTITUTION:
+            continue
+        if quote is None and k and any(q is not None and SUBSTITUTION in s for s, q in pieces[:k]) and seg.lstrip()[:1] == SUBSTITUTION:
+            continue
         hit = launches(seg, depth, quote, depth == 0)
         if hit:
             return hit

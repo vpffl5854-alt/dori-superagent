@@ -172,9 +172,25 @@ test("reading about a debugger, or another tool, is let through", () => {
     "{ grep lldb log; } > out",
     "{ ps aux | grep debugserver; }",
     "{ cat notes/lldb.md; }",
+    'echo "$(date) lldb notes"',
+    'echo "$(pidof lldb) is running"',
+    'git commit -m "fix: $(git rev-parse --short HEAD) drop lldb use"',
+    "cat <<EOF\nhello\nEOF",
+    "bash <<EOF\necho hi\nEOF",
+    "cat <<<'xlldb'",
+    'echo "$(date)"',
+    'echo "lldb" notes',
   ])
     expect([c, run(c)]).toEqual([c, 0]);
-  for (const c of ["tmux ls; lldb ./a", "watch -n1 lldb"]) expect([c, run(c)]).toEqual([c, 2]);
+  for (const c of [
+    "tmux ls; lldb ./a",
+    "watch -n1 lldb",
+    "bash <<EOF\nlldb\nEOF",
+    "sh -s <<'EOF'\nlldb\nEOF",
+    "bash <<'EOF'\nlldb ./a\nEOF",
+    "cat <<<x\nlldb ./a",
+  ])
+    expect([c, run(c)]).toEqual([c, 2]);
   const payload = "git commit -m " + JSON.stringify("do not stop ".repeat(4000));
   expect(run(payload)).toBe(0);
   expect(run("echo {a,b}")).toBe(0);
