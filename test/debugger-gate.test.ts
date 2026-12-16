@@ -27,6 +27,9 @@ test("a debugger launch is refused, in any of the shapes a lane writes it", () =
     'echo "$(lldb --version)"',
     "lldb;",
     "ls | xargs lldb",
+    "arch -arm64 lldb ./a",
+    "stdbuf -o0 lldb ./a",
+    "exec lldb ./a",
   ])
     expect([c, run(c)]).toEqual([c, 2]);
 }, 60000);
@@ -181,6 +184,9 @@ test("reading about a debugger, or another tool, is let through", () => {
     "echo $(date) lldb",
     "ls -la $(xcode-select -p)/usr/bin/lldb",
     "cat $(pwd)/lldb",
+    "arch -arm64 uname -m",
+    "tmux new -s dbg bash",
+    "screen -dmS dbg bash",
     'echo "$(date)"',
     'echo "lldb" notes',
   ])
