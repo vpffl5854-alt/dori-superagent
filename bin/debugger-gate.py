@@ -195,6 +195,7 @@ def subst_end(text, start):
 
 
 HEREDOC = re.compile("<<-?\\s*[\"']?(\\w+)[\"']?")
+HERESTRING = re.compile("<<<")
 
 
 def strip_heredocs(cmd):
@@ -205,6 +206,9 @@ def strip_heredocs(cmd):
     while k < len(lines):
         line = lines[k]
         kept.append(line)
+        if HERESTRING.search(line):
+            k += 1
+            continue
         m = HEREDOC.search(line)
         if not m:
             k += 1
