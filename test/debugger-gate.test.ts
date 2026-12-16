@@ -80,6 +80,10 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     'node "$(pwd)/a.js"; lldb -p 1',
     "{ lldb ./a; }",
     "{ lldb ./a; } > out",
+    "{ ls; lldb ./a; }",
+    "{ cd /tmp && lldb ./a; } 2>&1",
+    "for f in *; do lldb $f; done",
+    "if x; then lldb; fi",
     'echo "$(lldb)"',
   ])
     expect([c, run(c)]).toEqual([c, 2]);
@@ -136,6 +140,7 @@ test("reading about a debugger, or another tool, is let through", () => {
   ])
     expect([c, run(c)]).toEqual([c, 0]);
   for (const c of ["tmux ls; lldb ./a", "watch -n1 lldb"]) expect([c, run(c)]).toEqual([c, 2]);
+  expect(run("echo {a,b}")).toBe(0);
   expect(run("lldb ./a.out", "read")).toBe(0);
   expect(run("lldb ./a.out", "edit")).toBe(0);
 });

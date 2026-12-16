@@ -65,6 +65,8 @@ EXEC_CALLS = (
     "popen(",
     "proc_open(",
 )
+# 셸 문법 낱말. 명령이 오는 자리에서 걷어 낸 뒤 첫 낱말을 본다(for …; do lldb; done, if x; then lldb; fi).
+SHELL_KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time", "fi", "done", "esac"}
 EXEC_NAMES = (
     "spawn",
     "spawnSync",
@@ -528,6 +530,9 @@ def launches(segment, depth=0, quote=None, outer=False):
         if not queue[0]:
             queue = queue[1:]
             continue
+        if queue[0] in SHELL_KEYWORDS:
+            queue = [t for t in queue[1:] if t]
+            continue
         head = os.path.basename(bare(queue[0]))
         if head in CODE_HOSTS or head in SHELLS or head in RUNNERS or head in SUBCOMMAND_OPTIONS or head in WRAPPERS:
             queue = [t for t in queue if t != SUBSTITUTION]
@@ -662,11 +667,15 @@ def find_command(cmd, depth=0, code=False):
             return hit
         body = seg.lstrip()
         if body.startswith("{"):
-            # { 그룹은 여는 중괄호를 떼고 안쪽 머리부터 다시 본다({ grep lldb log; } 는 글, { lldb ./a; } 는 실행).
-            # 호출 객체 세부({cmd:["lldb"]})는 코드 호스트 조각에서만 본다.
-            hit = launches(body[1:].lstrip(), depth, quote, depth == 0) or code_debugger(seg, True)
+            # { 그룹은 중괄호를 떼고 안쪽을 다시 나눠 조각마다 본다({ ls; lldb ./a; } 는 lldb 가 실행, { grep lldb log; } 는 글).
+            hit = find_command(body.strip("{} "), depth, code)
             if hit:
                 return hit
+            # 대괄호 없는 한 조각({cmd:["lldb"]})만 객체 이름 자리로 따져 본다.
+            if ";" not in body and "|" not in body and "&" not in body:
+                hit = code_debugger(seg, True)
+                if hit:
+                    return hit
     return None
 
 
