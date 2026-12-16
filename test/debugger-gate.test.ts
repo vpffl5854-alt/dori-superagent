@@ -32,7 +32,7 @@ test("a debugger launch is refused, in any of the shapes a lane writes it", () =
     "exec lldb ./a",
   ])
     expect([c, run(c)]).toEqual([c, 2]);
-}, 60000);
+});
 
 test("quoting only hides a debugger name from a shell that will not run it", () => {
   for (const c of [
@@ -109,7 +109,7 @@ test("quoting only hides a debugger name from a shell that will not run it", () 
     'echo "$(lldb)"',
   ])
     expect([c, run(c)]).toEqual([c, 2]);
-}, 60000);
+});
 
 test("reading about a debugger, or another tool, is let through", () => {
   for (const c of [
@@ -210,4 +210,4 @@ test("reading about a debugger, or another tool, is let through", () => {
   expect(run("echo {a,b}")).toBe(0);
   expect(run("lldb ./a.out", "read")).toBe(0);
   expect(run("lldb ./a.out", "edit")).toBe(0);
-}, 60000);
+});
