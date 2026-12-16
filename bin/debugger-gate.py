@@ -63,6 +63,7 @@ CODE_HOSTS = {
     "php",
     "osascript",
     "swift",
+    "lua",
 }
 MAX_DEPTH = 4
 # 호출 인자: spawn("lldb"), spawn(["lldb", ...]), execFile('/usr/bin/lldb'), subprocess.run(["lldb"]).
@@ -73,6 +74,7 @@ EXEC_CALLS = (
     "passthru(",
     "popen(",
     "proc_open(",
+    "execute(",
 )
 # 셸 문법 낱말. 명령이 오는 자리에서 걷어 낸 뒤 첫 낱말을 본다(for …; do lldb; done, if x; then lldb; fi).
 SHELL_KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time", "fi", "done", "esac"}
@@ -486,37 +488,6 @@ def split_code(text):
     return pieces
 
 
-def code_text(segment):
-    """조각 끝의 따옴표로 감싸인 코드 글을 떼어 낸다(npx tsx -e '<code>' 는 앞 낱말의 인자다)."""
-    seg = segment.strip()
-    for open_q, close_q in (("'", "'"), ('"', '"')):
-        if seg.endswith(close_q):
-            at = seg.rfind(open_q, 0, len(seg) - 1)
-            if at > 0:
-                return seg[at + 1 : -1]
-    return seg
-
-
-def nonspace(text):
-    """코드에서 글자 사이 빈칸은 의미가 없다(. 괄호 따옴표 앞뒤). 낱말 사이 빈칸만 남긴다."""
-    return re.sub(r"\s*([.,()\[\]\"'])\s*", r"\1", text)
-
-
-def code_words(segment):
-    pieces = [f for f in split_unquoted(segment, SEPARATORS - {'(', ')'}) if f[0].strip()]
-    return ' '.join(bare(u) for seg, q in pieces for u in words(seg, q))
-
-
-def codestring_debugger(source):
-    """따옴표로 감싼 코드에서 프로그램 이름을 부른 자리(호출 이름 뒤 괄호·따옴표)만 본다."""
-    return code_debugger(source, False) if source else None
-
-
-def codestring_debugger(source):
-    """되살린 코드에서 프로그램 이름을 부른 자리(호출 이름 뒤 괄호·따옴표)만 본다."""
-    return code_debugger(source, False) if source else None
-
-
 def code_arguments(name, args):
     """코드 호스트가 옵션 뒤 낱말을 코드로 받으면 그 글을 본다.
 
@@ -524,16 +495,17 @@ def code_arguments(name, args):
     따옴표가 풀려 lldb 가 따로 남은 경우는 code_debugger 가 같은 규칙으로 본다.
     """
     joined = " ".join(args)
-    if code_debugger(nonspace(joined), False) and nonspace(joined) != joined:
+    squashed = re.sub(r"\s*([.,()\[\]]|\"|')\s*", r"\1", joined)
+    if squashed != joined and code_debugger(squashed, False):
         # 따옴표로 갈린 이름(require(child_process).spawn(lldb))은 원래 글자 모양으로 이어 다시 본다.
-        return code_debugger(nonspace(joined), False)
+        return code_debugger(squashed, False)
     if name == "osascript":
         osa = re.findall(r"[\s\"'](?:[^\"'\s]*/)?(lldb|lldb-server|debugserver)[\"'\s;]?", joined)
         if osa:
             return osa[0]
     calls = tuple(c.rstrip("(") for c in EXEC_CALLS) + EXEC_NAMES
-    for m in re.finditer(r"(?:^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)", joined):
-        if m.group(1).rsplit(".", 1)[-1] not in calls:
+    for m in re.finditer(r"(?:^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*(?:[.:][A-Za-z_][A-Za-z0-9_]*)*)", joined):
+        if m.group(1).replace(":", ".").rsplit(".", 1)[-1] not in calls:
             continue
         after = joined[m.end() :].lstrip(" \"'([{,?").replace("\n", " ")
         target = os.path.basename(re.split(r"[\"'(),\[\]\s]", after)[0])
@@ -560,6 +532,19 @@ def embedded_code(head, queue):
     return code_debugger(" ".join(args), True)
 
 
+def code_option_text(queue):
+    for k, t in enumerate(queue):
+        flag = bare(t)
+        if not k or not (sh_flag(flag) or flag in CODE_OPTIONS or flag.startswith(tuple(CODE_OPTIONS))):
+            continue
+        if flag in CODE_OPTIONS:
+            return " ".join(bare(u) for u in queue[k + 1 :])
+        for opt in CODE_OPTIONS:
+            if flag.startswith(opt) and len(flag) > len(opt):
+                return flag[len(opt) :]
+    return ""
+
+
 def launches(segment, depth=0, quote=None, outer=False):
     """이 조각이 디버거를 띄우면 그 이름, 아니면 None. outer 면 사용자가 쓴 명령 그 자체의 조각이다."""
     queue = list(words(segment, quote))
@@ -584,6 +569,11 @@ def launches(segment, depth=0, quote=None, outer=False):
             queue = [t for t in queue if t != SUBSTITUTION]
             if not queue:
                 return None
+        if head not in CODE_HOSTS and not article:
+            code = code_option_text(queue)
+            hit = code_arguments("", [code]) if code else None
+            if hit:
+                return hit
             head = os.path.basename(bare(queue[0]))
         if head not in SHELLS and any(SUBSTITUTION in t for t in queue):
             embedded = embedded_shell(queue)
@@ -607,7 +597,7 @@ def launches(segment, depth=0, quote=None, outer=False):
             return runner_fragment(head, segment)
         if head in CODE_HOSTS:
             if outer or code_has_call(queue):
-                hit = embedded_code(head, queue) or loose_code_names(head, queue)
+                hit = embedded_code(head, queue)
                 if hit:
                     return hit
         if ASSIGNMENT.match(queue[0]):
@@ -653,30 +643,12 @@ def launches(segment, depth=0, quote=None, outer=False):
         hit = find_command(source, depth + 1, True)
         if hit:
             return hit
-    if host not in CODE_HOSTS and not article and any(sh_flag(bare(t)) for t in queue[1:]):
-        # 모르는 러너(uv run python -c …, npx tsx -e …)가 옵션 뒤 코드를 받으면 그 코드 글을 본다.
-        hit = code_arguments("", [nonspace(code_words(segment))])
-
-        if hit:
-            return hit
     if len(queue) > 2 and sh_flag(bare(queue[0])):
         hit = find_command(" ".join(bare(t) for t in queue[1:]), depth + 1, True)
         if hit:
             return hit
     if ragged:
         return quoted_executable(segment)
-    return None
-
-
-def loose_code_names(head, queue):
-    """따옴표가 풀린 코드 낱말 안에 프로그램 이름이 늘어놓여 있는지(Deno.Command("lldb"), system("lldb"))."""
-    if not any(SUBSTITUTION in t for t in queue):
-        return None
-    for word in queue[1:]:
-        for piece in re.split(r"[(\s]", bare(word)):
-            tail = piece.split(".")[-1].strip("'\"")
-            if tail in DEBUGGERS:
-                return tail
     return None
 
 
