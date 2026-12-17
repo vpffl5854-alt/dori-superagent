@@ -11,6 +11,7 @@ import {
   sourceName,
 } from "./briefing.ts";
 import { approvedItems, pendingBacklog } from "./briefing-backlog.ts";
+import { type DoritalkBriefingConfig, postDoritalk } from "./briefing-doritalk.ts";
 import type { Command } from "./cli-context.ts";
 import { sendApprovals } from "./cli-dorichat.ts";
 import { pendingFixes, sendFixes } from "./cli-fixer-decide.ts";
@@ -32,6 +33,8 @@ export type BriefingConfig = {
   readonly model?: string;
   /** Prints one line of weather; the briefing says "미연결" when absent. */
   readonly weatherArgv?: readonly string[];
+  /** The same briefing as a card in 도리톡's 도리 room (briefing-doritalk.ts); on unless false. */
+  readonly doritalk?: DoritalkBriefingConfig;
 };
 
 /** Nothing older than this counts as "since the last briefing", even when the last one never ran. */
@@ -211,6 +214,18 @@ const briefing: Command = async ({ values, config }) => {
     return 0;
   });
   if (fixes) console.log(`BRIEFING_FIXES ${fixes}`);
+  const dt = await postDoritalk(
+    cfg.doritalk,
+    text,
+    pending.map((p) => ({ id: p.id, label: p.question ? `${p.label}: ${p.question}` : p.label })),
+  );
+  console.log(
+    dt === "sent"
+      ? "BRIEFING_DORITALK_SENT"
+      : dt === "off"
+        ? "BRIEFING_DORITALK_OFF"
+        : `BRIEFING_DORITALK_FAILED ${dt}`,
+  );
 };
 
 export const briefingCommands: Readonly<Record<string, Command>> = { briefing };
