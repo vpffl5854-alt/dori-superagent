@@ -27,7 +27,7 @@ type Update = {
   };
 };
 
-const harnessOf = (config: DoriConfig): readonly string[] =>
+export const harnessOf = (config: DoriConfig): readonly string[] =>
   (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness ??
   die("no incidents.harness to reach the lead");
 
@@ -43,8 +43,8 @@ export const sendApprovals = async (config: DoriConfig, items: readonly Approval
   return true;
 };
 
-const decidedPath = (config: DoriConfig): string => join(config.stateDir, "dorichat-decided.json");
-const readDecided = (config: DoriConfig): Record<string, string> => {
+export const decidedPath = (config: DoriConfig): string => join(config.stateDir, "dorichat-decided.json");
+export const readDecided = (config: DoriConfig): Record<string, string> => {
   try {
     return JSON.parse(readFileSync(decidedPath(config), "utf8")) as Record<string, string>;
   } catch {

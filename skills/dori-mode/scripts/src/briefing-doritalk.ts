@@ -1,10 +1,11 @@
 /**
  * The morning briefing also goes to 도리톡 (the owner's chat app), as a card in 도리's room: the same text Telegram got,
  * posted by the 도리 bot through the 도리톡 hub (the Mac bridge's hub key), and each undecided item as 도리톡 message
- * buttons (`[[버튼:라벨]]`). A pressed button comes back to the lead as the owner's message, like any 도리톡 message.
+ * buttons (`[[버튼:진행 <id>]]`, the 도리방 labels). A press comes back as the owner's message "진행 <id>"; the 도리톡
+ * Mac bridge hands that to `dori-skill briefing-press` (cli-briefing-press.ts), which takes it like a 도리방 press.
  * On unless `briefing.doritalk` is false (or `{ "enabled": false }`).
  */
-import { hubKey, keychainRun, SMS_API } from "./sms.ts";
+import { doorAllowed, hubKey, keychainRun, SMS_API } from "./sms.ts";
 
 export type DoritalkBriefingConfig =
   | boolean
@@ -12,7 +13,7 @@ export type DoritalkBriefingConfig =
       readonly enabled?: boolean;
       /** The hub door; DORITALK_API or the 도리톡 worker when absent. */
       readonly api?: string;
-      /** The room id to post in; the first room the bot is in when absent. */
+      /** The room id to post in; when absent, the 도리 room (r_dori) if the bot is there, else its first room. */
       readonly room?: string;
       /** The bot that posts; "도리" when absent. */
       readonly bot?: string;
@@ -20,21 +21,34 @@ export type DoritalkBriefingConfig =
 export type BriefingItem = { readonly id: string; readonly label: string };
 type Bot = { readonly id: string; readonly room_id: string; readonly name: string };
 
-/** 도리톡 refuses a message over 4000 characters; the buttons must survive, so the text is cut first. */
-const TEXT_MAX = 3_400;
+/** 도리톡 cuts a message at 4000 characters; the card stays under it with the buttons whole. */
+export const CARD_MAX = 3_900;
 /** 도리톡 draws `[[버튼:…]]` only for a label of at most 30 characters. */
 const LABEL_MAX = 30;
-const ACTIONS = ["승인", "보류", "버리기"] as const;
+/** One item's line above its buttons. */
+const ITEM_MAX = 80;
+/** The 도리방 labels (dorichat.ts LABELS): the press text the bridge hands to `dori-skill briefing-press`. */
+const ACTIONS = ["진행", "보류", "버리기"] as const;
+const HEAD = "## ☀️ 아침 브리핑\n";
+const BLOCK = "\n\n**버튼으로 정하기** — 도리방 버튼과 같아요\n";
+/** The 도리 room on the owner's 도리톡 (also the live eval's default room). */
+const DORI_ROOM = "r_dori";
+const TIMEOUT_MS = 10_000;
+
+const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
 
 export const doritalkCard = (text: string, items: readonly BriefingItem[]): string => {
-  const body = text.length > TEXT_MAX ? `${text.slice(0, TEXT_MAX)}…` : text;
-  const rows = items
-    .filter((i) => ACTIONS.every((a) => `${a} ${i.id}`.length <= LABEL_MAX))
-    .map((i) => `- ${i.label}\n${ACTIONS.map((a) => `[[버튼:${a} ${i.id}]]`).join(" ")}`);
-  const buttons = rows.length
-    ? `\n\n**승인 기다리는 것** — 누르면 도리가 도리방 버튼처럼 처리해요\n${rows.join("\n")}`
-    : "";
-  return `## ☀️ 아침 브리핑\n${body}${buttons}`;
+  const rows: string[] = [];
+  let room = CARD_MAX - HEAD.length - BLOCK.length - 200; // the body keeps at least 200 characters
+  for (const i of items) {
+    if (!ACTIONS.every((a) => `${a} ${i.id}`.length <= LABEL_MAX)) continue;
+    const row = `- ${cut(i.label, ITEM_MAX)}\n${ACTIONS.map((a) => `[[버튼:${a} ${i.id}]]`).join(" ")}`;
+    if (row.length + 1 > room) break;
+    rows.push(row);
+    room -= row.length + 1;
+  }
+  const buttons = rows.length ? `${BLOCK}${rows.join("\n")}` : "";
+  return `${HEAD}${cut(text, CARD_MAX - HEAD.length - buttons.length)}${buttons}`;
 };
 
 /** Where the card goes and with what; undefined when the owner turned it off. */
@@ -56,7 +70,7 @@ export type DoritalkDeps = {
 };
 export const doritalkDeps: DoritalkDeps = { key: () => hubKey(keychainRun), fetch: (u, i) => fetch(u, i) };
 
-/** Posts the card. Returns "off", "sent", or why it was not posted; it never throws. */
+/** Posts the card. Returns "off", "sent", or why it was not posted (never the door's own words); it never throws. */
 export const postDoritalk = async (
   c: DoritalkBriefingConfig | undefined,
   text: string,
@@ -66,23 +80,29 @@ export const postDoritalk = async (
   const t = doritalkTarget(c);
   if (!t) return "off";
   try {
-    if (!/^https:\/\//.test(t.api)) return "도리톡 대문 주소는 https 여야 해요";
+    if (!doorAllowed(t.api)) return "도리톡 대문 주소는 https 여야 해요 (http 는 localhost 시험용만)";
     const key = await deps.key();
     if (!key) return "허브 열쇠가 없어요 (키체인 doritalk-hub-key 또는 DORITALK_HUB_KEY)";
     const headers = { "x-hub": key, "content-type": "application/json" };
     // A since past every message: only the bots come back, no conversation is read.
-    const s = await deps.fetch(`${t.api}/hub/state?since=${Number.MAX_SAFE_INTEGER}`, { headers });
+    const s = await deps.fetch(`${t.api}/hub/state?since=${Number.MAX_SAFE_INTEGER}`, {
+      headers,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
     if (!s.ok) return `도리톡 대문이 ${s.status} 를 줬어요`;
-    const bots = ((await s.json()) as { bots?: Bot[] }).bots ?? [];
-    const bot = bots.find((b) => b.name === t.bot && (!t.room || b.room_id === t.room));
+    const named = (((await s.json()) as { bots?: Bot[] }).bots ?? []).filter((b) => b.name === t.bot);
+    const bot = t.room
+      ? named.find((b) => b.room_id === t.room)
+      : (named.find((b) => b.room_id === DORI_ROOM) ?? named[0]);
     if (!bot) return `도리톡에 ${t.bot} 봇이 있는 방이 없어요`;
     const r = await deps.fetch(`${t.api}/hub/send`, {
       method: "POST",
       headers,
       body: JSON.stringify({ member: bot.id, text: doritalkCard(text, items) }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    return r.ok ? "sent" : `도리톡에 못 올렸어요 (${r.status} ${(await r.text()).slice(0, 120)})`;
+    return r.ok ? "sent" : `도리톡에 못 올렸어요 (${r.status})`;
   } catch (e) {
-    return `도리톡에 못 올렸어요 (${String(e instanceof Error ? e.message : e).slice(0, 120)})`;
+    return `도리톡에 못 올렸어요 (${e instanceof Error ? e.name : "오류"})`;
   }
 };
