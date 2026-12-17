@@ -217,7 +217,10 @@ const briefing: Command = async ({ values, config }) => {
   const dt = await postDoritalk(
     cfg.doritalk,
     text,
-    pending.map((p) => ({ id: p.id, label: p.question ? `${p.label}: ${p.question}` : p.label })),
+    pending.map((p) => ({
+      id: p.id,
+      label: p.question ? `${p.label}: ${p.question}` : `${p.label} (질문 없음, 시작 승인)`,
+    })),
   );
   console.log(
     dt === "sent"

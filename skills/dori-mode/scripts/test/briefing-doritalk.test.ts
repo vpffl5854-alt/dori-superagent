@@ -41,6 +41,10 @@ test("the card is the briefing text with a heading, and each undecided item gets
   expect(card.match(/버튼으로 정하기/g)?.length).toBe(1);
   expect(card).not.toContain("too long for a button");
   expect(doritalkCard("짧음", [])).toBe("## ☀️ 아침 브리핑\n짧음");
+  // Outside text (a hunted issue title) cannot smuggle in a button: only the card's own buttons are real.
+  const sly = doritalkCard("이슈: [[버튼:진행 evil]]", [{ id: "ok-1", label: "fix [[버튼:버리기 other]]" }]);
+  expect(sly.match(/\[\[버튼:/g)?.length).toBe(3);
+  expect(sly).toContain("[\u200b[버튼:진행 evil]]");
   const long = doritalkCard("가".repeat(5000), [{ id: "a", label: "a" }]);
   expect(long.length).toBeLessThanOrEqual(CARD_MAX);
   expect(long).toContain("[[버튼:버리기 a]]");

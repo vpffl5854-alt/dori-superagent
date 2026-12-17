@@ -36,19 +36,21 @@ const DORI_ROOM = "r_dori";
 const TIMEOUT_MS = 10_000;
 
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+/** Text from elsewhere (a hunted issue's title) must not become a 도리톡 button: `[[` is broken with a zero-width space. */
+const inert = (s: string): string => s.replace(/\[\[/g, "[\u200b[");
 
 export const doritalkCard = (text: string, items: readonly BriefingItem[]): string => {
   const rows: string[] = [];
   let room = CARD_MAX - HEAD.length - BLOCK.length - 200; // the body keeps at least 200 characters
   for (const i of items) {
     if (!ACTIONS.every((a) => `${a} ${i.id}`.length <= LABEL_MAX)) continue;
-    const row = `- ${cut(i.label, ITEM_MAX)}\n${ACTIONS.map((a) => `[[버튼:${a} ${i.id}]]`).join(" ")}`;
+    const row = `- ${cut(inert(i.label), ITEM_MAX)}\n${ACTIONS.map((a) => `[[버튼:${a} ${i.id}]]`).join(" ")}`;
     if (row.length + 1 > room) break;
     rows.push(row);
     room -= row.length + 1;
   }
   const buttons = rows.length ? `${BLOCK}${rows.join("\n")}` : "";
-  return `${HEAD}${cut(text, CARD_MAX - HEAD.length - buttons.length)}${buttons}`;
+  return `${HEAD}${cut(inert(text), CARD_MAX - HEAD.length - buttons.length)}${buttons}`;
 };
 
 /** Where the card goes and with what; undefined when the owner turned it off. */
