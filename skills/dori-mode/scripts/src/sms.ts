@@ -20,7 +20,7 @@ export const hubKey = async (lookup: (argv: string[]) => Promise<string | undefi
   undefined;
 
 /** The door address: https anywhere, http only on this Mac (a plaintext door would carry the hub key in clear). */
-const doorAllowed = (api: string): boolean => {
+export const doorAllowed = (api: string): boolean => {
   try {
     const u = new URL(api);
     return (
