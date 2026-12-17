@@ -6,7 +6,10 @@ import type { RunnerPolicy } from "./check-workflow-runners.ts";
 export const POLICY: RunnerPolicy = {
   public: true,
   keySecrets: [],
-  plainSecrets: {},
+  plainSecrets: {
+    DORI_PERSONAL_HANDLES:
+      "read-only PII handle list for scripts/check-personal-data.ts; it grants nothing and a leak costs the owner a handle rename",
+  },
   keyWriteScopes: [],
   keyJobsOffHosted: {},
   hostedJobs: {
