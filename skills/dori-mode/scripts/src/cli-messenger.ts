@@ -22,8 +22,7 @@ import {
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
-import { ownerFrom, ownerIdRefusal } from "./messenger/slack-identity.ts";
-import { slackPresence } from "./messenger/slack-presence.ts";
+import { ownerFrom, ownerIdRefusal } from "./messenger/slack-identity.ts";import { slackPresence } from "./messenger/slack-presence.ts";
 import { sentLogFor } from "./messenger/sent-log.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { ThreadLedger } from "./messenger/thread-ledger.ts";
@@ -181,7 +180,7 @@ const discordInbound = async (config: DoriConfig): Promise<void> => {
   replies.stop();
 };
 
-const inbound: Command = async ({ key, loopMinutes, config }) => {
+const inbound: Command = async ({ key, loopMinutes, config, opt }) => {
   const minutes = loopMinutes();
   if (key === "telegram")
     return await runTelegramInbound({ config, clock: realClock, run, env: process.env, die }, minutes);
@@ -191,6 +190,18 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
   // answer first and hide which setting is actually wrong.
   const ownerGate = ownerFrom(process.env["DORI_SLACK_OWNER_ID"]);
   if (ownerGate.kind === "not-user-id") die(ownerIdRefusal(ownerGate.prefix));
+  // `--rest-to FILE` keeps stdout for the lines that must never wait (DMs, mention counts) and sends thread replies
+  // to the file: a busy listener's output is batched and truncated by the watcher reading it. Checked before the first
+  // request, so a typo in the path fails at start rather than after the receiver looks healthy.
+  const restTo = opt("rest-to");
+  if (restTo !== undefined) {
+    try {
+      appendFileSync(restTo, "");
+    } catch (e) {
+      die(`--rest-to ${restTo} is not writable: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  const writeTo = (line: string) => console.log(line);
   return await runSlackInbound(
     {
       config,
@@ -199,6 +210,25 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
       run,
       ledger: new ThreadLedger(`${config.stateDir}/slack-threads.json`),
       log: slackInboundLog(config),
+      ...(restTo === undefined
+        ? {}
+        : {
+            print: writeTo,
+            writeRest: (text: string) => {
+              try {
+                appendFileSync(restTo, text);
+              } catch (e) {
+                // The poll has already marked these seen, so a failed write must not swallow them: print instead.
+                console.log(
+                  `WARN --rest-to: ${e instanceof Error ? e.message : String(e)}; printing thread replies here`.slice(
+                    0,
+                    300,
+                  ),
+                );
+                for (const line of text.split("\n")) if (line !== "") writeTo(line);
+              }
+            },
+          }),
       ownerGate,
       env: process.env,
       die,

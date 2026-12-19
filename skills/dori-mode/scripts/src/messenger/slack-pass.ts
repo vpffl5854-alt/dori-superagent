@@ -27,6 +27,8 @@ export type SlackPassDeps = {
   readonly gate: OwnerGate;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly print: (line: string) => void;
+  /** `--rest-to`: thread replies go here instead of `print`, so a burst of them cannot crowd a DM out of stdout. */
+  readonly writeRest?: ((text: string) => void) | undefined;
   readonly log: (line: string) => void;
   readonly warn: (message: string) => void;
 };
@@ -120,11 +122,18 @@ export const runSlackPass = async (
     note(deps.config.stateDir, `slack handled-file write failed: ${why}`, "slack");
   };
   const poll = pass.poll ?? ((opts: InboundOptions) => pollSlackInbound(pass.slack, deps.ledger, opts));
+  // A line no answer covers goes to `print`, or with `--rest-to` to that file when it is a thread reply. One write per
+  // pass: a write that fails there is printed instead, never dropped — the poll has already marked those seen.
+  const rest: string[] = [];
+  const say = (i: Inbound, line: string): void => {
+    if (deps.writeRest === undefined || i.source === "unread") deps.print(line);
+    else rest.push(line);
+  };
   try {
     for (const i of await poll({ ...pass.self, handled: pass.handled, warn: deps.warn })) {
       const head = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
       if (i.source === "unread") {
-        deps.print(head);
+        say(i, head);
         continue;
       }
       // Only the owner's own messages are requests: a bot's post answered makes two bots answer each other forever
@@ -148,7 +157,7 @@ export const runSlackPass = async (
           // without this the message reaches nobody. The line is printed ONCE and then recorded like a taken message,
           // for both sources: the lead can still answer it with `dori send`, and the room is not reprinted each minute.
           if (taken === undefined) {
-            if (recorded.take(`${i.channel}:${i.ts}`)) deps.print(line);
+            if (recorded.take(`${i.channel}:${i.ts}`)) say(i, line);
           } else {
             owed.add(keyOf({ channel: String(i.channel), messageId: taken }));
             recorded.take(`${i.channel}:${i.ts}`);
@@ -157,6 +166,7 @@ export const runSlackPass = async (
         .catch((e) => note(deps.config.stateDir, `hand-over chain failed: ${String(e)}`, "slack"));
     }
     await chain.value;
+    if (rest.length > 0) deps.writeRest?.(rest.map((line) => `${line}\n`).join(""));
     // Before the drain's wait, not after: a message handed over now is recorded now, so a restart in a minute-long
     // wait cannot hand it over a second time. The `finally` below covers the drain and the throw path (flush clears
     // what it wrote, so this second flush writes nothing).

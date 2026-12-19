@@ -40,6 +40,11 @@ export type SlackInboundDeps = {
   readonly log?: (line: string) => void;
   readonly print?: (line: string) => void;
   readonly handled?: Set<string>;
+  /**
+   * `--rest-to`: unread counts and the lines no answer will cover go to `print`; thread replies that were handed over
+   * go to `writeRest` in one write per pass. Absent means everything goes to `print` (the local log keeps every line).
+   */
+  readonly writeRest?: (text: string) => void;
   /** The owner gate, resolved once at startup: `owner` (a member id — `U…` or Grid `W…`), `refuse` (unset or not a Slack id:
    * one warning, takes nothing, keeps running), or `not-user-id` (a prefix that can never match a person's message: the
    * receiver refuses to start before its first request, in `runSlackInbound`'s first lines). Required — an omitted gate read
@@ -98,7 +103,18 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   void deps.until?.then(() => {
     stopped = true;
   });
-  const pass = { config, clock, ledger: deps.ledger, rts, gate: deps.ownerGate, env, print, log, warn };
+  const pass = {
+    config,
+    clock,
+    ledger: deps.ledger,
+    rts,
+    gate: deps.ownerGate,
+    env,
+    print,
+    log,
+    warn,
+    ...(deps.writeRest === undefined ? {} : { writeRest: deps.writeRest }),
+  };
   try {
     do {
       if (stopped) break;

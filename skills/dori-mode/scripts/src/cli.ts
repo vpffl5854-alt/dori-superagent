@@ -132,6 +132,8 @@ const USAGE = `dori <command> [options]
   inbound slack [--loop MIN]           owner messages reach the room's pane and the answer is posted back into that thread; unread counts are printed
   inbound telegram [--loop MIN]        owner DMs and the configured topic are handed to the pane and answered in that chat; edits are printed and never handed over; media are handed to the pane too, named in the INBOUND line.
                                        Without --loop it polls once, then waits up to 20 min for those answers before returning
+  inbound slack --rest-to FILE         Slack DMs and mentions stay on stdout; thread replies go to FILE instead (a crash in
+                                       the thread chatter cannot cut off a DM)
 `;
 
 const config = await loadConfig().catch((e: unknown) =>

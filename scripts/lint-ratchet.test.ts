@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { compare, countByFile, countSuppressions, lint, ratchetedFiles, SUPPRESSION } from "./lint-ratchet.ts";
+import { compare, countByFile, lint, ratchetedFiles, SUPPRESSION } from "./lint-ratchet.ts";
+import { lintFixtures } from "./oxlint/rule-findings.ts";
 
 const root = "/repo";
 const sleep = "dori-testing/no-fixed-sleep";
@@ -19,13 +20,20 @@ describe("lint ratchet", () => {
         { code: "dori-testing(no-module-mock)", filename: "/repo/src/a.test.ts" },
         { code: "dori-testing(no-fixed-sleep)", filename: "src/a.test.ts" },
         { code: "dori-testing(no-flake-masking)", filename: "scripts/b.test.ts" },
+        { code: "dori-testing(disable-directive)", filename: "scripts/b.test.ts" },
       ],
       root,
     );
     expect(counts).toEqual({
       "src/a.test.ts": { [moduleMock]: 2, [sleep]: 1 },
-      "scripts/b.test.ts": { [flake]: 1 },
+      "scripts/b.test.ts": { [flake]: 1, [SUPPRESSION]: 1 },
     });
+  });
+
+  it("does not silently drop an unfamiliar diagnostic from Bun", () => {
+    expect(() => countByFile([{ code: "unknown(failure)", filename: "test.ts" }], root)).toThrow(
+      "Unexpected ratchet diagnostic",
+    );
   });
 
   it("refuses a count that goes up, including any finding in a file the baseline does not list", () => {
@@ -67,8 +75,17 @@ describe("lint ratchet", () => {
       `const text = "oxlint-disable-next-line dori-testing/no-module-mock";`,
       `${block}\n  eslint-disable-next-line dori-testing/no-module-mock\n*/`,
     ].join("\n");
-    expect(countSuppressions("probe.ts", source)).toBe(6);
-    expect(countSuppressions("probe.ts", "const x = 1;\n")).toBe(0);
+    const [directives, clean, hidden] = lintFixtures([
+      source,
+      "const x = 1;\n",
+      `${block} eslint-disable */\ntest("x", async () => { await Bun.sleep(100); });`,
+    ]);
+    expect(directives?.map(({ code }) => code)).toEqual(Array(6).fill("dori-testing(disable-directive)"));
+    expect(clean).toEqual([]);
+    expect(hidden?.map(({ code }) => code).sort()).toEqual([
+      "dori-testing(disable-directive)",
+      "dori-testing(no-fixed-sleep)",
+    ]);
   });
 
   it("refuses a new disable comment like any other rise", () => {
@@ -81,7 +98,7 @@ describe("lint ratchet", () => {
   });
 });
 
-// The ratchet's real oxlint run, in a scratch repo that reuses this repo's oxlint and plugin. A config's
+// The ratchet's real bun lint run, in a scratch repo that reuses this repo's plugin. A config's
 // ignorePatterns resolve inside its own directory, so the hidden file sits in scripts/ next to it.
 describe("lint ratchet ignore files", () => {
   const scratch = mkdtempSync(join(tmpdir(), "lint-ratchet-ignore-"));
@@ -92,7 +109,6 @@ describe("lint ratchet ignore files", () => {
   beforeAll(() => {
     const repo = join(import.meta.dir, "..");
     const shipped = JSON.parse(readFileSync(join(repo, "scripts/lint-ratchet.oxlintrc.json"), "utf8"));
-    symlinkSync(join(repo, "node_modules"), join(scratch, "node_modules"));
     mkdirSync(join(scratch, "scripts"));
     symlinkSync(join(repo, "scripts/oxlint"), join(scratch, "scripts/oxlint"));
     writeFileSync(config, JSON.stringify(shipped));
