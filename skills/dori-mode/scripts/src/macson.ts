@@ -2,8 +2,8 @@
  * 슈퍼도리 ↔ 맥손. 맥손 lives in its own repository (지브 결정 2026-12-15), checked out on the Mac at `~/macson` by
  * default (config `macson.dir`, or `DORI_MACSON_DIR`). Everything here that touches 맥손 goes through `openMacson`:
  * where it is missing (the public CI, someone else's computer) only 맥손's features say so and the rest runs as before.
- * The contract is `macson-contract.ts`, a byte-for-byte copy of 맥손's `src/mac-host.ts`; a 맥손 whose copy differs is
- * not loaded, so the two repositories always change together (the deploy takes both at once).
+ * The contract is `macson-contract.ts`, a copy of 맥손's `src/mac-host.ts` that must say the same thing (layout does
+ * not count: the file lives under `src/` here and elsewhere, and prettier lays one union out differently in each);
  * `superagentHost` is 슈퍼도리's filling of MacHost: the very functions 맥손 imported before it moved out.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -51,6 +51,19 @@ export const macsonDir = (config: DoriConfig, env: NodeJS.ProcessEnv = process.e
 };
 
 const CONTRACT = join(import.meta.dir, "macson-contract.ts");
+/**
+ * Whether 맥손's contract file says what this repository's copy says. Layout is not the contract: the file lives under
+ * `src/` here and elsewhere, and the two prettier setups disagree about one union (one line vs one member per line
+ * after `=`), so quotes, whitespace, separators and the leading `|` are all ignored before the comparison.
+ */
+export const sameContract = (theirs: string, ours: string): boolean => {
+  const code = (text: string): string =>
+    text
+      .replace(/"([^"\n]*)"/g, "$1")
+      .replace(/[\s,|]/g, "")
+      .replace(/exporttype(\w+)=/g, "exporttype$1:");
+  return code(theirs) === code(ours);
+};
 /** Only a 맥손 that loaded is kept: one installed after this process started is found on the next call. */
 const loaded = new Map<string, Macson>();
 
@@ -59,7 +72,7 @@ const load = async (dir: string): Promise<Macson | string> => {
   const entry = join(dir, "src", "index.ts");
   if (!existsSync(entry)) return `맥손이 안 깔려 있어요(${dir} 에 없음)`;
   const theirs = join(dir, "src", "mac-host.ts");
-  if (!existsSync(theirs) || readFileSync(theirs, "utf8") !== readFileSync(CONTRACT, "utf8"))
+  if (!existsSync(theirs) || !sameContract(readFileSync(theirs, "utf8"), readFileSync(CONTRACT, "utf8")))
     return `맥손과 슈퍼도리의 약속 파일이 달라요(${theirs} ↔ macson-contract.ts): 두 저장소를 같은 때 것으로 맞춰 주세요`;
   try {
     const m = (await import(entry)) as { macson?: Macson };

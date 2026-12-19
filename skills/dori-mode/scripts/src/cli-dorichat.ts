@@ -170,20 +170,24 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       sw === "stop" ? '맥 조작을 멈췄어요. 다시 하려면 "재개"' : "맥 조작을 다시 할 수 있어요",
     );
   // "맥 …" without 맥손: the owner hears why instead of the lead getting it as plain text.
-  if (opened && "why" in opened && /^\s*맥(?:에서)?\s*[:：]?\s+\S/u.test(m.text))
-    return await tg.send({ chatId: m.chat.id }, opened.why);
+  if (opened && "why" in opened && /^\s*맥(?:에서)?\s*[:：]?\s+\S/u.test(m.text)) {
+    await tg.send({ chatId: m.chat.id }, opened.why);
+    return;
+  }
   const goal = macson?.api.goalOf(m.text);
   if (macson && goal) {
     const id = newJobId();
     macson.api.enqueue(macson.host, { id, goal, send: true });
     console.log(`DORICHAT_MAC_DO ${id}`);
-    return await tg.send({ chatId: m.chat.id }, `맥손에게 넘겼어요 (${id}). 끝나면 사진과 함께 알려 드릴게요`);
+    await tg.send({ chatId: m.chat.id }, `맥손에게 넘겼어요 (${id}). 끝나면 사진과 함께 알려 드릴게요`);
+    return;
   }
   const remember = rememberText(m.text);
   if (remember) {
     appendDecision(config, remember, "도리방");
     console.log("DORICHAT_DECIDED");
-    return await tg.send({ chatId: m.chat.id }, `기억했어요: ${remember}\n(모든 판이 일하기 전에 읽어요)`);
+    await tg.send({ chatId: m.chat.id }, `기억했어요: ${remember}\n(모든 판이 일하기 전에 읽어요)`);
+    return;
   }
   const r = await run([...harnessOf(config), "send", "lead", "--text", forwardText(m.text, cfg.replyArgv ?? [])], {
     timeoutMs: 60_000,

@@ -20,7 +20,7 @@ const put = (dir: string, name: string, body: string): string => {
   return dir;
 };
 
-function guard(line: string): number {
+function guard(line: string): number | null {
   const psDir = bin();
   const table = join(dirname(psDir), "ps.txt");
   writeFileSync(table, `${line}\n`);
@@ -33,7 +33,7 @@ function guard(line: string): number {
     stdout: "pipe",
     stderr: "pipe",
   });
-  return r.exitCode;
+  return r.exitCode ?? null;
 }
 
 describe("--help on a review line", () => {

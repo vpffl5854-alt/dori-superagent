@@ -82,11 +82,18 @@ test("도리방 without 맥손: its buttons say it is not installed, and 멈춰 
   expect(existsSync(join(c.stateDir, "mac", "stop"))).toBe(false);
 });
 
-// On the owner's Mac the real checkout is there: its contract must be this one, byte for byte, or 맥손 would not load.
+// On the owner's Mac the real checkout is there: its contract must be this one, or 맥손 would not load. The check is on
+// code, not on layout: the contract file lives under src/ here, so prettier's width and quote choices do not make it
+// (it joined a union into one line where the checkout keeps one member per line) a different contract.
+const code = (text: string): string =>
+  text
+    .replace(/"([^"\n]*)"/g, "$1")
+    .replace(/[\s,|]/g, "")
+    .replace(/exporttype(\w+)=/g, "exporttype$1:");
 const real = join(homedir(), "macson", "src", "mac-host.ts");
 test.skipIf(!existsSync(real))("the real ~/macson keeps the same contract as macson-contract.ts", () => {
-  expect(readFileSync(real, "utf8")).toBe(
-    readFileSync(join(import.meta.dir, "..", "src", "macson-contract.ts"), "utf8"),
+  expect(code(readFileSync(real, "utf8"))).toBe(
+    code(readFileSync(join(import.meta.dir, "..", "src", "macson-contract.ts"), "utf8")),
   );
 });
 

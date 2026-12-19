@@ -162,7 +162,8 @@ const sns: Command = async ({ positionals, values, config }) => {
   try {
     if (sub === "scrape") {
       const [, platform = die("scrape needs a platform"), handle = die("scrape needs a handle")] = positionals;
-      return await scrape(browser, dir, platform, handle);
+      await scrape(browser, dir, platform, handle);
+      return;
     }
     if (sub === "run") {
       for (const t of cfg.targets ?? CANARIES) {
@@ -173,7 +174,10 @@ const sns: Command = async ({ positionals, values, config }) => {
       if (values["heal"] === true) await heal(browser, dir, cfg);
       return;
     }
-    if (sub === "heal") return await heal(browser, dir, cfg);
+    if (sub === "heal") {
+      await heal(browser, dir, cfg);
+      return;
+    }
     die("sns needs scrape, run or heal");
   } finally {
     await browser.close();

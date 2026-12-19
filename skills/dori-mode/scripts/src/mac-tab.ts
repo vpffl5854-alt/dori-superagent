@@ -30,7 +30,8 @@ const tab = async (verb: "close" | "new", args: readonly string[]): Promise<void
   // oxlint-disable-next-line typescript/await-thenable -- Bun.spawn returns a promise; the rule reads it as sync here
   const r = await Bun.spawn([herdrApp(), "do", `tab.${verb}`, ...args], { stdout: "pipe", stderr: "pipe" });
   const out = (await new Response(r.stderr).text()) || (await new Response(r.stdout).text());
-  if (r.exited !== 0) throw new Error(`herdr-app tab.${verb}: ${out.trim().slice(0, 160)}`);
+  const code = await r.exited;
+  if (code !== 0) throw new Error(`herdr-app tab.${verb}: ${out.trim().slice(0, 160)}`);
 };
 
 /** The app's spaces as `ls` reports them, so a tab is opened in the space by its id (the app's own name for it). */
@@ -77,7 +78,8 @@ const macTerminal = async (spaceId: string): Promise<string | undefined> => {
   // oxlint-disable-next-line typescript/await-thenable -- Bun.spawn returns a promise; the rule reads it as sync here
   const r = await Bun.spawn([herdrApp(), "ls"], { stdout: "pipe", stderr: "pipe" });
   const raw = await new Response(r.stdout).text();
-  if ((await r.exited) !== 0) throw new Error("herdr-app ls failed");
+  const code = await r.exited;
+  if (code !== 0) throw new Error("herdr-app ls failed");
   const space = (JSON.parse(raw) as { spaces?: HerdrSpace[] }).spaces?.find(
     (s) => s.id === spaceId || s.name === MAC_SPACE,
   );

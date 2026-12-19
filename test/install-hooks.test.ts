@@ -174,7 +174,7 @@ test("a relative liveRepo is refused by name, not resolved against wherever inst
 test("install-hooks takes the if form for ours only with the exit that follows it", () => {
   // A foreign hook with the legacy if line but no exit 0 after it (here a warning that carries on) is not this guard:
   // replacing it would drop another tool's guard for the window it covers. The if form with the exit 0 is replaced.
-  const installOver = (content: string): [number, string] => {
+  const installOver = (content: string): [number | null, string] => {
     const { src } = setup();
     const hooks = join(git(src, "rev-parse", "--absolute-git-dir"), "hooks");
     writeFileSync(join(hooks, "pre-push"), content);

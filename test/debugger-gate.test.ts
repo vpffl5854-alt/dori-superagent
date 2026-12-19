@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 
 // bin/debugger-gate.py as the omo hook calls it: the tool call as JSON on stdin, exit 2 refuses it.
 const gate = resolve(import.meta.dir, "../bin/debugger-gate.py");
-const run = (command: string, tool = "bash"): number =>
+// @types/bun 1.5 types exitCode as number | null (a spawn that never started): expect(null) fails the cases below.
+const run = (command: string, tool = "bash"): number | null =>
   Bun.spawnSync(["python3", gate], { stdin: Buffer.from(JSON.stringify({ tool_name: tool, tool_input: { command } })) })
     .exitCode;
 
