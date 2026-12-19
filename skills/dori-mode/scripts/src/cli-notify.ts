@@ -43,7 +43,7 @@ const notify: Command = async ({ opt, config }) => {
   if (file && !existsSync(file)) die(`no file ${file}`);
   if (level === "later") {
     appendFileSync(queuePath(config), `${JSON.stringify({ at: new Date().toISOString(), source, text })}\n`);
-    return void console.log("NOTIFY_QUEUED");
+    return console.log("NOTIFY_QUEUED");
   }
   const bot = dorichatBot(config);
   const chatId = bot?.cfg.chatId ?? die("no 도리방 bot (dorichat.tokenFile / chatId)");

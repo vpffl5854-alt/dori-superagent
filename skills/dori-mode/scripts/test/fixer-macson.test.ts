@@ -60,7 +60,10 @@ test("합치기 on a 맥손 fix asks gh about 맥손's repository, not Dori's", 
       JSON.stringify({ kind: "self", summary: "고침", pr: "https://github.com/vpffl5854-alt/macson/pull/3" }),
     );
     const calls: string[][] = [];
-    const run: Runner = async (argv): Promise<Ran> => (calls.push([...argv]), { code: 0, out: "", err: "" });
+    const run: Runner = async (argv): Promise<Ran> => {
+      calls.push([...argv]);
+      return { code: 0, out: "", err: "" };
+    };
     expect((await decideFix(config, "fix-1", true, run)).deploy).toBe(true);
     const gh = calls.filter((a) => a[0] === "gh");
     expect(gh.length).toBeGreaterThan(0);

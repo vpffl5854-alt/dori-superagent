@@ -18,6 +18,7 @@ test("a line that mentions a secret word goes whole, with its length kept, so no
     "기억해 암호는 장미꽃 = 장미꽃",
     "token: 값",
   ])
+    // oxlint-disable-next-line typescript/no-misused-spread -- the mask counts code points, so the test does too
     expect(maskSecrets(line)).toBe(HIDDEN([...line].length));
 });
 
@@ -34,6 +35,7 @@ test("a field is cut to its limit, folded onto one line, and a cut secret line s
   expect(logField("line one\nline two", 2000)).toBe("line one⏎line two");
   // Even at a limit below the marker, a secret line is one whole marker — never a clipped one — and N is what survived.
   const line = "맥 암호 hunter2 hunter2";
+  // oxlint-disable-next-line typescript/no-misused-spread -- the mask cuts by code points, so the test counts them
   for (const max of [5, 12, 23, 40]) expect(logField(line, max)).toBe(HIDDEN(Math.min(max, [...line].length)));
 });
 

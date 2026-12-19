@@ -16,17 +16,7 @@ const POLL_MS = 25_000;
 export const CMD_MS = 45_000;
 
 export type BrowserOp =
-  | "tabs"
-  | "open"
-  | "go"
-  | "snapshot"
-  | "text"
-  | "click"
-  | "type"
-  | "scroll"
-  | "back"
-  | "focus"
-  | "focusLogin";
+  "tabs" | "open" | "go" | "snapshot" | "text" | "click" | "type" | "scroll" | "back" | "focus" | "focusLogin";
 export type BrowserCmd = { readonly op: BrowserOp; readonly args?: Record<string, unknown> };
 export type BrowserResult = { readonly ok: boolean; readonly data?: unknown; readonly error?: string };
 

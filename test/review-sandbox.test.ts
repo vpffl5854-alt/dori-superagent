@@ -64,8 +64,7 @@ describe("dori review sandbox", () => {
     expect(w.calls.find((c) => c.cmd === "my-reviewer")).toEqual({ cmd: "my-reviewer", argv: [head] });
     // An operator's hook is their own command and keeps its environment.
     const hookOptions = w.execOptions.find((e) => e.cmd === "my-reviewer")?.options as
-      | { reviewer?: boolean }
-      | undefined;
+      { reviewer?: boolean } | undefined;
     expect(hookOptions).toBeDefined();
     expect(hookOptions?.reviewer).toBeUndefined();
   });

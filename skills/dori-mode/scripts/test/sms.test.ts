@@ -65,7 +65,10 @@ test("smsFetch: 허브 열쇠를 머리말로 보내고 since·from 을 그대�
     try {
       const none = smsFetchOf(async (argv) => void lookups.push(argv));
       await expect(none({ since: 1 })).rejects.toThrow("허브 열쇠가 없어요");
-      const once = smsFetchOf(async (argv) => (lookups.push(argv), "k"));
+      const once = smsFetchOf(async (argv) => {
+        lookups.push(argv);
+        return "k";
+      });
       await once({ since: 1 });
       await once({ since: 2 });
       expect(lookups).toHaveLength(2);

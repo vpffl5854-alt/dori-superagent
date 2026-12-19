@@ -64,7 +64,8 @@ function fakeRequire(id) {
 }
 
 export function runRuntimeFn(file, cwd) {
-  const fn = new Function("require", `return (${RUNTIME_FN})`)(fakeRequire);
+  // The body is this module's own `RUNTIME_FN` text and nothing else, with a fake `require` as its only way in.
+  const fn = new Function("require", `return (${RUNTIME_FN})`)(fakeRequire); // oxlint-disable-line typescript/no-implied-eval
   return fn(file, cwd);
 }
 

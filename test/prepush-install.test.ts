@@ -161,7 +161,7 @@ test("each push runs the body from a work dir of its own, and leaves none behind
   const ran = readFileSync(spy, "utf8").trim().split("\n");
   const dirs = ran.map((p) => dirname(p));
   expect([first, second]).toEqual([0, 1]);
-  expect([new Set(dirs).size, ran.every((p) => /\/pre-push$/.test(p))]).toEqual([2, true]);
+  expect([new Set(dirs).size, ran.every((p) => p.endsWith("/pre-push"))]).toEqual([2, true]);
   // Removed however the push ended: the run that exited 1 left nothing behind either.
   expect(dirs.filter((d) => existsSync(d))).toEqual([]);
   expect(readdirSync(join(hookPath(repo), "..")).filter((n) => n.startsWith(".pre-push."))).toEqual([]);

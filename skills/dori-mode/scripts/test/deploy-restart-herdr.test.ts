@@ -8,8 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { defaultConfig } from "../src/config.ts";
-import { macStalePath, type RestartIo } from "../src/deploy-restart.ts";
-import { restartAll } from "../src/deploy-restart.ts";
+import { macStalePath, restartAll, type RestartIo } from "../src/deploy-restart.ts";
 import { MAC_SPACE, macTab, macTabs, serveArgs, tabNewArgs } from "../src/mac-tab.ts";
 import { run } from "../src/run.ts";
 

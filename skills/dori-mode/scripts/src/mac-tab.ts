@@ -27,9 +27,10 @@ type HerdrSpace = {
 
 /** The app's tab commands, parsed here so a failed `tab.close` is a throw rather than a silent "no tab found". */
 const tab = async (verb: "close" | "new", args: readonly string[]): Promise<void> => {
+  // oxlint-disable-next-line typescript/await-thenable -- Bun.spawn returns a promise; the rule reads it as sync here
   const r = await Bun.spawn([herdrApp(), "do", `tab.${verb}`, ...args], { stdout: "pipe", stderr: "pipe" });
   const out = (await new Response(r.stderr).text()) || (await new Response(r.stdout).text());
-  if ((await r.exited) !== 0) throw new Error(`herdr-app tab.${verb}: ${out.trim().slice(0, 160)}`);
+  if (r.exited !== 0) throw new Error(`herdr-app tab.${verb}: ${out.trim().slice(0, 160)}`);
 };
 
 /** The app's spaces as `ls` reports them, so a tab is opened in the space by its id (the app's own name for it). */
@@ -73,6 +74,7 @@ export const tabNewArgs = (spaceId: string, folder: string): string[] => [
 
 /** The terminal id of the 맥손 tab in `spaceId`, as the app lists it; `undefined` when the tab has no terminal yet. */
 const macTerminal = async (spaceId: string): Promise<string | undefined> => {
+  // oxlint-disable-next-line typescript/await-thenable -- Bun.spawn returns a promise; the rule reads it as sync here
   const r = await Bun.spawn([herdrApp(), "ls"], { stdout: "pipe", stderr: "pipe" });
   const raw = await new Response(r.stdout).text();
   if ((await r.exited) !== 0) throw new Error("herdr-app ls failed");
@@ -117,6 +119,7 @@ const startServe = async (terminal: string, folder: string): Promise<void> => {
   const plan = serveArgs(terminal);
   if ("refused" in plan) throw new Error(plan.refused);
   const [cmd = "", ...argv] = plan.argv;
+  // oxlint-disable-next-line typescript/await-thenable -- Bun.spawn returns a promise; the rule reads it as sync here
   const r = await Bun.spawn([cmd, ...argv], {
     cwd: folder,
     env: plan.env,

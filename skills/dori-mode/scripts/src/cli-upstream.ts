@@ -108,7 +108,7 @@ const upstream: Command = async ({ positionals, values, config }) => {
   const last = existsSync(statePath)
     ? (JSON.parse(readFileSync(statePath, "utf8")) as { head?: string }).head
     : undefined;
-  if (last === r.head) return void console.log("UPSTREAM_ALREADY_REPORTED");
+  if (last === r.head) return console.log("UPSTREAM_ALREADY_REPORTED");
   const key = syncKey(r.head);
   const text = syncMessage(r, key) ?? "";
   const inc = (config as { incidents?: IncidentsConfig }).incidents ?? {};

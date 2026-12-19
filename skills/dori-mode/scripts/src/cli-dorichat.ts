@@ -57,12 +57,12 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
   const cq = u.callback_query;
   if (cq) {
     if (cq.from.id !== cfg.ownerId)
-      return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "주인만 누를 수 있어요" }));
+      return await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "주인만 누를 수 있어요" });
     // 맥손's buttons (perm:, mac:) and its 🔐 password need 맥손; without it the owner hears why (macson.ts).
     const opened = await openMacson(config);
     const macson = "api" in opened ? opened : undefined;
     if (!macson && /^(perm|mac):/.test(cq.data ?? "") && "why" in opened)
-      return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: opened.why.slice(0, 190) }));
+      return await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: opened.why.slice(0, 190) });
     const cp = macson?.api.parseConsentPress(cq.data);
     if (macson && cp) {
       const ok = macson.api.recordDecision(macson.host, cp.id, cp.n);
@@ -72,7 +72,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
         text: ok ? `맥손이 "${label}"을(를) 누를게요` : "그 창은 이미 닫혔어요",
       });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      return void console.log(`DORICHAT_CONSENT ${cp.id} ${cp.n} ok=${ok}`);
+      return console.log(`DORICHAT_CONSENT ${cp.id} ${cp.n} ok=${ok}`);
     }
     const fp = parseFixPress(cq.data);
     if (fp) {
@@ -111,7 +111,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       macson.api.markSolved(macson.host, mp.id);
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "다시 볼게요" });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      return void console.log(`DORICHAT_MAC solved ${mp.id}`);
+      return console.log(`DORICHAT_MAC solved ${mp.id}`);
     }
     if (macson && mp) {
       const ok = macson.api.decidePending(macson.host, mp.id, mp.action === "go");
@@ -122,10 +122,10 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
           : `${mp.id}: 버렸어요`;
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      return void console.log(`DORICHAT_MAC ${mp.action} ${mp.id} ok=${ok}`);
+      return console.log(`DORICHAT_MAC ${mp.action} ${mp.id} ok=${ok}`);
     }
     const p = parsePress(cq.data);
-    if (!p) return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id }));
+    if (!p) return await tg.call("answerCallbackQuery", { callback_query_id: cq.id });
     // A second tap or a change of mind lands before the buttons go: the last answer wins.
     const ok = await press(
       {
@@ -157,7 +157,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
   const sealed = macson?.api.parseSealed(m?.web_app_data?.data);
   if (macson && sealed) {
     macson.api.keepSealed(macson.host, sealed);
-    return void console.log(`DORICHAT_PASSWORD ${sealed.id}`);
+    return console.log(`DORICHAT_PASSWORD ${sealed.id}`);
   }
   if (!m?.text || m.from?.id !== cfg.ownerId) return;
   if (m.text.trim() === "/start") return;
@@ -171,19 +171,19 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
     );
   // "맥 …" without 맥손: the owner hears why instead of the lead getting it as plain text.
   if (opened && "why" in opened && /^\s*맥(?:에서)?\s*[:：]?\s+\S/u.test(m.text))
-    return void (await tg.send({ chatId: m.chat.id }, opened.why));
+    return await tg.send({ chatId: m.chat.id }, opened.why);
   const goal = macson?.api.goalOf(m.text);
   if (macson && goal) {
     const id = newJobId();
     macson.api.enqueue(macson.host, { id, goal, send: true });
     console.log(`DORICHAT_MAC_DO ${id}`);
-    return void (await tg.send({ chatId: m.chat.id }, `맥손에게 넘겼어요 (${id}). 끝나면 사진과 함께 알려 드릴게요`));
+    return await tg.send({ chatId: m.chat.id }, `맥손에게 넘겼어요 (${id}). 끝나면 사진과 함께 알려 드릴게요`);
   }
   const remember = rememberText(m.text);
   if (remember) {
     appendDecision(config, remember, "도리방");
     console.log("DORICHAT_DECIDED");
-    return void (await tg.send({ chatId: m.chat.id }, `기억했어요: ${remember}\n(모든 판이 일하기 전에 읽어요)`));
+    return await tg.send({ chatId: m.chat.id }, `기억했어요: ${remember}\n(모든 판이 일하기 전에 읽어요)`);
   }
   const r = await run([...harnessOf(config), "send", "lead", "--text", forwardText(m.text, cfg.replyArgv ?? [])], {
     timeoutMs: 60_000,

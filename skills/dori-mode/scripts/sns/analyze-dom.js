@@ -1,5 +1,6 @@
 // Runs inside the page (page.evaluate): the DOM analysis for src/sns-browser.ts analyzeDom. Plain JS, no imports.
-({ attr, pattern }) => {
+// Bound to a name, not left as a bare expression: an anonymous call expression is an unused value to the linter.
+export const analyzeDom = ({ attr, pattern }) => {
   const re = new RegExp(pattern, "u");
   const readValue = (e) =>
     (attr === "text" ? (e.textContent ?? "") : (e.getAttribute(attr) ?? "")).replace(/\s+/g, " ").trim();

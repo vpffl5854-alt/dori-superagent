@@ -35,7 +35,10 @@ export const fakeMacson = (over: Partial<Macson> = {}): FakeMacson => {
     goalOf: (text) => /^\s*맥(?:에서)?\s+(.+)$/su.exec(text)?.[1]?.trim(),
     enqueue: (_host, job) => void queued.push(job),
     queued: () => queued.length,
-    decidePending: (_host, id, go) => (calls.push(`decide ${id} ${go}`), false),
+    decidePending: (_host, id, go) => {
+      calls.push(`decide ${id} ${go}`);
+      return false;
+    },
     markSolved: (_host, id) => void calls.push(`solved ${id}`),
     parsePress: (data) => {
       const m = /^mac:(go|drop|solved):([A-Za-z0-9-]+)$/.exec(data ?? "");

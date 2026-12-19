@@ -191,11 +191,11 @@ const briefing: Command = async ({ values, config }) => {
   }
   // Only --no-send prints the text: the launchd log is scanned for faults, and a briefing quoting yesterday's errors
   // would be read back as new ones.
-  if (values["no-send"] === true) return void console.log(text);
+  if (values["no-send"] === true) return console.log(text);
   const argv = cfg.notifyArgv ?? (config as { sns?: { notifyArgv?: readonly string[] } }).sns?.notifyArgv;
-  if (!argv?.length) return void console.log("BRIEFING_NOT_SENT no briefing.notifyArgv");
+  if (!argv?.length) return console.log("BRIEFING_NOT_SENT no briefing.notifyArgv");
   const r = await run(fill(argv, { text }), { timeoutMs: 60_000 });
-  if (r.code !== 0) return void console.log(`BRIEFING_SEND_FAILED exit=${r.code} ${r.err.slice(0, 200)}`);
+  if (r.code !== 0) return console.log(`BRIEFING_SEND_FAILED exit=${r.code} ${r.err.slice(0, 200)}`);
   mkdirSync(config.stateDir, { recursive: true });
   writeFileSync(statePath, JSON.stringify({ at: now.toISOString() }));
   console.log("BRIEFING_SENT");

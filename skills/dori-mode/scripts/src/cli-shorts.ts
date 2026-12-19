@@ -88,7 +88,7 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
       console.log(`SHORTS_JOB ${job}`);
       return await finish(cfg, paths, config, job, values["no-send"] === true);
     }
-    if (sub === "wiki-topics") return void console.log((await randomTopics(fetchHttp)).join("\n"));
+    if (sub === "wiki-topics") return console.log((await randomTopics(fetchHttp)).join("\n"));
     if (sub === "trend-topics") {
       // Two topics steered by what is popular in the owner's interests, the rest from "everything in the world".
       const titles = trendTitles(join(config.stateDir, "sns", "latest"), cfg.interests ?? [], Date.now());
@@ -104,7 +104,7 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
         }
       }
       for (const t of await randomTopics(fetchHttp)) if (picked.length < 3 && !picked.includes(t)) picked.push(t);
-      return void console.log(picked.join("\n"));
+      return console.log(picked.join("\n"));
     }
     if (sub === "config") return await settings(positionals.slice(1), config.shorts ?? {});
     if (sub === "publish" || sub === "private") {
@@ -124,7 +124,7 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
         join(paths.jobs, job, "youtube.json"),
         JSON.stringify({ ...record, privacy: r.privacy, changedAt: new Date().toISOString() }, null, 2),
       );
-      return void console.log(`SHORTS_VISIBILITY ${job} ${r.privacy} synthetic=${r.synthetic} ${record.url}`);
+      return console.log(`SHORTS_VISIBILITY ${job} ${r.privacy} synthetic=${r.synthetic} ${record.url}`);
     }
     if (sub === "wiki-script") {
       const [, title = die("wiki-script needs a title"), out = die("wiki-script needs an output path")] = positionals;
@@ -139,7 +139,7 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
           if ("error" in r) throw new ShortsError(r.error);
           const json = extractJson(r.text);
           parseScript(json);
-          return void writeFileSync(out, json);
+          return writeFileSync(out, json);
         } catch (e) {
           last = e instanceof Error ? e.message : String(e);
         }
@@ -158,12 +158,12 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
         existsSync(source) &&
         readFileSync(source, "utf8").trim() === url &&
         readdirSync(dirname(out)).find((f) => f !== "source.txt");
-      if (have) return void copyFileSync(join(dirname(out), have), out);
+      if (have) return copyFileSync(join(dirname(out), have), out);
       const res = await fetch(url, { headers: WIKI_UA });
-      if (!res.ok) return void console.error(`wiki-image ${res.status}: this scene keeps its plain background`);
+      if (!res.ok) return console.error(`wiki-image ${res.status}: this scene keeps its plain background`);
       writeFileSync(out, new Uint8Array(await res.arrayBuffer()));
       // The upload's description credits the image: its source sits beside it.
-      return void writeFileSync(source, url);
+      return writeFileSync(source, url);
     }
     if (sub === "render") return await finish(cfg, paths, config, positionals[1] ?? die("render needs a job id"), true);
     die("shorts needs topics, make or render");
@@ -218,7 +218,7 @@ const dailyTime = async (): Promise<string> => {
 
 /** `shorts config` shows the settings; `shorts config <key> <value>` changes one, backing the config file up first. */
 const settings = async ([key, ...rest]: readonly string[], cfg: ShortsConfig) => {
-  if (!key) return void console.log(settingsText(viewSettings(cfg), await dailyTime()));
+  if (!key) return console.log(settingsText(viewSettings(cfg), await dailyTime()));
   const value = rest.join(" ");
   try {
     if (key === "time") {
@@ -232,7 +232,7 @@ const settings = async ([key, ...rest]: readonly string[], cfg: ShortsConfig) =>
       await run(["launchctl", "bootout", `gui/${uid}/com.dori.shorts-daily`]);
       const r = await run(["launchctl", "bootstrap", `gui/${uid}`, PLIST]);
       if (r.code !== 0) die(`SHORTS_CONFIG_FAILED launchd: ${r.err.slice(0, 160)}`);
-      return void console.log(`SHORTS_CONFIG time=${await dailyTime()}`);
+      return console.log(`SHORTS_CONFIG time=${await dailyTime()}`);
     }
     const next = applySetting(cfg, key, value, SELF_CLI, existsSync);
     const path = configPath();

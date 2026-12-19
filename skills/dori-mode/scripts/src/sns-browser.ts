@@ -10,7 +10,8 @@ import type { FieldRule } from "./sns.ts";
 
 /** The page-side half lives in plain JS (scripts/sns/analyze-dom.js): the skill compiles without DOM types. */
 const ANALYZE_DOM = readFileSync(join(dirname(import.meta.dir), "sns", "analyze-dom.js"), "utf8")
-  .replace(/^\/\/.*\n/, "")
+  .replace(/^(\/\/.*\n)+/, "")
+  .replace(/^export const analyzeDom = /, "")
   .trim()
   .replace(/;$/, "");
 

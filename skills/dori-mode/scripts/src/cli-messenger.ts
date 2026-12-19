@@ -22,7 +22,8 @@ import {
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
-import { ownerFrom, ownerIdRefusal } from "./messenger/slack-identity.ts";import { slackPresence } from "./messenger/slack-presence.ts";
+import { ownerFrom, ownerIdRefusal } from "./messenger/slack-identity.ts";
+import { slackPresence } from "./messenger/slack-presence.ts";
 import { sentLogFor } from "./messenger/sent-log.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { ThreadLedger } from "./messenger/thread-ledger.ts";

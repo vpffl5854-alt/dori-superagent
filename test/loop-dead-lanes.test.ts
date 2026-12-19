@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { backlogApprove } from "../src/backlog.ts";
-import { startLane } from "../src/lanes.ts";
-import { isOpenLane } from "../src/lanes.ts";
+import { isOpenLane, startLane } from "../src/lanes.ts";
 import { setup } from "./loop-setup.ts";
 import type { Lane } from "../src/store-types.ts";
 

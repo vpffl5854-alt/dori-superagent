@@ -54,10 +54,10 @@ export const withServer = (
   config: McpConfig,
   entry: CatalogEntry,
 ): { readonly config: McpConfig; readonly added: boolean } => {
-  const servers = { ...(config.mcpServers ?? {}) };
+  const servers = { ...config.mcpServers };
   const added = servers[entry.id] === undefined;
   servers[entry.id] = { type: "http", url: entry.url };
-  const settings = { ...(config.settings ?? {}) };
+  const settings = { ...config.settings };
   if (settings["oauthCallbackUrl"] === undefined) settings["oauthCallbackUrl"] = CALLBACK_URL;
   return { config: { ...config, settings, mcpServers: servers }, added };
 };

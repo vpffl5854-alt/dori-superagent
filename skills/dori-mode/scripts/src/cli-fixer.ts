@@ -138,7 +138,7 @@ const night: Command = async ({ values, config }) => {
   const c = cfgOf(config);
   mkdirSync(c.dir, { recursive: true });
   const busy = openFixLane(c.home, FIX_PREFIX);
-  if (busy) return void console.log(`FIXER_BUSY ${busy}`);
+  if (busy) return console.log(`FIXER_BUSY ${busy}`);
   const triedPath = join(c.dir, "tried.json");
   const tried = readJson<Record<string, string>>(triedPath) ?? {};
   const now = new Date();
@@ -182,7 +182,7 @@ const night: Command = async ({ values, config }) => {
     }
   } else {
     const h = await huntPick(c, tried, config.stateDir);
-    if (!h) return void console.log("FIXER_NOTHING");
+    if (!h) return console.log("FIXER_NOTHING");
     key = h.key;
     cwd = c.huntClone;
     tag = key;
@@ -197,7 +197,7 @@ const night: Command = async ({ values, config }) => {
     });
   }
   brief = brief.replaceAll("{{dori}}", doriCmd);
-  if (dry) return void console.log(`FIXER_DRY ${key}\n${brief}`);
+  if (dry) return console.log(`FIXER_DRY ${key}\n${brief}`);
   const briefPath = join(c.home, "briefs", `${key}.md`);
   mkdirSync(dirname(briefPath), { recursive: true });
   writeFileSync(briefPath, brief);
