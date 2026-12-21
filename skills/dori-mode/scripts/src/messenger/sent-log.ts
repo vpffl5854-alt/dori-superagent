@@ -59,7 +59,7 @@ const SECRET_WORD = /token|secret|password|pass|pw|pwd|auth|bearer|otp|code|key|
 export const maskSecrets = (text: string): string => {
   if (!SECRET_WORD.test(text))
     return text.replace(BOT_TOKEN, "«가림»").replace(GIT_TOKEN, "«가림»").replace(LONG_HEX, "«가림»");
-  const n = [...text].length;
+  const n = Array.from(text).length;
   return `«가림 (비밀값 의심, ${n}자)»`;
 };
 /**
@@ -68,12 +68,13 @@ export const maskSecrets = (text: string): string => {
  * a clipped marker; a clean line is kept as it was, cut.
  */
 export const logField = (value: unknown, max: number): string => {
-  const kept = [
-    ...String(value ?? "")
+  // Array.from, not a spread, keeps a cut from splitting a surrogate pair: `slice` on those code points cannot.
+  const text = Array.from(
+    String(value ?? "")
       .replace(/\r\n?/g, "\n")
-      .replace(/\t/g, " ")
-      .slice(0, max),
-  ].join("");
+      .replace(/\t/g, " "),
+  );
+  const kept = text.slice(0, max).join("");
   return maskSecrets(kept).replace(/\n+/g, "⏎");
 };
 /** The first frame outside this file and `telegram.ts`: the code that sent, not the file that built the client. */

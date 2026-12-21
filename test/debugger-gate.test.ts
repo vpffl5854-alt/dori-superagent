@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 const gate = resolve(import.meta.dir, "../bin/debugger-gate.py");
 const run = (command: string, tool = "bash"): number =>
   Bun.spawnSync(["python3", gate], { stdin: Buffer.from(JSON.stringify({ tool_name: tool, tool_input: { command } })) })
-    .exitCode;
+    .exitCode ?? -1;
 
 test("a debugger launch is refused, in any of the shapes a lane writes it", () => {
   for (const c of [

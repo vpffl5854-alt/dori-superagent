@@ -1,3 +1,4 @@
+import { leadPrompt, leadAgent } from "./lead-profile.ts";
 import { readFileSync } from "node:fs";
 import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
@@ -59,7 +60,7 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
     kind: "role",
     from,
     cwd: process.cwd(),
-    brief: () => prompt(name, promptVars(d)),
+    brief: () => (role === "lead" ? leadPrompt(d) : prompt(name, promptVars(d))),
     logTail: [],
     spec: (group) => ({
       name: role === "lead" ? "dori" : "duty",
@@ -69,7 +70,7 @@ function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
       env: role === "lead" ? {} : { DORI_HOME: d.store.root },
       ...(group === undefined ? {} : { group }),
     }),
-    command: (brief) => `${d.agentCmd} --append-system-prompt ${shq(brief)}`,
+    command: (brief) => `${role === "lead" ? leadAgent(d) : d.agentCmd} --append-system-prompt ${shq(brief)}`,
     setHold: () => {},
     switchTo: (ref) => d.store.setRole(role, ref),
   };

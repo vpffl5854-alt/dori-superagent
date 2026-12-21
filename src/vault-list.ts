@@ -32,7 +32,7 @@ export const keychainItems = (dump: string): Array<[string, string]> => {
     account = undefined;
   };
   for (const line of dump.split("\n")) {
-    if (/^keychain:/.test(line)) flush();
+    if (line.startsWith("keychain:")) flush();
     const named = line.match(/^\s*"(svce|acct)"<blob>="((?:[^"\\]|\\.)*)"$/);
     if (named) {
       const value = (named[2] ?? "").replace(/\\(.)/g, "$1");

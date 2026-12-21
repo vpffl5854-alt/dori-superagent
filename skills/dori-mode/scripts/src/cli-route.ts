@@ -80,7 +80,7 @@ const cost: Command = async ({ opt, values, config }) => {
       : (opt("month") ?? now.toISOString().slice(0, 7));
   if (!/^\d{4}-\d{2}$/.test(month)) die("--month must be YYYY-MM");
   const report = renderReport(month, aggregate(sessionCalls(config.sessionsDir).filter((c) => c.month === month)));
-  if (values["write"] !== true) return void console.log(report);
+  if (values["write"] !== true) return console.log(report);
   const dir = join(config.stateDir, "reports");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `cost-${month}.md`), report);

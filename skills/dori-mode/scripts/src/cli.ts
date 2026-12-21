@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { type Command, die, makeCli } from "./cli-context.ts";
 import { journalCommands, journalErrors } from "./cli-journal.ts";
 import { laneCommands } from "./cli-lanes.ts";
+import { memory } from "./cli-memory.ts";
 import { messengerCommands, messengerErrors } from "./cli-messenger.ts";
 import { opsCommands } from "./cli-ops.ts";
 import { bountyCommands, huntCommands } from "./cli-hunt.ts";
@@ -55,10 +56,18 @@ const USAGE = `dori <command> [options]
                                        the lead's lesson for every lane, whatever its repo
   lesson list [--cwd DIR]             show current lessons (global ones included), newest first
   lesson mark <id> --outcome pending|helped|no-effect|harmful|encoded
+  catalog [command]                    list capabilities or pull one command's usage
   worklog add <title> --source REF     record an owner request when it arrives
   worklog next|note <id> <text>        set the item's next step, or add a note (a decision, an owner)
   worklog close <id> --result TEXT     close the item with what came of it
   worklog list [--open]                items as JSON; <stateDir>/worklog.md holds the same for reading
+  worklog find <literal>               match request text and get a query revision
+  memory list <platform> --to TARGET [--thread ID]    list titles in this destination
+  memory show|history <platform> --to TARGET [--thread ID] --title KEY [--revision N]
+  memory stage <platform> --to TARGET [--thread ID] --text REPLY --changes JSON
+                                       array of {key,base,note,inputs?:[{key,revision}],sources?:[{id or query,revision}]}
+  memory status|discard|recover <platform> --to TARGET [--thread ID] --draft ID
+  worklog show <id> [--if-changed REV] read one item or confirm its content is unchanged
   close  <key> [--note TEXT] [--lesson TEXT] [--evidence PATH]
                                        close now (Done signals must read back live); an optional lesson never blocks it
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
@@ -70,7 +79,7 @@ const USAGE = `dori <command> [options]
   heavy <label> -- <command ...>       run a heavy command when free memory and load allow one more
   heavy --status                       the current dynamic heavy limit, why, and the held slots
   can-launch                           exit 0 if the host has room for a new lane, else print why and exit 4
-  send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID]
+  send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID | --draft ID]
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
   presence <slack|discord>             keep the account shown as online until stopped
   transcribe <audio-file>              run hooks.transcribe and print the text
@@ -130,6 +139,7 @@ const USAGE = `dori <command> [options]
   render-er <log-dir> [--rerun]        diagnose MoviePy/ffmpeg logs; --rerun runs only curable failed jobs via hooks.render
   er     [--loop MIN]                  infirmary: ER <key> <rate-limit|model-dead|context-overflow|auth> -> prescription
   inbound slack [--loop MIN]           owner messages reach the room's pane and the answer is posted back into that thread; unread counts are printed
+                                       inbound slack [--rest-to FILE]: thread replies go to FILE (stdout keeps unread counts)
   inbound telegram [--loop MIN]        owner DMs and the configured topic are handed to the pane and answered in that chat; edits are printed and never handed over; media are handed to the pane too, named in the INBOUND line.
                                        Without --loop it polls once, then waits up to 20 min for those answers before returning
 `;
@@ -148,6 +158,7 @@ const flags = parseArgs({
 });
 
 const commands: Readonly<Record<string, Command>> = {
+  memory,
   ...journalCommands,
   ...laneCommands,
   ...opsCommands,
@@ -176,7 +187,15 @@ const commands: Readonly<Record<string, Command>> = {
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
 
 try {
-  if (handler) await handler(makeCli(command, rest, flags, config, deps));
+  if (command === "catalog") {
+    const [name] = flags.positionals;
+    if (!name) console.log(Object.keys(commands).sort().join("\n"));
+    else {
+      if (!Object.hasOwn(commands, name)) die("unknown command");
+      const entries = USAGE.split(/\n(?= {2}[a-z])/).filter((line) => line.trimStart().split(/\s+/)[0] === name);
+      console.log(entries.join("\n"));
+    }
+  } else if (handler) await handler(makeCli(command, rest, flags, config, deps));
   else {
     console.log(USAGE);
     process.exit(command ? 1 : 0);

@@ -77,7 +77,7 @@ const scrape = async (browser: Browser, dir: string, platform: string, handle: s
 const heal = async (browser: Browser, dir: string, cfg: SnsConfig) => {
   const log = join(dir, "errors.jsonl");
   const offsetPath = join(dir, "heal-offset");
-  if (!existsSync(log)) return void console.log("SNS_HEAL_NOTHING");
+  if (!existsSync(log)) return console.log("SNS_HEAL_NOTHING");
   const offset = existsSync(offsetPath) ? Number(readFileSync(offsetPath, "utf8")) || 0 : 0;
   const size = statSync(log).size;
   const fresh = readFileSync(log).subarray(Math.min(offset, size)).toString("utf8");
@@ -86,7 +86,7 @@ const heal = async (browser: Browser, dir: string, cfg: SnsConfig) => {
   let state: HealState = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {};
   const day = new Date().toISOString().slice(0, 10);
   const repairs = toRepair(parseErrors(fresh));
-  if (repairs.length === 0) return void console.log("SNS_HEAL_NOTHING");
+  if (repairs.length === 0) return console.log("SNS_HEAL_NOTHING");
   for (const e of repairs) {
     const key = `${e.platform}.${e.field}`;
     if (!mayAttempt(state, key, day)) {

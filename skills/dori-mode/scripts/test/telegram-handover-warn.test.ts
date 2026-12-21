@@ -78,7 +78,12 @@ const runAndCapture = async (stateDir: string, rts: ChosenRuntimes): Promise<str
       {
         config: config(stateDir),
         http: oneMessagePoller(),
-        clock: { now: () => Date.now(), sleep: async (ms) => void (await Bun.sleep(Math.min(ms, 3))) },
+        clock: {
+          now: () => Date.now(),
+          sleep: async (ms) => {
+            await Bun.sleep(Math.min(ms, 3));
+          },
+        },
         run: noRunner,
         env: telegramEnv(),
         rts,

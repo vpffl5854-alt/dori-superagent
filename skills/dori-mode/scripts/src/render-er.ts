@@ -6,14 +6,7 @@
  * fails the same way. A job with a clean log is never touched.
  */
 export type RenderDiagnosis =
-  | "ffmpeg-missing"
-  | "codec"
-  | "font"
-  | "audio-duration"
-  | "missing-input"
-  | "out-of-memory"
-  | "timeout"
-  | "unknown";
+  "ffmpeg-missing" | "codec" | "font" | "audio-duration" | "missing-input" | "out-of-memory" | "timeout" | "unknown";
 
 type Sign = { readonly kind: RenderDiagnosis; readonly sign: RegExp; readonly fix: string; readonly rerun: boolean };
 

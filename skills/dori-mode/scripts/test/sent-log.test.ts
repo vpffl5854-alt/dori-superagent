@@ -18,7 +18,7 @@ test("a line that mentions a secret word goes whole, with its length kept, so no
     "기억해 암호는 장미꽃 = 장미꽃",
     "token: 값",
   ])
-    expect(maskSecrets(line)).toBe(HIDDEN([...line].length));
+    expect(maskSecrets(line)).toBe(HIDDEN(Array.from(line).length));
 });
 
 test("a line with no secret word is recorded as it is; only a pasted 64+ hex key is masked there", () => {
@@ -34,7 +34,7 @@ test("a field is cut to its limit, folded onto one line, and a cut secret line s
   expect(logField("line one\nline two", 2000)).toBe("line one⏎line two");
   // Even at a limit below the marker, a secret line is one whole marker — never a clipped one — and N is what survived.
   const line = "맥 암호 hunter2 hunter2";
-  for (const max of [5, 12, 23, 40]) expect(logField(line, max)).toBe(HIDDEN(Math.min(max, [...line].length)));
+  for (const max of [5, 12, 23, 40]) expect(logField(line, max)).toBe(HIDDEN(Math.min(max, Array.from(line).length)));
 });
 
 test("every field of the line is masked, and where and chat are not bodies", () => {

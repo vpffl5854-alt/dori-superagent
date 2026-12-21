@@ -180,7 +180,7 @@ test("install-hooks takes the if form for ours only with the exit that follows i
     writeFileSync(join(hooks, "pre-push"), content);
     // The checkout's own copy, so the installer's default root is this fixture and not this repository.
     const r = Bun.spawnSync(["bash", join(src, "ops/hooks/install-hooks")], { cwd: src, env: gitEnv });
-    return [r.exitCode, readFileSync(join(hooks, "pre-push"), "utf8")];
+    return [r.exitCode ?? -1, readFileSync(join(hooks, "pre-push"), "utf8")];
   };
   const foreign = guardHook("sh", "  echo warning: off\nfi\nexit 0\n");
   const legacy = guardHook("bash", "  exit 0\nfi\n");

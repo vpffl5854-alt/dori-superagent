@@ -1,4 +1,5 @@
 // Runs inside the page (page.evaluate): the DOM analysis for src/sns-browser.ts analyzeDom. Plain JS, no imports.
+// oxlint-disable-next-line no-unused-expressions -- a page.evaluate body is one arrow-function expression
 ({ attr, pattern }) => {
   const re = new RegExp(pattern, "u");
   const readValue = (e) =>

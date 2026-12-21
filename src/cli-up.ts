@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { shq } from "./delivery.ts";
 import { prompt, promptVars, type Deps } from "./harness.ts";
 import { refText } from "./refs.ts";
+import { leadPrompt, leadAgent } from "./lead-profile.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
@@ -10,7 +11,7 @@ import { RuntimeChoiceError } from "./runtime/select.ts";
 function renderPrompt(d: Deps, name: string): string {
   const dir = join(d.store.root, "prompts");
   mkdirSync(dir, { recursive: true });
-  const src = prompt(name, promptVars(d));
+  const src = name === "lead.md" ? leadPrompt(d) : prompt(name, promptVars(d));
   const out = join(dir, name);
   writeFileSync(out, src);
   return out;
@@ -24,7 +25,8 @@ function renderPrompt(d: Deps, name: string): string {
 export async function up(d: Deps, cwd: string): Promise<void> {
   const rt = d.runtimes.default;
   const env = { DORI_HOME: d.store.root };
-  const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPrompt(d, name))}`;
+  const agent = (name: string) =>
+    `${name === "lead.md" ? leadAgent(d) : d.agentCmd} --append-system-prompt ${shq(renderPrompt(d, name))}`;
   // herdr ignores the group of a workspace-root session and reports the new workspace as the lead ref's group.
   const lead = await openSession(
     rt,

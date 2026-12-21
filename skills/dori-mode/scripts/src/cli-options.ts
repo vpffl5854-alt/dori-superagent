@@ -12,6 +12,7 @@ export const OPTIONS = {
   note: { type: "string" },
   write: { type: "boolean" },
   loop: { type: "string" },
+  "rest-to": { type: "string" },
   to: { type: "string" },
   text: { type: "string" },
   edit: { type: "string" },

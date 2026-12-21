@@ -8,6 +8,31 @@ import { World } from "./fake.ts";
 import { captureIo } from "./inbox-setup.ts";
 
 describe("dori up", () => {
+  test("pull mode keeps the full lead reference on disk and only extends the lead", async () => {
+    const saved = process.env["DORI_PULL_CONTEXT"];
+    try {
+      process.env["DORI_PULL_CONTEXT"] = "1";
+      const w = new World();
+      const d = w.deps();
+      await captureIo(async () => {
+        await up(d, "/w");
+        return 0;
+      });
+      const dir = join(d.store.root, "prompts");
+      const lead = readFileSync(join(dir, "lead.md"), "utf8");
+      const reference = join(dir, "lead-reference.md");
+      expect(lead).toContain(reference);
+      expect(lead).toContain("approval");
+      expect(readFileSync(reference, "utf8")).toContain("QA sensitive screens");
+      expect(lead).not.toContain("QA sensitive screens");
+      const calls = w.calls.filter((c) => c.argv.join(" ").includes("context-extension.ts"));
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.argv.join(" ")).toContain("lead.md");
+    } finally {
+      if (saved === undefined) delete process.env["DORI_PULL_CONTEXT"];
+      else process.env["DORI_PULL_CONTEXT"] = saved;
+    }
+  });
   test("herdr: the same 8 calls as before runtimes existed, and all four roles registered", async () => {
     const w = new World();
     const d = w.deps();

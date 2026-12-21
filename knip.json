@@ -1,7 +1,11 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
+    "scripts/oxlint/testing.ts",
+    "scripts/oxlint/imports.ts",
+    "scripts/lint-json.config.ts",
     "skills/dori-mode/scripts/src/cli.ts",
+    "skills/dori-mode/scripts/src/context-extension.ts",
     "test/**/*.test.ts",
     "skills/dori-mode/scripts/test/**/*.test.ts",
     "skills/dori-mode/scripts/test/record-fetch.ts",
@@ -16,9 +20,5 @@
     "skills/dori-mode/scripts/src/**/*.ts",
     "skills/dori-mode/scripts/test/**/*.ts"
   ],
-  "ignoreExportsUsedInFile": true,
-  "oxlint": {
-    "config": ["scripts/lint-ratchet.oxlintrc.json"]
-  },
-  "ignoreDependencies": ["oxlint"]
+  "ignoreExportsUsedInFile": true
 }

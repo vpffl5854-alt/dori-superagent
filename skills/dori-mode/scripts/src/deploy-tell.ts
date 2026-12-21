@@ -13,15 +13,7 @@ import { dorichatBot } from "./dorichat-bot.ts";
 import { run } from "./run.ts";
 
 export type DeployOutcome =
-  | "nothing"
-  | "busy"
-  | "unsafe"
-  | "blocked"
-  | "not-ff"
-  | "deployed"
-  | "rolled-back"
-  | "rollback-failed"
-  | "needs-check";
+  "nothing" | "busy" | "unsafe" | "blocked" | "not-ff" | "deployed" | "rolled-back" | "rollback-failed" | "needs-check";
 export type TellKind = DeployOutcome | "pkg" | "error";
 
 /** Scenarios the gate does not run yet; a change that needs one is not deployed without the owner's `--force`. */

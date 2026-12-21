@@ -33,7 +33,7 @@ function guard(line: string): number {
     stdout: "pipe",
     stderr: "pipe",
   });
-  return r.exitCode;
+  return r.exitCode ?? -1;
 }
 
 describe("--help on a review line", () => {

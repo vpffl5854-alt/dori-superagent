@@ -18,17 +18,7 @@ export type MacRunOptions = {
 export type MacRunner = (argv: readonly string[], opts?: MacRunOptions) => Promise<MacRan>;
 
 export type MacBrowserOp =
-  | "tabs"
-  | "open"
-  | "go"
-  | "snapshot"
-  | "text"
-  | "click"
-  | "type"
-  | "scroll"
-  | "back"
-  | "focus"
-  | "focusLogin";
+  "tabs" | "open" | "go" | "snapshot" | "text" | "click" | "type" | "scroll" | "back" | "focus" | "focusLogin";
 export type MacBrowserCmd = { readonly op: MacBrowserOp; readonly args?: Record<string, unknown> };
 export type MacBrowserResult = { readonly ok: boolean; readonly data?: unknown; readonly error?: string };
 

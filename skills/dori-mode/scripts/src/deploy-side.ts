@@ -8,8 +8,7 @@ import { rev, unsafe } from "./deploy-checks.ts";
 import type { Ran } from "./run.ts";
 
 export type SidePlan =
-  | { readonly why: string }
-  | { readonly from: string; readonly to: string; readonly files: readonly string[] };
+  { readonly why: string } | { readonly from: string; readonly to: string; readonly files: readonly string[] };
 
 export type DeploySide = {
   /** The owner's word for it ("맥손"). */

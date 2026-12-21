@@ -72,7 +72,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
         text: ok ? `맥손이 "${label}"을(를) 누를게요` : "그 창은 이미 닫혔어요",
       });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      return void console.log(`DORICHAT_CONSENT ${cp.id} ${cp.n} ok=${ok}`);
+      return console.log(`DORICHAT_CONSENT ${cp.id} ${cp.n} ok=${ok}`);
     }
     const fp = parseFixPress(cq.data);
     if (fp) {
@@ -111,7 +111,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       macson.api.markSolved(macson.host, mp.id);
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "다시 볼게요" });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      return void console.log(`DORICHAT_MAC solved ${mp.id}`);
+      return console.log(`DORICHAT_MAC solved ${mp.id}`);
     }
     if (macson && mp) {
       const ok = macson.api.decidePending(macson.host, mp.id, mp.action === "go");
@@ -122,7 +122,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
           : `${mp.id}: 버렸어요`;
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text });
       if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
-      return void console.log(`DORICHAT_MAC ${mp.action} ${mp.id} ok=${ok}`);
+      return console.log(`DORICHAT_MAC ${mp.action} ${mp.id} ok=${ok}`);
     }
     const p = parsePress(cq.data);
     if (!p) return void (await tg.call("answerCallbackQuery", { callback_query_id: cq.id }));
@@ -157,7 +157,7 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
   const sealed = macson?.api.parseSealed(m?.web_app_data?.data);
   if (macson && sealed) {
     macson.api.keepSealed(macson.host, sealed);
-    return void console.log(`DORICHAT_PASSWORD ${sealed.id}`);
+    return console.log(`DORICHAT_PASSWORD ${sealed.id}`);
   }
   if (!m?.text || m.from?.id !== cfg.ownerId) return;
   if (m.text.trim() === "/start") return;

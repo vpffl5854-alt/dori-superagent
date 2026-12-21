@@ -77,7 +77,7 @@ describe("cue credentials", () => {
       expect(String(err)).not.toContain("secret-value");
     } finally {
       globalThis.fetch = original;
-      server.stop(true);
+      void server.stop(true);
     }
   });
 });

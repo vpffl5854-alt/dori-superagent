@@ -19,8 +19,14 @@ const side = (o: { plan?: SidePlan; take?: string; back?: string; files?: string
     plan: async () => o.plan ?? { from: MOLD, to: MNEW, files },
     files: async () => files,
     head: async () => o.head ?? MNEW,
-    take: async (to) => (did.push(`take ${to.slice(0, 1)}`), o.take),
-    back: async (from) => (did.push(`back ${from.slice(0, 1)}`), o.back),
+    take: async (to) => {
+      did.push(`take ${to.slice(0, 1)}`);
+      return o.take;
+    },
+    back: async (from) => {
+      did.push(`back ${from.slice(0, 1)}`);
+      return o.back;
+    },
   };
   return { s, did };
 };
@@ -121,7 +127,10 @@ const fakeGit = (
     if (args[0] === "merge-base") return o.ahead ? { code: 1, out: "", err: "" } : ok();
     return ok();
   };
-  const install = async () => (ran.push(["install"]), o.install);
+  const install = async () => {
+    ran.push(["install"]);
+    return o.install;
+  };
   return { ran, side: gitSide({ name: "맥손", git, remote: "origin", branch: "main", prefix: "macson/", install }) };
 };
 

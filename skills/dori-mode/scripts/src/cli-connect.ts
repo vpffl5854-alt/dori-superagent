@@ -43,7 +43,7 @@ const surfaceNow = async (session: RpcSession, id: string) =>
 
 const awaitTools = async (session: RpcSession, id: string, timeoutMs: number) => {
   let surface = await surfaceNow(session, id);
-  for (const deadline = Date.now() + timeoutMs; (surface?.toolCount ?? 0) === 0 && Date.now() < deadline; ) {
+  for (const deadline = Date.now() + timeoutMs; (surface?.toolCount ?? 0) === 0 && Date.now() < deadline;) {
     await Bun.sleep(POLL_MS);
     surface = await surfaceNow(session, id);
   }

@@ -64,6 +64,7 @@ function fakeRequire(id) {
 }
 
 export function runRuntimeFn(file, cwd) {
+  // oxlint-disable-next-line no-implied-eval -- the patched omo bundle carries one function source string, run here once
   const fn = new Function("require", `return (${RUNTIME_FN})`)(fakeRequire);
   return fn(file, cwd);
 }
