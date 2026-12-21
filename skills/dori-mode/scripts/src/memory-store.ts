@@ -141,11 +141,6 @@ export class Memory {
       .immediate();
   }
 
-  /** The chat refused the message, so nothing went out: the claim is undone and the draft can be sent again. */
-  release(id: string) {
-    this.db.run("UPDATE attempts SET state='staged' WHERE scope=? AND id=? AND state='sending'", [this.scope, id]);
-  }
-
   acknowledge(id: string, receipt: string) {
     if (!receipt || receipt === "undefined" || receipt === "null") throw new WorklogError("missing delivery receipt");
     const result = this.db.run(

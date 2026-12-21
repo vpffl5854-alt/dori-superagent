@@ -52,24 +52,18 @@ export async function deliver(cli: Cli, post: () => Promise<string | number>) {
     console.log(`SENT ${await post()}`);
     return;
   }
+  // The draft is claimed before anything is sent: a claimed draft can never be sent again, so a post that may have
+  // gone through and left no receipt to record ends as an uncertain delivery, never as a second copy in the chat.
   const id = cli.need("draft");
   const store = open(cli, cli.key ?? "");
   try {
     store.claim(id, cli.need("text"));
-    // A chat that refused the message hands the claim back instead of staying `sending`, so the draft can be sent
-    // again; its own error says what went wrong. A post that went through with no receipt to record (Discord,
-    // Telegram) reports a failed send and keeps `sending`, so it is never posted twice and only the note publish
-    // is left to recover by hand.
     let receipt: string | number;
     try {
       receipt = await post();
-    } catch (error) {
-      store.release(id);
-      throw error;
-    }
-    const valid = cli.key === "slack" ? /^\d+\.\d+$/ : /^[1-9]\d*$/;
-    if (!valid.test(String(receipt))) {
-      console.error("MEMORY", id, "sent without a receipt; delivery uncertain");
+      const valid = cli.key === "slack" ? /^\d+\.\d+$/ : /^[1-9]\d*$/;
+      if (!valid.test(String(receipt))) throw new WorklogError("invalid receipt");
+    } catch {
       throw new WorklogError("delivery uncertain; check the destination before taking further action");
     }
     console.log(`SENT ${receipt}`);
