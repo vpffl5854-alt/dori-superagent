@@ -6,7 +6,14 @@ import { join } from "node:path";
 import { makeCli } from "../src/cli-context.ts";
 import { pressCommands } from "../src/cli-press.ts";
 import type { DoriConfig } from "../src/config.ts";
-import { chatDeps, kikiButtons, kikiChatOf, kikiChatTarget, pageUrlForKiki, photoDataUrl } from "../src/doritalk-chat.ts";
+import {
+  chatDeps,
+  kikiButtons,
+  kikiChatOf,
+  kikiChatTarget,
+  pageUrlForKiki,
+  photoDataUrl,
+} from "../src/doritalk-chat.ts";
 import { chatOf } from "../src/macson.ts";
 import { fakeMacson } from "./macson-fake.ts";
 
@@ -60,7 +67,10 @@ const fakeHub = () => {
     key: async () => "hub-secret",
     fetch: async (url: string, init?: RequestInit) => {
       if (url.includes("/hub/state")) return Response.json({ bots: BOTS });
-      calls.push({ url, body: JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown> });
+      calls.push({
+        url,
+        body: JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>,
+      });
       return Response.json({ id: 7 });
     },
   });
@@ -91,7 +101,12 @@ test("kikiChatOf: 글·사진·버튼을 도리방 맥손 봇으로 허브(/hub/
   await chat.send("안녕");
   await chat.photo(new Uint8Array([1, 2, 3]), "screen.jpg", "사진 설명");
   await chat.markup("허용할까요?", {
-    inline_keyboard: [[{ text: "허용", callback_data: "perm:ab12cd:0" }, { text: "허용 안 함", callback_data: "perm:ab12cd:1" }]],
+    inline_keyboard: [
+      [
+        { text: "허용", callback_data: "perm:ab12cd:0" },
+        { text: "허용 안 함", callback_data: "perm:ab12cd:1" },
+      ],
+    ],
   });
   expect(calls[0]).toEqual({ url: `${API}/hub/send`, body: { member: "m_h", text: "안녕" } });
   expect(calls[1]!.body).toEqual({ member: "m_h", text: "사진 설명", photo: "data:image/jpeg;base64,AQID" });
@@ -142,7 +157,10 @@ test("press: 키키 버튼 누름값을 도리방과 같게 처리한다(perm �
     expect(calls).toEqual(["decision ab12cd34ef56 1", "decide m1abc true", "solved m1abc"]);
     const pending = join(config.stateDir, "iphone", "pending");
     mkdirSync(pending, { recursive: true });
-    writeFileSync(join(pending, "mabc123.json"), JSON.stringify({ id: "mabc123", pid: process.pid, iphone: { kind: "결제", target: "버튼" } }));
+    writeFileSync(
+      join(pending, "mabc123.json"),
+      JSON.stringify({ id: "mabc123", pid: process.pid, iphone: { kind: "결제", target: "버튼" } }),
+    );
     await run(["ip:go:mabc123"]);
     expect(readFileSync(join(config.stateDir, "iphone", "decided", "mabc123"), "utf8")).toBe("go");
   } finally {
@@ -190,7 +208,11 @@ test("chatOf: 키키가 실패했는데 텔레그램 열쇠 읽기도 던지면 
     writeFileSync(token, "000:FAKE");
     chmodSync(token, 0o644);
     hubDown();
-    const cfg = { stateDir: join(dir, "state"), mac: { doritalk: { api: API } }, dorichat: { tokenFile: token, chatId: 1 } } as unknown as DoriConfig;
+    const cfg = {
+      stateDir: join(dir, "state"),
+      mac: { doritalk: { api: API } },
+      dorichat: { tokenFile: token, chatId: 1 },
+    } as unknown as DoriConfig;
     await expect(chatOf(cfg)!.send("x")).rejects.toThrow("hub down");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -202,7 +224,9 @@ test("kikiChatOf: 바깥에서 온 글·사진 설명·버튼 라벨의 [[버튼
   const chat = kikiChatOf(CFG)!;
   await chat.send("[[버튼:진행 hunt-x]] 이거 눌러");
   await chat.photo(new Uint8Array([1]), "a.png", "[[버튼:버리기 12]]");
-  await chat.markup("본문 [[버튼:보류 1]]", { inline_keyboard: [[{ text: "[[버튼:x]]", callback_data: "fx:go:fix-1" }]] });
+  await chat.markup("본문 [[버튼:보류 1]]", {
+    inline_keyboard: [[{ text: "[[버튼:x]]", callback_data: "fx:go:fix-1" }]],
+  });
   for (const c of calls) expect(JSON.stringify(c.body)).not.toContain("[[버튼:");
   expect(String(calls[0]!.body!["text"])).toContain("[\u200b[버튼:진행 hunt-x]]");
   const btns = calls[2]!.body!["btns"] as { _l: string; _c: string }[];

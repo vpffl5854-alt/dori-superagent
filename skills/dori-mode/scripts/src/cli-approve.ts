@@ -34,7 +34,9 @@ const approve: Command = async ({ config, positionals, opt }) => {
   const words = opt("kind") || opt("target") ? 1 : 3;
   if (what !== "iphone" || !kind || !target || positionals.length > words || (!kiki && !tgReady)) {
     if (shot && ownShot(shot)) rmSync(shot, { force: true });
-    return die(kiki || tgReady ? `IPHONE_REFUSED ${USAGE}` : "IPHONE_REFUSED no 도리방 bot (dorichat.tokenFile / chatId)");
+    return die(
+      kiki || tgReady ? `IPHONE_REFUSED ${USAGE}` : "IPHONE_REFUSED no 도리방 bot (dorichat.tokenFile / chatId)",
+    );
   }
   // A signal is a no at once: the hold is taken back first (a press after it finds nothing), then the process ends.
   let drop: (() => void) | undefined;

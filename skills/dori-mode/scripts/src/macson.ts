@@ -64,24 +64,40 @@ export const chatOf = (config: DoriConfig): MacChat | undefined => {
     }
   };
   return {
-    send: (text) => call(() => kiki.send(text), (c) => c.send(text)),
-    markup: (text, reply_markup) => call(() => kiki.markup(text, reply_markup), (c) => c.markup(text, reply_markup)),
-    photo: (bytes, filename, caption) => call(() => kiki.photo(bytes, filename, caption), (c) => c.photo(bytes, filename, caption)),
+    send: (text) =>
+      call(
+        () => kiki.send(text),
+        (c) => c.send(text),
+      ),
+    markup: (text, reply_markup) =>
+      call(
+        () => kiki.markup(text, reply_markup),
+        (c) => c.markup(text, reply_markup),
+      ),
+    photo: (bytes, filename, caption) =>
+      call(
+        () => kiki.photo(bytes, filename, caption),
+        (c) => c.photo(bytes, filename, caption),
+      ),
   };
 };
 
 /** 슈퍼도리's MacHost: its config, 도리방 bot, `run`, browser bridge, SMS door, OmO providers and vault. */
-export const superagentHost = (config: DoriConfig): MacHost => ({
-  stateDir: config.stateDir,
-  mac: (config as { mac?: MacConfig }).mac ?? {},
-  chat: () => chatOf(config),
-  run,
-  browser: (cmd) => sendCmd(config, cmd),
-  sms: { fetch: () => smsFetchOf(), wait: waitSms },
-  ask: (provider, model, prompt, timeoutMs) => askOmoProvider(provider, model, prompt, timeoutMs),
-  withImage: (text, bytes) => withImage(text, bytes),
-  secrets: { read: (dir, name) => readSecretValue(dir, name), writeOnce: writeSecretOnce },
-});
+export const superagentHost = (config: DoriConfig): MacHost => {
+  // 말 걸기 창구는 처음 부를 때 한 번만 만든다: 맥손이 host.chat() 를 메시지마다 불러도 키키→텔레그램 고정(sticky)과 봇 캐시가 이어진다.
+  let chat: MacChat | undefined | null = null;
+  return {
+    stateDir: config.stateDir,
+    mac: (config as { mac?: MacConfig }).mac ?? {},
+    chat: () => (chat === null ? (chat = chatOf(config)) : chat),
+    run,
+    browser: (cmd) => sendCmd(config, cmd),
+    sms: { fetch: () => smsFetchOf(), wait: waitSms },
+    ask: (provider, model, prompt, timeoutMs) => askOmoProvider(provider, model, prompt, timeoutMs),
+    withImage: (text, bytes) => withImage(text, bytes),
+    secrets: { read: (dir, name) => readSecretValue(dir, name), writeOnce: writeSecretOnce },
+  };
+};
 
 /** Where 맥손's checkout is: `DORI_MACSON_DIR`, then config `macson.dir`, then `~/macson`. */
 export const macsonDir = (config: DoriConfig, env: NodeJS.ProcessEnv = process.env): string => {

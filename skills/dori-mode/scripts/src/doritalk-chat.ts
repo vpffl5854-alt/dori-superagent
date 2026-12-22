@@ -17,7 +17,9 @@ const REAL_HUB = "doritalk.lsh5854.workers.dev";
 export const kikiChatTarget = (c: KikiChatConfig | undefined): { api: string; room?: string; bot: string } => {
   const api = c?.api ?? process.env["DORITALK_API"] ?? SMS_API;
   if (process.env["NODE_ENV"] === "test" && api.includes(REAL_HUB))
-    throw new Error("시험에서는 실제 도리톡(운영 hub)으로 못 보내요 — 가짜 mac.doritalk.api 를 두거나 mac.chat='telegram' 을 쓰세요");
+    throw new Error(
+      "시험에서는 실제 도리톡(운영 hub)으로 못 보내요 — 가짜 mac.doritalk.api 를 두거나 mac.chat='telegram' 을 쓰세요",
+    );
   return { api, bot: c?.bot ?? "맥손", ...(c?.room ? { room: c.room } : {}) };
 };
 
@@ -43,7 +45,9 @@ export const inert = (s: string): string => s.replace(/\[\[/g, "[\u200b[");
 
 type MarkupBtn = { text?: unknown; callback_data?: unknown; url?: unknown; web_app?: { url?: unknown } };
 /** Telegram's reply_markup (inline_keyboard · keyboard) → 도리톡's two button shapes: 링크([{_l,_u}]) and 누름([{_l,_c}]). */
-export const kikiButtons = (reply_markup: unknown): { links: { _l: string; _u: string }[]; btns: { _l: string; _c: string }[] } => {
+export const kikiButtons = (
+  reply_markup: unknown,
+): { links: { _l: string; _u: string }[]; btns: { _l: string; _c: string }[] } => {
   const out: { links: { _l: string; _u: string }[]; btns: { _l: string; _c: string }[] } = { links: [], btns: [] };
   const rm = (typeof reply_markup === "object" && reply_markup !== null ? reply_markup : {}) as {
     inline_keyboard?: MarkupBtn[][];
@@ -79,7 +83,9 @@ const botOf = async (api: string, target: { bot: string; room?: string }, deps: 
   });
   if (!s.ok) throw new Error(`도리톡 상태를 못 읽었어요 (${s.status})`);
   const named = (((await s.json()) as { bots?: Bot[] }).bots ?? []).filter((b) => b.name === target.bot);
-  const b = target.room ? named.find((b) => b.room_id === target.room) : (named.find((b) => b.room_id === DORI_ROOM) ?? named[0]);
+  const b = target.room
+    ? named.find((b) => b.room_id === target.room)
+    : (named.find((b) => b.room_id === DORI_ROOM) ?? named[0]);
   if (!b) throw new Error(`도리톡에 ${target.bot} 봇이 있는 방이 없어요`);
   return b;
 };
