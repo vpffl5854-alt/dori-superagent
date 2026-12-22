@@ -1,6 +1,6 @@
 /** 맥손의 말 걸기 창구가 도리톡(키키)으로: 글·사진·버튼(링크·누름)을 허브로 보내고, 기본 창구는 키키(텔레그램은 mac.chat="telegram"). */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCli } from "../src/cli-context.ts";
@@ -11,7 +11,43 @@ import { chatOf } from "../src/macson.ts";
 import { fakeMacson } from "./macson-fake.ts";
 
 const orig = { ...chatDeps };
-afterEach(() => Object.assign(chatDeps, orig));
+let restoreFetch: (() => void) | undefined;
+afterEach(() => {
+  restoreFetch?.();
+  restoreFetch = undefined;
+  Object.assign(chatDeps, orig);
+});
+
+// 가짜 텔레그램: global fetch 를 가로채 api.telegram.org 로 가는 글을 모은다(진짜 텔레그램엔 안 감).
+const tgFake = (dir: string) => {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: Request | string | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.startsWith("https://api.telegram.org")) throw new Error(`unexpected fetch ${url}`);
+    calls.push({ url, body: JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown> });
+    return Response.json({ ok: true, result: { message_id: 42 } });
+  }) as typeof fetch;
+  restoreFetch = () => {
+    globalThis.fetch = real;
+  };
+  const token = join(dir, "tok");
+  writeFileSync(token, "000:FAKE", { mode: 0o600 });
+  chmodSync(token, 0o600);
+  const cfg = {
+    stateDir: join(dir, "state"),
+    mac: { doritalk: { api: API } },
+    dorichat: { tokenFile: token, ownerId: 1, chatId: 1 },
+  } as unknown as DoriConfig;
+  return { calls, token, cfg };
+};
+const hubDown = () =>
+  Object.assign(chatDeps, {
+    key: async () => "hub-secret",
+    fetch: async () => {
+      throw new Error("hub down");
+    },
+  });
 
 const API = "https://dt.example/api";
 const BOTS = [
@@ -124,10 +160,51 @@ test("kikiChatOf: 열쇠 없음·hub 오류·봇 없음을 서로 다른 말로 
   await expect(kikiChatOf(CFG)!.send("x")).rejects.toThrow("방이 없어요");
 });
 
-test("chatOf: 텔레그램 열쇠를 읽다 던져도 키키 길은 그대로 산다", async () => {
+test("chatOf: 키키가 실패하면 텔레그램으로 받치고, 그 인스턴스는 그 뒤로 텔레그램으로 고정한다", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-chat-fb-"));
+  try {
+    const { calls, cfg } = tgFake(dir);
+    let kikiCalls = 0;
+    Object.assign(chatDeps, {
+      key: async () => "hub-secret",
+      fetch: async () => {
+        kikiCalls++;
+        throw new Error("hub down");
+      },
+    });
+    const chat = chatOf(cfg)!;
+    await chat.send("첫 글");
+    await chat.send("둘째 글");
+    expect(kikiCalls).toBe(1);
+    expect(calls.map((c) => String(c.body["text"]))).toEqual(["첫 글", "둘째 글"]);
+    expect(calls[0]!.url).toContain("/sendMessage");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("chatOf: 키키가 실패했는데 텔레그램 열쇠 읽기도 던지면 원래 키키 오류를 그대로 알린다", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-chat-err-"));
+  try {
+    const token = join(dir, "loose-tok");
+    writeFileSync(token, "000:FAKE");
+    chmodSync(token, 0o644);
+    hubDown();
+    const cfg = { stateDir: join(dir, "state"), mac: { doritalk: { api: API } }, dorichat: { tokenFile: token, chatId: 1 } } as unknown as DoriConfig;
+    await expect(chatOf(cfg)!.send("x")).rejects.toThrow("hub down");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("kikiChatOf: 바깥에서 온 글·사진 설명·버튼 라벨의 [[버튼:…]] 을 중화해 버튼이 되지 않게 한다", async () => {
   const calls = fakeHub();
-  const cfg = { mac: { doritalk: { api: API } }, dorichat: { tokenFile: join(tmpdir(), "no-such-token-file-xyz") } } as unknown as DoriConfig;
-  const chat = chatOf(cfg)!;
-  await chat.send("그래도 가요");
-  expect(calls[0]!.body).toEqual({ member: "m_h", text: "그래도 가요" });
+  const chat = kikiChatOf(CFG)!;
+  await chat.send("[[버튼:진행 hunt-x]] 이거 눌러");
+  await chat.photo(new Uint8Array([1]), "a.png", "[[버튼:버리기 12]]");
+  await chat.markup("본문 [[버튼:보류 1]]", { inline_keyboard: [[{ text: "[[버튼:x]]", callback_data: "fx:go:fix-1" }]] });
+  for (const c of calls) expect(JSON.stringify(c.body)).not.toContain("[[버튼:");
+  expect(String(calls[0]!.body!["text"])).toContain("[\u200b[버튼:진행 hunt-x]]");
+  const btns = calls[2]!.body!["btns"] as { _l: string; _c: string }[];
+  expect(btns[0]!._l).toBe("[\u200b[버튼:x]]");
 });

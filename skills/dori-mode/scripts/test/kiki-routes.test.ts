@@ -1,6 +1,6 @@
 /** 키키 길 시험: fixer 버튼 보내기(sendFixes)·아이폰 승인 요청(approve iphone)·fixer 버튼 누름(press fx:) — 가짜 hub 로만(운영 DB 금지). */
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCli } from "../src/cli-context.ts";
@@ -10,30 +10,62 @@ import type { DoriConfig } from "../src/config.ts";
 import { chatDeps } from "../src/doritalk-chat.ts";
 
 const orig = { ...chatDeps };
-afterEach(() => Object.assign(chatDeps, orig));
+let restoreFetch: (() => void) | undefined;
+afterEach(() => {
+  restoreFetch?.();
+  restoreFetch = undefined;
+  Object.assign(chatDeps, orig);
+});
 const API = "https://dt.example/api";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+const TG_PRELOAD = join(import.meta.dir, "fixtures", "iphone", "fake-telegram.ts");
+
+// 가짜 텔레그램: global fetch 를 가로채 api.telegram.org 로 가는 글을 모은다(진짜 텔레그램엔 안 감).
+const tgFake = (dir: string) => {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: Request | string | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.startsWith("https://api.telegram.org")) throw new Error(`unexpected fetch ${url}`);
+    calls.push({ url, body: JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown> });
+    return Response.json({ ok: true, result: { message_id: 42 } });
+  }) as typeof fetch;
+  restoreFetch = () => {
+    globalThis.fetch = real;
+  };
+  const token = join(dir, "tok");
+  writeFileSync(token, "000:FAKE", { mode: 0o600 });
+  chmodSync(token, 0o600);
+  return { calls, token };
+};
 
 test("sendFixes: fixer 결과를 키키 버튼(fx:go/drop)으로 보내고, hub 가 거절하면 텔레그램이 없으면 0", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dori-fix-kiki-"));
   try {
     const stateDir = join(dir, "state");
     mkdirSync(join(stateDir, "fixer"), { recursive: true });
-    writeFileSync(
-      join(stateDir, "fixer", "fix-1.json"),
-      JSON.stringify({ kind: "self", summary: "고침", pr: "https://github.com/o/r/pull/7" }),
-    );
+    for (const k of ["fix-1", "fix-2"])
+      writeFileSync(
+        join(stateDir, "fixer", `${k}.json`),
+        JSON.stringify({ kind: "self", summary: "고침", pr: "https://github.com/o/r/pull/7" }),
+      );
     const config = { stateDir, mac: { doritalk: { api: API } } } as unknown as DoriConfig;
     const calls: { url: string; body: Record<string, unknown> }[] = [];
+    let stateCalls = 0;
     Object.assign(chatDeps, {
       key: async () => "hub-secret",
       fetch: async (url: string, init?: RequestInit) => {
-        if (url.includes("/hub/state")) return Response.json({ bots: [{ id: "b_m", room_id: "r_dori", name: "맥손" }] });
+        if (url.includes("/hub/state")) {
+          stateCalls++;
+          return Response.json({ bots: [{ id: "b_m", room_id: "r_dori", name: "맥손" }] });
+        }
         calls.push({ url, body: JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown> });
         return Response.json({ id: 7 });
       },
     });
-    expect(await sendFixes(config)).toBe(1);
+    expect(await sendFixes(config)).toBe(2);
+    expect(stateCalls).toBe(1);
+    expect(calls).toHaveLength(2);
     expect(calls[0]!.url).toBe(`${API}/hub/send`);
     expect(calls[0]!.body).toMatchObject({
       member: "b_m",
@@ -103,6 +135,79 @@ test("approve iphone: 키키로 [진행]/[버리기](ip:go/drop) 승인 요청�
     expect(await p.exited).toBe(1);
   } finally {
     void server.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sendFixes: 키키가 실패하면 텔레그램으로 받치고, 열쇠는 한 번만 읽는다", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-fix-tg-"));
+  try {
+    const stateDir = join(dir, "state");
+    mkdirSync(join(stateDir, "fixer"), { recursive: true });
+    for (const k of ["fix-1", "fix-2"])
+      writeFileSync(join(stateDir, "fixer", `${k}.json`), JSON.stringify({ kind: "self", summary: "고침", pr: "https://github.com/o/r/pull/7" }));
+    const { calls, token } = tgFake(dir);
+    let kikiFetches = 0;
+    Object.assign(chatDeps, {
+      key: async () => "hub-secret",
+      fetch: async () => {
+        kikiFetches++;
+        throw new Error("hub down");
+      },
+    });
+    const config = {
+      stateDir,
+      mac: { doritalk: { api: API } },
+      dorichat: { tokenFile: token, ownerId: 1, chatId: 1 },
+    } as unknown as DoriConfig;
+    expect(await sendFixes(config)).toBe(2);
+    expect(kikiFetches).toBe(1);
+    expect(calls.map((c) => String(c.body["text"]))).toEqual(["[어젯밤 고친 것] fix-1: 고침 https://github.com/o/r/pull/7", "[어젯밤 고친 것] fix-2: 고침 https://github.com/o/r/pull/7"]);
+    expect(calls[0]!.url).toContain("/sendMessage");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("approve iphone: 키키가 실패하면 텔레그램으로 받친다(가짜 hub 500 + 가짜 텔레그램)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-iphone-fb-"));
+  const bad = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () => new Response("down", { status: 500 }),
+  });
+  try {
+    const token = join(dir, "tok");
+    writeFileSync(token, "000:FAKE", { mode: 0o600 });
+    chmodSync(token, 0o600);
+    const config = join(dir, "config.json");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        stateDir: join(dir, "state"),
+        mac: { doritalk: { api: `http://127.0.0.1:${bad.port}/api` } },
+        dorichat: { tokenFile: token, ownerId: 1, chatId: 1 },
+      }),
+    );
+    const log = join(dir, "tg.log");
+    const p = Bun.spawn(["bun", "--preload", TG_PRELOAD, CLI, "approve", "iphone", "결제", "결제 버튼"], {
+      env: { ...process.env, DORI_CONFIG: config, DORITALK_HUB_KEY: "test-hub", FAKE_TG_LOG: log },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    let out = "";
+    for (let i = 0; i < 120; i++) {
+      out = existsSync(log) ? readFileSync(log, "utf8") : "";
+      if (out.includes("ip:go")) break;
+      await Bun.sleep(100);
+    }
+    expect(out).toContain("sendMessage");
+    expect(out).toContain("ip:go");
+    expect(out).toContain("ip:drop");
+    p.kill("SIGTERM");
+    expect(await p.exited).toBe(1);
+  } finally {
+    void bad.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -35,6 +35,9 @@ export const pageUrlForKiki = (url: string): string => {
   }
 };
 
+/** 도리톡은 봇 글의 `[[버튼:라벨]]` 을 누르는 버튼으로 그린다: 바깥에서 온 글(아이폰 kind/target·fixer 요약·맥손 결과)이 버튼이 되지 않게 `[[` 를 중화한다(briefing-doritalk.ts inert 와 같은 규칙). */
+export const inert = (s: string): string => s.replace(/\[\[/g, "[\u200b[");
+
 type MarkupBtn = { text?: unknown; callback_data?: unknown; url?: unknown; web_app?: { url?: unknown } };
 /** Telegram's reply_markup (inline_keyboard · keyboard) → 도리톡's two button shapes: 링크([{_l,_u}]) and 누름([{_l,_c}]). */
 export const kikiButtons = (reply_markup: unknown): { links: { _l: string; _u: string }[]; btns: { _l: string; _c: string }[] } => {
@@ -46,7 +49,7 @@ export const kikiButtons = (reply_markup: unknown): { links: { _l: string; _u: s
   for (const row of [...(rm.inline_keyboard ?? []), ...(rm.keyboard ?? [])])
     for (const b of row ?? []) {
       if (!b || typeof b !== "object") continue;
-      const l = typeof b.text === "string" ? b.text.trim().slice(0, 30) : "";
+      const l = typeof b.text === "string" ? inert(b.text.trim()).slice(0, 30) : "";
       if (!l) continue;
       const c = typeof b.callback_data === "string" ? b.callback_data.trim().slice(0, 80) : "";
       const u = typeof b.url === "string" ? b.url : typeof b.web_app?.url === "string" ? b.web_app.url : "";
@@ -94,9 +97,15 @@ export const kikiChatOf = (config: DoriConfig, c?: KikiChatConfig, deps: ChatDep
     if (!r.ok) throw new Error(`도리톡에 못 보냈어요 (${r.status})`);
     return r.json().catch(() => ({}));
   };
+  let botP: Promise<Bot> | undefined;
+  const botOnce = () =>
+    (botP ??= botOf(t.api, t, deps).catch((e) => {
+      botP = undefined;
+      throw e;
+    }));
   const send = async (text: string, extra: Record<string, unknown> = {}) => {
-    const b = await botOf(t.api, t, deps);
-    return post({ member: b.id, text, ...extra });
+    const b = await botOnce();
+    return post({ member: b.id, text: inert(text), ...extra });
   };
   return {
     send: (text) => send(text),

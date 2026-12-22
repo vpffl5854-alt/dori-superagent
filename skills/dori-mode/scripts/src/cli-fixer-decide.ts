@@ -90,26 +90,37 @@ export const sendFixes = async (config: DoriConfig): Promise<number> => {
   // 키키가 기본 창구다(설정 mac.chat). 버튼 누름은 dori-skill press fx:go|drop:<key> 로 돌아온다.
   const mode = (config as { mac?: { chat?: string } }).mac?.chat ?? "kiki";
   const kiki = mode === "telegram" ? undefined : kikiChatOf(config);
-  // 텔레그램은 키키가 없거나 거절했을 때만: dorichatBot 이 던져도 키키 길은 막지 않는다.
+  let useKiki = Boolean(kiki);
+  // 텔레그램 열쇠는 한 번만 읽는다: dorichatBot 이 던져도 키키 길은 막지 않는다.
+  let tgRead = false;
+  let tgCache: { bot: NonNullable<ReturnType<typeof dorichatBot>>; chatId: number } | undefined;
   const tgOf = () => {
-    try {
-      const bot = dorichatBot(config);
-      return bot?.cfg.chatId ? { bot, chatId: bot.cfg.chatId } : undefined;
-    } catch (e) {
-      console.log(`FIXES_TG_ERROR ${String(e).slice(0, 160)}`);
-      return undefined;
+    if (!tgRead) {
+      tgRead = true;
+      try {
+        const bot = dorichatBot(config);
+        tgCache = bot?.cfg.chatId ? { bot, chatId: bot.cfg.chatId } : undefined;
+      } catch (e) {
+        console.log(`FIXES_TG_ERROR ${String(e).slice(0, 160)}`);
+      }
     }
+    return tgCache;
   };
-  const line = (p: { key: string; result: (typeof pending)[number]["result"] }) => `[어젯밤 고친 것] ${fixLine(p.key, p.result)}`;
-  const tgSend = async (p: { key: string; result: (typeof pending)[number]["result"] }) => {
+  type Fix = (typeof pending)[number];
+  const line = (p: Fix) => `[어젯밤 고친 것] ${fixLine(p.key, p.result)}`;
+  const tgSend = async (p: Fix) => {
     const t = tgOf();
     if (!t) return false;
-    await t.bot.tg.call("sendMessage", { chat_id: t.chatId, text: line(p), reply_markup: { inline_keyboard: [fixButtons(p.key, p.result)] } });
+    await t.bot.tg.call("sendMessage", {
+      chat_id: t.chatId,
+      text: line(p),
+      reply_markup: { inline_keyboard: [fixButtons(p.key, p.result)] },
+    });
     return true;
   };
   let sent = 0;
   for (const p of pending) {
-    if (kiki) {
+    if (useKiki && kiki) {
       try {
         await kiki.markup(line(p), {
           inline_keyboard: [fixButtons(p.key, p.result).map((b) => ({ text: b.text, callback_data: b.callback_data }))],
@@ -117,6 +128,7 @@ export const sendFixes = async (config: DoriConfig): Promise<number> => {
         sent++;
         continue;
       } catch (e) {
+        useKiki = false;
         console.log(`FIXES_KIKI_ERROR ${String(e).slice(0, 160)}`);
       }
     }

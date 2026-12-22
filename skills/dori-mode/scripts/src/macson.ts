@@ -45,17 +45,28 @@ export const chatOf = (config: DoriConfig): MacChat | undefined => {
   if (!kiki) return tgChatOf(config);
   let tg: MacChat | undefined | null = null;
   const tgOf = () => (tg === null ? (tg = tgChatOf(config)) : tg);
-  const fallback = <T>(p: Promise<T>, k: (t: MacChat) => Promise<T>): Promise<T> =>
-    p.catch((e) => {
-      const t = tgOf();
-      if (!t) throw e;
+  // 키키가 한 번 실패하면 이 인스턴스는 그 뒤로 텔레그램으로 고정한다(한 프롬프트가 두 곳으로 쪼개지거나 매번 timeout 을 다시 내지 않게).
+  let fellBack = false;
+  const call = async <T>(k: () => Promise<T>, t: (c: MacChat) => Promise<T>): Promise<T> => {
+    if (fellBack) {
+      const c = tgOf();
+      if (!c) throw new Error("키키에 못 보내고 텔레그램도 없어요");
+      return t(c);
+    }
+    try {
+      return await k();
+    } catch (e) {
+      const c = tgOf();
+      if (!c) throw e;
+      fellBack = true;
       console.log(`MACSON_CHAT_FALLBACK ${String(e).slice(0, 160)}`);
-      return k(t);
-    });
+      return t(c);
+    }
+  };
   return {
-    send: (text) => fallback(kiki.send(text), (t) => t.send(text)),
-    markup: (text, reply_markup) => fallback(kiki.markup(text, reply_markup), (t) => t.markup(text, reply_markup)),
-    photo: (bytes, filename, caption) => fallback(kiki.photo(bytes, filename, caption), (t) => t.photo(bytes, filename, caption)),
+    send: (text) => call(() => kiki.send(text), (c) => c.send(text)),
+    markup: (text, reply_markup) => call(() => kiki.markup(text, reply_markup), (c) => c.markup(text, reply_markup)),
+    photo: (bytes, filename, caption) => call(() => kiki.photo(bytes, filename, caption), (c) => c.photo(bytes, filename, caption)),
   };
 };
 
