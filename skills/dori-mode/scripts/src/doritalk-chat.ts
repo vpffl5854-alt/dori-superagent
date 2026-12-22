@@ -12,11 +12,14 @@ const DORI_ROOM = "r_dori";
 const TIMEOUT_MS = 10_000;
 
 export type KikiChatConfig = { readonly api?: string; readonly room?: string; readonly bot?: string };
-export const kikiChatTarget = (c: KikiChatConfig | undefined): { api: string; room?: string; bot: string } => ({
-  api: c?.api ?? process.env["DORITALK_API"] ?? SMS_API,
-  bot: c?.bot ?? "맥손",
-  ...(c?.room ? { room: c.room } : {}),
-});
+/** 운영 도리톡 hub(실제 주소). 시험에서는 여기로 못 보내게 막는다(2026-12-22: 시험이 운영 도리방에 승인 카드를 올린 사고). */
+const REAL_HUB = "doritalk.lsh5854.workers.dev";
+export const kikiChatTarget = (c: KikiChatConfig | undefined): { api: string; room?: string; bot: string } => {
+  const api = c?.api ?? process.env["DORITALK_API"] ?? SMS_API;
+  if (process.env["NODE_ENV"] === "test" && api.includes(REAL_HUB))
+    throw new Error("시험에서는 실제 도리톡(운영 hub)으로 못 보내요 — 가짜 mac.doritalk.api 를 두거나 mac.chat='telegram' 을 쓰세요");
+  return { api, bot: c?.bot ?? "맥손", ...(c?.room ? { room: c.room } : {}) };
+};
 
 export type ChatDeps = {
   readonly key: () => Promise<string | undefined>;

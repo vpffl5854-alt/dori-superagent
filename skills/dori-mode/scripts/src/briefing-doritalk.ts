@@ -76,7 +76,14 @@ export type DoritalkDeps = {
   readonly key: () => Promise<string | undefined>;
   readonly fetch: (url: string, init?: RequestInit) => Promise<Response>;
 };
-export const doritalkDeps: DoritalkDeps = { key: () => hubKey(keychainRun), fetch: (u, i) => fetch(u, i) };
+export const doritalkDeps: DoritalkDeps = {
+  key: () => hubKey(keychainRun),
+  fetch: (u, i) => {
+    if (process.env["NODE_ENV"] === "test" && u.includes("doritalk.lsh5854.workers.dev"))
+      throw new Error("시험에서는 실제 도리톡(운영 hub)으로 못 보내요");
+    return fetch(u, i);
+  },
+};
 
 /** Posts the card. Returns "off", "sent", or why it was not posted (never the door's own words); it never throws. */
 export const postDoritalk = async (

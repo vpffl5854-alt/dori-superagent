@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeCli } from "../src/cli-context.ts";
 import { pressCommands } from "../src/cli-press.ts";
 import type { DoriConfig } from "../src/config.ts";
-import { chatDeps, kikiButtons, kikiChatOf, pageUrlForKiki, photoDataUrl } from "../src/doritalk-chat.ts";
+import { chatDeps, kikiButtons, kikiChatOf, kikiChatTarget, pageUrlForKiki, photoDataUrl } from "../src/doritalk-chat.ts";
 import { chatOf } from "../src/macson.ts";
 import { fakeMacson } from "./macson-fake.ts";
 
@@ -207,4 +207,18 @@ test("kikiChatOf: 바깥에서 온 글·사진 설명·버튼 라벨의 [[버튼
   expect(String(calls[0]!.body!["text"])).toContain("[\u200b[버튼:진행 hunt-x]]");
   const btns = calls[2]!.body!["btns"] as { _l: string; _c: string }[];
   expect(btns[0]!._l).toBe("[\u200b[버튼:x]]");
+});
+
+test("시험에서는 실제 도리톡(운영 hub)으로 못 보낸다 — 기본 api 가 운영 주소면 거부", () => {
+  const saved = process.env["DORITALK_API"];
+  delete process.env["DORITALK_API"];
+  try {
+    const cfg = { mac: {} } as unknown as DoriConfig;
+    expect(() => kikiChatOf(cfg)).toThrow("실제 도리톡");
+    expect(() => chatOf(cfg)).toThrow("실제 도리톡");
+    expect(() => kikiChatTarget({ api: "https://doritalk.lsh5854.workers.dev/api" })).toThrow("시험에서는");
+    expect(kikiChatTarget({ api: "http://127.0.0.1:9/api" }).api).toBe("http://127.0.0.1:9/api");
+  } finally {
+    if (saved !== undefined) process.env["DORITALK_API"] = saved;
+  }
 });

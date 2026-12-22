@@ -19,6 +19,8 @@ afterEach(() => {
 const API = "https://dt.example/api";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 const TG_PRELOAD = join(import.meta.dir, "fixtures", "iphone", "fake-telegram.ts");
+// 진짜 8x8 PNG(시험 사진도 유효한 그림이어야 화면에 ? 가 안 그려진다).
+const SHOT_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGOQm3YHKxpiEgDjgmQBC4Y8DAAAAABJRU5ErkJggg==";
 
 // 가짜 텔레그램: global fetch 를 가로채 api.telegram.org 로 가는 글을 모은다(진짜 텔레그램엔 안 감).
 const tgFake = (dir: string) => {
@@ -242,7 +244,7 @@ test("approve iphone: 사진은 키키로 갔는데 질문이 실패하면 텔�
     const shotDir = mkdtempSync(join(tmpdir(), "dori-iphone-"));
     chmodSync(shotDir, 0o700);
     const shot = join(shotDir, "screen.png");
-    writeFileSync(shot, "PNG", { mode: 0o600 });
+    writeFileSync(shot, Buffer.from(SHOT_PNG, "base64"), { mode: 0o600 });
     chmodSync(shot, 0o600);
     const config = join(dir, "config.json");
     writeFileSync(
@@ -277,6 +279,32 @@ test("approve iphone: 사진은 키키로 갔는데 질문이 실패하면 텔�
     expect(await p.exited).toBe(1);
   } finally {
     void hub.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("press ip:: 진행은 한 번만 인정되고, 같은 누름을 다시 보내면 이미 처리했어요", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-ip-once-"));
+  try {
+    const stateDir = join(dir, "state");
+    const pending = join(stateDir, "iphone", "pending");
+    mkdirSync(pending, { recursive: true });
+    writeFileSync(join(pending, "mabc123.json"), JSON.stringify({ id: "mabc123", pid: process.pid, iphone: { kind: "결제", target: "버튼" } }));
+    const config = { stateDir } as unknown as DoriConfig;
+    const run = async (pos: string[]) => pressCommands["press"]!(makeCli("press", pos, { values: {}, positionals: pos }, config, {} as never));
+    await run(["ip:go:mabc123"]);
+    expect(readFileSync(join(stateDir, "iphone", "decided", "mabc123"), "utf8")).toBe("go");
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
+    try {
+      await run(["ip:go:mabc123"]);
+    } finally {
+      console.log = origLog;
+    }
+    expect(logs.join("\n")).toContain("이미 처리했어요");
+    expect(readFileSync(join(stateDir, "iphone", "decided", "mabc123"), "utf8")).toBe("go");
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
