@@ -3,7 +3,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFil
 import { dirname, join } from "node:path";
 import { type Browser, chromium } from "playwright-core";
 import { type Command, die } from "./cli-context.ts";
-import { fill } from "./config.ts";
+import { type DoriConfig, fill } from "./config.ts";
+import { postDoritalkAlert } from "./doritalk-notify.ts";
 import { askOmoProvider, splitModel } from "./omo-provider.ts";
 import { run } from "./run.ts";
 import {
@@ -24,7 +25,11 @@ import {
 import { analyzeDom, openPage, readField } from "./sns-browser.ts";
 import { deploy, type HealState, healField, mayAttempt, noteAttempt } from "./sns-heal.ts";
 
-const notify = async (cfg: SnsConfig, text: string) => {
+// The same line goes to 키키 (now that the morning briefing reaches only 키키, a queue-only alert would never be read),
+// and the configured argv still runs for whatever else it carries.
+const notify = async (config: DoriConfig, cfg: SnsConfig, text: string) => {
+  const r = await postDoritalkAlert(config, text);
+  if (r !== "sent") console.log(`SNS_DORITALK_FAILED ${r}`);
   if (cfg.notifyArgv?.length) await run(fill(cfg.notifyArgv, { text }), { timeoutMs: 60_000 });
 };
 
@@ -74,7 +79,7 @@ const scrape = async (browser: Browser, dir: string, platform: string, handle: s
 };
 
 /** Reads the error log past the last offset, repairs each broken platform field once, and deploys what it healed. */
-const heal = async (browser: Browser, dir: string, cfg: SnsConfig) => {
+const heal = async (browser: Browser, dir: string, config: DoriConfig, cfg: SnsConfig) => {
   const log = join(dir, "errors.jsonl");
   const offsetPath = join(dir, "heal-offset");
   if (!existsSync(log)) return console.log("SNS_HEAL_NOTHING");
@@ -130,7 +135,11 @@ const heal = async (browser: Browser, dir: string, cfg: SnsConfig) => {
     }
     if (!picked) {
       console.log(`SNS_HEAL_FAILED ${key} ${report.matching} matching elements, no candidate passed`);
-      await notify(cfg, `[SNS] ${key} 셀렉터가 깨졌는데 자동 수리 실패 (맞는 요소 ${report.matching}개). 확인 필요.`);
+      await notify(
+        config,
+        cfg,
+        `[SNS] ${key} 셀렉터가 깨졌는데 자동 수리 실패 (맞는 요소 ${report.matching}개). 확인 필요.`,
+      );
       continue;
     }
     saveRules(withSelector(rules, e.platform, e.field, picked.selector));
@@ -147,6 +156,7 @@ const heal = async (browser: Browser, dir: string, cfg: SnsConfig) => {
       `SNS_HEALED ${key} ${JSON.stringify(rule.selector)} -> ${JSON.stringify(picked.selector)} source=${picked.source} values=${picked.check.matched} ${deployed}`,
     );
     await notify(
+      config,
       cfg,
       `[SNS] ${key} 셀렉터 자동 수리: ${rule.selector} → ${picked.selector} (${picked.check.matched}개 확인, ${deployed})`,
     );
@@ -170,10 +180,10 @@ const sns: Command = async ({ positionals, values, config }) => {
         if (target) await scrape(browser, dir, target.platform, target.handle);
         else console.log(`SNS_BAD_TARGET ${t}`);
       }
-      if (values["heal"] === true) await heal(browser, dir, cfg);
+      if (values["heal"] === true) await heal(browser, dir, config, cfg);
       return;
     }
-    if (sub === "heal") return await heal(browser, dir, cfg);
+    if (sub === "heal") return await heal(browser, dir, config, cfg);
     die("sns needs scrape, run or heal");
   } finally {
     await browser.close();

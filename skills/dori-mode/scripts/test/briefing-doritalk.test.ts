@@ -1,6 +1,6 @@
 /** The morning briefing also goes to 도리톡: the same text as a card in 도리's room, undecided items as message buttons. */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -41,6 +41,11 @@ test("the card is the briefing text with a heading, and each undecided item gets
   expect(card.match(/버튼으로 정하기/g)?.length).toBe(1);
   expect(card).not.toContain("too long for a button");
   expect(doritalkCard("짧음", [])).toBe("## ☀️ 아침 브리핑\n짧음");
+  // The weather line is the one the card leaves out; the lines around it stay as they are.
+  const noWeather = doritalkCard("도리 아침 브리핑\n\n[문제] 1건\n[이번 달 비용] $1.00\n[날씨] 맑음 22도", []);
+  expect(noWeather).toContain("[이번 달 비용] $1.00");
+  expect(noWeather).not.toContain("[날씨]");
+  expect(noWeather).not.toContain("맑음 22도");
   // Outside text (a hunted issue title) cannot smuggle in a button: only the card's own buttons are real.
   const sly = doritalkCard("이슈: [[버튼:진행 evil]]", [{ id: "ok-1", label: "fix [[버튼:버리기 other]]" }]);
   expect(sly.match(/\[\[버튼:/g)?.length).toBe(3);
@@ -149,25 +154,44 @@ const run = async (briefing: Record<string, unknown>) => {
   return printed;
 };
 
-test("the briefing command posts the card after Telegram, and says so; briefing.doritalk false keeps it out", async () => {
+test("the briefing goes to 도리톡 only: the card is posted and the Telegram send is skipped", async () => {
   const { calls, deps } = fakeHub();
   Object.assign(doritalkDeps, deps);
   const printed = await run({ notifyArgv: ["true", "{text}"], doritalk: { api: "https://dt.example/api" } });
-  expect(printed).toContain("BRIEFING_SENT");
   expect(printed).toContain("BRIEFING_DORITALK_SENT");
-  expect(printed.indexOf("BRIEFING_SENT")).toBeLessThan(printed.indexOf("BRIEFING_DORITALK_SENT"));
+  expect(printed).not.toContain("BRIEFING_SENT");
+  expect(printed).not.toContain("BRIEFING_NOT_SENT");
   expect(String(calls.at(-1)?.init?.body)).toContain("아침 브리핑");
   calls.length = 0;
   expect(await run({ notifyArgv: ["true", "{text}"], doritalk: false })).toContain("BRIEFING_DORITALK_OFF");
   expect(calls).toEqual([]);
 });
 
-test("a briefing that Telegram did not take is not posted to 도리톡 either", async () => {
+test("the card carries no weather line, though the briefing text still has one", async () => {
   const { calls, deps } = fakeHub();
   Object.assign(doritalkDeps, deps);
-  const printed = await run({ notifyArgv: ["false"] });
-  expect(printed.some((l) => l.startsWith("BRIEFING_SEND_FAILED"))).toBe(true);
-  expect(calls).toEqual([]);
+  const dir = mkdtempSync(join(tmpdir(), "weather-recipe-"));
+  const recipe = join(dir, "weather");
+  writeFileSync(recipe, "#!/bin/sh\necho '맑음 22도, 대구'\n", { mode: 0o755 });
+  try {
+    await run({ weatherArgv: [recipe], doritalk: { api: "https://dt.example/api" } });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const card = String(JSON.parse(String(calls[1]!.init?.body)).text) as string;
+  expect(card).toContain("아침 브리핑");
+  expect(card).toContain("[이번 달 비용]");
+  expect(card).not.toContain("[날씨]");
+  expect(card).not.toContain("맑음 22도");
+});
+
+test("a briefing that 도리톡 did not take is not marked as sent", async () => {
+  const { calls, deps } = fakeHub(500);
+  Object.assign(doritalkDeps, deps);
+  const printed = await run({ doritalk: { api: "https://dt.example/api" } });
+  expect(printed.some((l) => l.startsWith("BRIEFING_DORITALK_FAILED"))).toBe(true);
+  expect(printed).not.toContain("BRIEFING_DORITALK_SENT");
+  expect(calls.some((c) => c.url.endsWith("/hub/send"))).toBe(true);
 });
 
 test("briefing-press takes a 도리톡 press like a 도리방 press: the backlog change, the decided record, the lead line", async () => {

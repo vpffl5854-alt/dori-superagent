@@ -1,14 +1,13 @@
 /** dori shorts topics | make | render: the shorts factory (src/shorts.ts, src/shorts-run.ts). */
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
-import { configPath, fill } from "./config.ts";
+import { configPath } from "./config.ts";
+import { postDoritalkAlert } from "./doritalk-notify.ts";
 import { fetchHttp } from "./messenger/http.ts";
-import { sentLogFor } from "./messenger/sent-log.ts";
-import { Telegram, type TgTarget } from "./messenger/telegram.ts";
 import { askWithBackup, refsToAsk } from "./omo-provider.ts";
-import { realClock, run } from "./run.ts";
+import { run } from "./run.ts";
 import { jobId, parseScript, parseTopics, ShortsError, type ShortsConfig, topicsMessage } from "./shorts.ts";
 import { applySetting, parseTime, SettingError, settingsText, viewSettings } from "./shorts-settings.ts";
 import { parseHeadwords, TOPICS_SLOT_MS, TREND_MODEL_MS, trendPrompt, trendTitles } from "./shorts-trend.ts";
@@ -22,36 +21,8 @@ import {
   wikiPage,
 } from "./shorts-wiki.ts";
 import { prepareJob, renderAndCheck, type ShortsPaths, shortsPaths } from "./shorts-run.ts";
+import { shortsSender } from "./shorts-sender.ts";
 import { setVisibility, uploadVideo, videoMeta } from "./shorts-youtube.ts";
-
-type Sender = { text(text: string): Promise<string>; video(file: string, caption: string): Promise<string> };
-
-/** Bot API when DORI_TELEGRAM_TOKEN is set, else the argv (agent-telegrambot), whose posts are not in the sent log. */
-const sender = (cfg: ShortsConfig, config: DoriConfig): Sender | null => {
-  const chat = cfg.sendChat;
-  if (!chat) return null;
-  const token = process.env["DORI_TELEGRAM_TOKEN"];
-  if (token) {
-    const tg = new Telegram(fetchHttp, realClock, token, undefined, sentLogFor(config));
-    const target: TgTarget = { chatId: chat, ...(cfg.sendThread ? { threadId: cfg.sendThread } : {}) };
-    return {
-      text: async (text) => String(await tg.send(target, text)),
-      video: async (file, caption) =>
-        String(await tg.sendVideo(target, new Uint8Array(readFileSync(file)), basename(file), caption)),
-    };
-  }
-  const { sendTextArgv: textArgv, sendVideoArgv: videoArgv } = cfg;
-  if (!textArgv?.length || !videoArgv?.length) return null;
-  const send = async (argv: readonly string[]) => {
-    const r = await run(argv, { timeoutMs: 120_000 });
-    if (r.code !== 0) throw new ShortsError(`send failed (exit ${r.code}): ${r.err.slice(0, 200)}`);
-    return r.out.slice(0, 80) || "ok";
-  };
-  return {
-    text: (text) => send(fill(textArgv, { chat, text })),
-    video: (file, caption) => send(fill(videoArgv, { chat, file, caption })),
-  };
-};
 
 const shorts: Command = async ({ positionals, opt, values, config }) => {
   const cfg = config.shorts ?? {};
@@ -67,7 +38,7 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
       if (topics.length === 0) die("the topics slot printed no topic");
       writeFileSync(candidates, JSON.stringify(topics));
       for (const [i, t] of topics.entries()) console.log(`TOPIC ${i + 1} ${JSON.stringify(t)}`);
-      const out = values["no-send"] === true ? null : sender(cfg, config);
+      const out = values["no-send"] === true ? null : shortsSender(cfg, config);
       if (out) console.log(`TOPICS_SENT ${await out.text(topicsMessage(topics))}`);
       return;
     }
@@ -177,10 +148,17 @@ const finish = async (cfg: ShortsConfig, paths: ShortsPaths, config: DoriConfig,
   const { video, problems } = await renderAndCheck(run, cfg, paths, job);
   if (problems.length) die(`SHORTS_CHECK_FAILED ${job} ${problems.join("; ")}`, 3);
   console.log(`SHORTS_OK ${video}`);
-  const out = noSend ? null : sender(cfg, config);
+  const out = noSend ? null : shortsSender(cfg, config);
   const dir = join(paths.jobs, job);
   const title = readFileSync(join(dir, "topic.txt"), "utf8").trim();
+  // The video file keeps its Telegram send to 도리방: a 키키 upload is not on this path. The text notices below go to
+  // both, so the owner hears in 키키 where the short is even without the file.
   if (out) console.log(`SHORTS_SENT ${await out.video(video, title)}`);
+  const tellBoth = async (text: string) => {
+    const r = await postDoritalkAlert(config, text);
+    if (r !== "sent") console.log(`SHORTS_DORITALK_FAILED ${r}`);
+    return out?.text(text);
+  };
   if (noSend || !cfg.youtube) return;
   const source = join(dir, "images", "source.txt");
   const meta = videoMeta(
@@ -192,7 +170,7 @@ const finish = async (cfg: ShortsConfig, paths: ShortsPaths, config: DoriConfig,
   writeFileSync(join(dir, "youtube.json"), JSON.stringify({ ...up, at: new Date().toISOString(), meta }, null, 2));
   console.log(`SHORTS_UPLOADED ${up.url} privacy=${up.privacy}`);
   if (out)
-    await out.text(
+    await tellBoth(
       up.privacy === "public"
         ? `유튜브에 공개로 올렸어: ${up.url}\n(AI 생성 표시·위키백과 출처 포함)`
         : `유튜브에 ${up.privacy === "private" ? "비공개로" : up.privacy} 올렸어: ${up.url}\n(AI 생성 표시·위키백과 출처 포함. 공개는 유튜브 스튜디오에서)`,

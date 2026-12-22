@@ -1,4 +1,4 @@
-/** dori briefing [--no-send]: the morning briefing from Dori's own records, sent to the owner's Telegram. */
+/** dori briefing [--no-send]: the morning briefing from Dori's own records, sent to the owner's 도리톡 (키키) only. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
@@ -18,12 +18,13 @@ import { pendingFixes, sendFixes } from "./cli-fixer-decide.ts";
 import { fixLine } from "./fixer.ts";
 import { clearQueue, readQueue } from "./cli-notify.ts";
 import { sessionCalls } from "./cli-route.ts";
-import { fill } from "./config.ts";
 import { askOmoProvider, splitModel } from "./omo-provider.ts";
 import { run } from "./run.ts";
 
 export type BriefingConfig = {
-  /** Sends the message (`{text}`); the SNS alert's argv when absent. */
+  /**
+   * Kept for older configs and not run: the briefing goes to 도리톡 (briefing-doritalk.ts) and no longer to Telegram.
+   */
   readonly notifyArgv?: readonly string[];
   /**
    * The model ("provider/model" on one of OmO's providers) that rewrites the briefing in plain Korean, asked directly
@@ -192,13 +193,24 @@ const briefing: Command = async ({ values, config }) => {
   // Only --no-send prints the text: the launchd log is scanned for faults, and a briefing quoting yesterday's errors
   // would be read back as new ones.
   if (values["no-send"] === true) return console.log(text);
-  const argv = cfg.notifyArgv ?? (config as { sns?: { notifyArgv?: readonly string[] } }).sns?.notifyArgv;
-  if (!argv?.length) return console.log("BRIEFING_NOT_SENT no briefing.notifyArgv");
-  const r = await run(fill(argv, { text }), { timeoutMs: 60_000 });
-  if (r.code !== 0) return console.log(`BRIEFING_SEND_FAILED exit=${r.code} ${r.err.slice(0, 200)}`);
+  // 도리톡 only: the Telegram send (briefing.notifyArgv) is skipped, and its failure is what kept the card from going
+  // out at all (no SENT line, no cleanup, no buttons). The card is the check now: when 도리톡 does not take it, nothing
+  // is marked as sent, so the next run says the same night again.
+  const dt = await postDoritalk(
+    cfg.doritalk,
+    text,
+    pending.map((p) => ({
+      id: p.id,
+      label: p.question ? `${p.label}: ${p.question}` : `${p.label} (질문 없음, 시작 승인)`,
+    })),
+  );
+  if (dt !== "sent") {
+    console.log(dt === "off" ? "BRIEFING_DORITALK_OFF" : `BRIEFING_DORITALK_FAILED ${dt}`);
+    return;
+  }
   mkdirSync(config.stateDir, { recursive: true });
   writeFileSync(statePath, JSON.stringify({ at: now.toISOString() }));
-  console.log("BRIEFING_SENT");
+  console.log("BRIEFING_DORITALK_SENT");
   clearQueue(config);
   deploys.clear();
   const buttons = await sendApprovals(
@@ -214,21 +226,6 @@ const briefing: Command = async ({ values, config }) => {
     return 0;
   });
   if (fixes) console.log(`BRIEFING_FIXES ${fixes}`);
-  const dt = await postDoritalk(
-    cfg.doritalk,
-    text,
-    pending.map((p) => ({
-      id: p.id,
-      label: p.question ? `${p.label}: ${p.question}` : `${p.label} (질문 없음, 시작 승인)`,
-    })),
-  );
-  console.log(
-    dt === "sent"
-      ? "BRIEFING_DORITALK_SENT"
-      : dt === "off"
-        ? "BRIEFING_DORITALK_OFF"
-        : `BRIEFING_DORITALK_FAILED ${dt}`,
-  );
 };
 
 export const briefingCommands: Readonly<Record<string, Command>> = { briefing };

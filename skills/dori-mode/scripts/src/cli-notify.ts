@@ -1,14 +1,16 @@
 /**
  * dori notify --level now|later --text T [--source S]: every 슈퍼도리 alert in one place. `now` is something the owner
- * must see at once (a new repeating fault, a bounty to race for) and goes to 도리방 straight away; `later` is worth
+ * must see at once (a new repeating fault, a bounty to race for) and goes to 키키 straight away; `later` is worth
  * knowing but can wait (an SNS selector that broke and healed) and waits in a queue for the next morning briefing.
- * `--file F` (now only) sends F to 도리방 as a document with the text as its caption, e.g. a PDF Devin made.
+ * `--file F` (now only) sends F to 도리방 on Telegram as a document with the text as its caption, e.g. a PDF Devin made;
+ * document delivery to 키키 is not part of this path, so a file alert stays where it can arrive whole.
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type Command, die } from "./cli-context.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import type { DoriConfig } from "./config.ts";
+import { postDoritalkAlert } from "./doritalk-notify.ts";
 
 export type Queued = { readonly at: string; readonly source: string; readonly text: string };
 
@@ -45,12 +47,14 @@ const notify: Command = async ({ opt, config }) => {
     appendFileSync(queuePath(config), `${JSON.stringify({ at: new Date().toISOString(), source, text })}\n`);
     return console.log("NOTIFY_QUEUED");
   }
-  const bot = dorichatBot(config);
-  const chatId = bot?.cfg.chatId ?? die("no 도리방 bot (dorichat.tokenFile / chatId)");
-  if (file)
+  if (file) {
+    const bot = dorichatBot(config);
+    const chatId = bot?.cfg.chatId ?? die("no 도리방 bot (dorichat.tokenFile / chatId)");
     await bot?.tg.sendDocument({ chatId }, new Uint8Array(readFileSync(file)), basename(file), `[${source}] ${text}`);
-  else await bot?.tg.send({ chatId }, `[${source}] ${text}`);
-  console.log("NOTIFY_SENT");
+    return console.log("NOTIFY_SENT");
+  }
+  const r = await postDoritalkAlert(config, `[${source}] ${text}`);
+  console.log(r === "sent" ? "NOTIFY_DORITALK_SENT" : `NOTIFY_DORITALK_FAILED ${r}`);
 };
 
 export const notifyCommands: Readonly<Record<string, Command>> = { notify };

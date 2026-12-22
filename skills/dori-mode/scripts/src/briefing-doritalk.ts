@@ -1,5 +1,5 @@
 /**
- * The morning briefing also goes to 도리톡 (the owner's chat app), as a card in 도리's room: the same text Telegram got,
+ * The morning briefing goes to 도리톡 (키키, the owner's chat app), as a card in 도리's room: the briefing text,
  * posted by the 도리 bot through the 도리톡 hub (the Mac bridge's hub key), and each undecided item as 도리톡 message
  * buttons (`[[버튼:진행 <id>]]`, the 도리방 labels). A press comes back as the owner's message "진행 <id>"; the 도리톡
  * Mac bridge hands that to `dori-skill briefing-press` (cli-briefing-press.ts), which takes it like a 도리방 press.
@@ -36,6 +36,12 @@ const DORI_ROOM = "r_dori";
 const TIMEOUT_MS = 10_000;
 
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+/** The card leaves out the weather line (`[날씨] …`), the briefing text's last line; every other line stays. */
+const withoutWeather = (text: string): string =>
+  text
+    .split("\n")
+    .filter((l) => !l.startsWith("[날씨]"))
+    .join("\n");
 /** Text from elsewhere (a hunted issue's title) must not become a 도리톡 button: `[[` is broken with a zero-width space. */
 const inert = (s: string): string => s.replace(/\[\[/g, "[\u200b[");
 
@@ -50,7 +56,7 @@ export const doritalkCard = (text: string, items: readonly BriefingItem[]): stri
     room -= row.length + 1;
   }
   const buttons = rows.length ? `${BLOCK}${rows.join("\n")}` : "";
-  return `${HEAD}${cut(inert(text), CARD_MAX - HEAD.length - buttons.length)}${buttons}`;
+  return `${HEAD}${cut(inert(withoutWeather(text)), CARD_MAX - HEAD.length - buttons.length)}${buttons}`;
 };
 
 /** Where the card goes and with what; undefined when the owner turned it off. */

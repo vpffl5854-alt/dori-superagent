@@ -1,15 +1,15 @@
 /**
- * Who hears a deploy result: the owner (지브, 도리방) only when something needs him — a rollback, a rollback that
- * failed, a change the gate cannot check — and the lead's inbox for every outcome, since it started the deploy.
- * A result that was deployed keeps away from 도리방 and waits for the morning briefing instead, and a room alert for
- * the same outcome and commit is not sent twice within an hour, so a lead that deploys again and again cannot flood
- * the room. The gate names the outcome itself (TellLine): nothing here reads it back out of the message text.
+ * Who hears a deploy result: the owner (지브, in 키키/도리톡) only when something needs him — a rollback, a rollback
+ * that failed, a change the gate cannot check — and the lead's inbox for every outcome, since it started the deploy.
+ * A result that was deployed keeps away from the owner and waits for the morning briefing instead, and a room alert
+ * for the same outcome and commit is not sent twice within an hour, so a lead that deploys again and again cannot
+ * flood the room. The gate names the outcome itself (TellLine): nothing here reads it back out of the message text.
  * This is a leaf: the gate, the checks and the command all import it, so it never imports back.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DoriConfig } from "./config.ts";
-import { dorichatBot } from "./dorichat-bot.ts";
+import { postDoritalkAlert } from "./doritalk-notify.ts";
 import { run } from "./run.ts";
 
 export type DeployOutcome =
@@ -22,7 +22,7 @@ export const NOT_IN_GATE: ReadonlySet<string> = new Set(["디코도리", "사파
 /** How long the same result for the same commit stays quiet in the owner's room. */
 export const QUIET_MS = 3_600_000;
 
-/** Outcomes the owner must hear in 도리방 at once; everything else waits in the briefing or stays in the inbox. */
+/** Outcomes the owner must hear in 키키 at once; everything else waits in the briefing or stays in the inbox. */
 const URGENT: ReadonlySet<string> = new Set(["rolled-back", "rollback-failed", "needs-check"]);
 
 /** What the gate hands the deploy command: the outcome it reached and the commit it was taking, plus the words. */
@@ -44,6 +44,8 @@ export type DeployTell = {
 export type DeployTellDeps = {
   readonly now: () => number;
   readonly room: (text: string) => unknown;
+  /** 키키's send (doritalk-notify.ts); absent when nobody asked to ring the owner. */
+  readonly alert?: (text: string) => Promise<string>;
   readonly lead: (text: string) => unknown;
   readonly log?: (text: string) => void;
   readonly briefing?: {
@@ -117,24 +119,26 @@ export const fileSent = (path: string): DeployTellDeps["sent"] => ({
   },
 });
 
-/** The deploys that went live wait here for the morning briefing instead of ringing 도리방. */
+/** The deploys that went live wait here for the morning briefing instead of ringing the owner. */
 export const briefingPath = (stateDir: string) => join(stateDir, "deploy-tell-briefing.jsonl");
 
-/** The edge of the deploy command: 도리방 through the owner's bot, the lead's inbox, the briefing file, the seen map. */
+/** The edge of the deploy command: 키키 through the briefing's door, the lead's inbox, the briefing file, the seen map. */
 export const deployTell = async (
   config: DoriConfig,
   told: TellLine | { outcome: "error"; text: string },
+  alert: (text: string) => Promise<string> = (text) => postDoritalkAlert(config, text),
 ): Promise<void> => {
-  const bot = dorichatBot(config);
   const harness = (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness;
   const deps: DeployTellDeps = {
     now: Date.now,
+    alert,
     log: (line) => console.log(withoutMark(line)),
-    // No chat to ring is a failed ring, not a quiet one: the line stays unremembered, so it rings again once chatId is set.
-    room: (t) =>
-      bot?.cfg.chatId
-        ? bot.tg.send({ chatId: bot.cfg.chatId }, `[회귀 시험] ${withoutMark(t).slice(0, 4000)}`)
-        : Promise.reject(new Error("dorichat has no chatId to ring")),
+    // The line arrives as it is: deliverDeployTell already puts the [회귀 시험] head on what it hands the room.
+    // Not reaching 키키 is a failed ring, not a quiet one: the line stays unremembered, so it rings again next time.
+    room: async (t) => {
+      const r = await alert(t.slice(0, 4000));
+      if (r !== "sent") throw new Error(`키키에 못 보냈어요 (${r})`);
+    },
     lead: (t) => harness?.length && run([...harness, "send", "lead", "--text", t.slice(0, 1500)]),
     briefing: { append: (l) => appendFileSync(briefingPath(config.stateDir), `${l}\n`) },
     sent: fileSent(join(config.stateDir, "deploy-tell.json")),
