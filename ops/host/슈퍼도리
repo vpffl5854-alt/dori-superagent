@@ -25,7 +25,7 @@ OMO_BIN="$(ls -d "$HOME"/.omo/binary-runtime/*/omo 2>/dev/null | sort -V | tail 
 # 지시·검수·중간 확인은 오퍼스, 대화 레인은 플래시, 코드 레인은 오퍼스(중요한 것만).
 # 규칙 정본: prompts/lead.md 의 "모델 규칙".
 MODEL="${SUPERDORI_MODEL:-oc-hyeon/deepseek-v4.1-flash-free}"
-LEAD_MODEL="${SUPERDORI_LEAD_MODEL:-oc-hyeon/deepseek-v4.1-flash-free}"
+LEAD_MODEL="${SUPERDORI_LEAD_MODEL:-hive/deepseek-ai/deepseek-v4.1-flash-1214}"
 
 say() { printf '%s\n' "$*"; }
 
