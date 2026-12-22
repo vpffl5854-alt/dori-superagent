@@ -17,7 +17,7 @@ const setup = (bot = true) => {
   writeFileSync(token, "000:FAKE", { mode: 0o600 });
   const config = join(home, "config.json");
   const dorichat = bot ? { tokenFile: token, ownerId: 1, chatId: 1 } : {};
-  writeFileSync(config, JSON.stringify({ stateDir: join(home, "state"), dorichat }));
+  writeFileSync(config, JSON.stringify({ stateDir: join(home, "state"), dorichat, ...(bot ? { mac: { chat: "telegram" } } : {}) }));
   const shot = join(home, "screen.png");
   writeFileSync(shot, "PNG", { mode: 0o600 });
   const log = join(home, "tg.log");

@@ -13,12 +13,13 @@ import { readSecretValue, writeSecretOnce } from "../../../../src/vault.ts";
 import { sendCmd } from "./browser-bridge.ts";
 import { type DoriConfig, expandHome } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
+import { kikiChatOf } from "./doritalk-chat.ts";
 import type { MacChat, MacConfig, MacHost, Macson } from "./macson-contract.ts";
 import { askOmoProvider, withImage } from "./omo-provider.ts";
 import { run } from "./run.ts";
 import { smsFetchOf, waitSms } from "./sms.ts";
 
-const chatOf = (config: DoriConfig): MacChat | undefined => {
+const tgChatOf = (config: DoriConfig): MacChat | undefined => {
   const bot = dorichatBot(config);
   const chatId = bot?.cfg.chatId;
   if (!bot || !chatId) return undefined;
@@ -27,6 +28,21 @@ const chatOf = (config: DoriConfig): MacChat | undefined => {
     markup: (text, reply_markup) =>
       bot.tg.call("sendMessage", { chat_id: chatId, text, ...(reply_markup ? { reply_markup } : {}) }),
     photo: (bytes, filename, caption) => bot.tg.sendPhoto({ chatId }, bytes, filename, caption),
+  };
+};
+
+/** 키키(도리톡)가 기본 창구다(설정 mac.chat). 텔레그램은 mac.chat === "telegram" 일 때만. 키키가 안 되면 텔레그램으로 받친다. */
+export const chatOf = (config: DoriConfig): MacChat | undefined => {
+  const tg = tgChatOf(config);
+  const mode = (config as { mac?: { chat?: string } }).mac?.chat ?? "kiki";
+  if (mode === "telegram") return tg;
+  const kiki = kikiChatOf(config);
+  if (!kiki) return tg;
+  if (!tg) return kiki;
+  return {
+    send: (text) => kiki.send(text).catch(() => tg.send(text)),
+    markup: (text, reply_markup) => kiki.markup(text, reply_markup).catch(() => tg.markup(text, reply_markup)),
+    photo: (bytes, filename, caption) => kiki.photo(bytes, filename, caption).catch(() => tg.photo(bytes, filename, caption)),
   };
 };
 

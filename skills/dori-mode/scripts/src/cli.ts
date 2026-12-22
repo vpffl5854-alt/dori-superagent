@@ -12,6 +12,7 @@ import { incidentsCommands } from "./cli-incidents.ts";
 import { upstreamCommands } from "./cli-upstream.ts";
 import { briefingCommands } from "./cli-briefing.ts";
 import { briefingPressCommands } from "./cli-briefing-press.ts";
+import { pressCommands } from "./cli-press.ts";
 import { dorichatCommands } from "./cli-dorichat.ts";
 import { decisionsCommands } from "./cli-decisions.ts";
 import { vaultCommands } from "./cli-vault.ts";
@@ -173,6 +174,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...briefingCommands,
   ...dorichatCommands,
   ...briefingPressCommands,
+  ...pressCommands,
   ...decisionsCommands,
   ...notifyCommands,
   ...macCommands,
