@@ -114,3 +114,20 @@ test("press: 키키 버튼 누름값을 도리방과 같게 처리한다(perm �
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("kikiChatOf: 열쇠 없음·hub 오류·봇 없음을 서로 다른 말로 알린다", async () => {
+  Object.assign(chatDeps, { key: async () => undefined, fetch: async () => Response.json({}) });
+  await expect(kikiChatOf(CFG)!.send("x")).rejects.toThrow("허브 열쇠가 없어요");
+  Object.assign(chatDeps, { key: async () => "hub-secret", fetch: async () => new Response("no", { status: 503 }) });
+  await expect(kikiChatOf(CFG)!.send("x")).rejects.toThrow("상태를 못 읽었어요 (503)");
+  Object.assign(chatDeps, { key: async () => "hub-secret", fetch: async () => Response.json({ bots: [] }) });
+  await expect(kikiChatOf(CFG)!.send("x")).rejects.toThrow("방이 없어요");
+});
+
+test("chatOf: 텔레그램 열쇠를 읽다 던져도 키키 길은 그대로 산다", async () => {
+  const calls = fakeHub();
+  const cfg = { mac: { doritalk: { api: API } }, dorichat: { tokenFile: join(tmpdir(), "no-such-token-file-xyz") } } as unknown as DoriConfig;
+  const chat = chatOf(cfg)!;
+  await chat.send("그래도 가요");
+  expect(calls[0]!.body).toEqual({ member: "m_h", text: "그래도 가요" });
+});

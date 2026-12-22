@@ -86,26 +86,43 @@ export const decideFix = async (
 /** One 도리방 message per waiting result, with its buttons (fixer.ts fixButtons). */
 export const sendFixes = async (config: DoriConfig): Promise<number> => {
   const pending = pendingFixes(config);
+  if (!pending.length) return 0;
   // 키키가 기본 창구다(설정 mac.chat). 버튼 누름은 dori-skill press fx:go|drop:<key> 로 돌아온다.
-  if (((config as { mac?: { chat?: string } }).mac?.chat ?? "kiki") !== "telegram") {
-    const kiki = kikiChatOf(config);
+  const mode = (config as { mac?: { chat?: string } }).mac?.chat ?? "kiki";
+  const kiki = mode === "telegram" ? undefined : kikiChatOf(config);
+  // 텔레그램은 키키가 없거나 거절했을 때만: dorichatBot 이 던져도 키키 길은 막지 않는다.
+  const tgOf = () => {
+    try {
+      const bot = dorichatBot(config);
+      return bot?.cfg.chatId ? { bot, chatId: bot.cfg.chatId } : undefined;
+    } catch (e) {
+      console.log(`FIXES_TG_ERROR ${String(e).slice(0, 160)}`);
+      return undefined;
+    }
+  };
+  const line = (p: { key: string; result: (typeof pending)[number]["result"] }) => `[어젯밤 고친 것] ${fixLine(p.key, p.result)}`;
+  const tgSend = async (p: { key: string; result: (typeof pending)[number]["result"] }) => {
+    const t = tgOf();
+    if (!t) return false;
+    await t.bot.tg.call("sendMessage", { chat_id: t.chatId, text: line(p), reply_markup: { inline_keyboard: [fixButtons(p.key, p.result)] } });
+    return true;
+  };
+  let sent = 0;
+  for (const p of pending) {
     if (kiki) {
-      for (const p of pending)
-        await kiki.markup(`[어젯밤 고친 것] ${fixLine(p.key, p.result)}`, {
+      try {
+        await kiki.markup(line(p), {
           inline_keyboard: [fixButtons(p.key, p.result).map((b) => ({ text: b.text, callback_data: b.callback_data }))],
         });
-      return pending.length;
+        sent++;
+        continue;
+      } catch (e) {
+        console.log(`FIXES_KIKI_ERROR ${String(e).slice(0, 160)}`);
+      }
     }
+    if (await tgSend(p)) sent++;
   }
-  const bot = dorichatBot(config);
-  if (!bot?.cfg.chatId) return 0;
-  for (const p of pending)
-    await bot.tg.call("sendMessage", {
-      chat_id: bot.cfg.chatId,
-      text: `[어젯밤 고친 것] ${fixLine(p.key, p.result)}`,
-      reply_markup: { inline_keyboard: [fixButtons(p.key, p.result)] },
-    });
-  return pending.length;
+  return sent;
 };
 
 /**

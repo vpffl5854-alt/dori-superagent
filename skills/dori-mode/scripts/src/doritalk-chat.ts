@@ -63,17 +63,19 @@ export const photoDataUrl = (bytes: Uint8Array, filename: string): string => {
   return `data:${MIME[ext] ?? "image/png"};base64,${Buffer.from(bytes).toString("base64")}`;
 };
 
-/** The 맥손 bot of the owner's 도리 room on 도리톡 (or `room` when set). */
-const botOf = async (api: string, target: { bot: string; room?: string }, deps: ChatDeps): Promise<Bot | undefined> => {
+/** The 맥손 bot of the owner's 도리 room on 도리톡 (or `room` when set). 열쇠 없음·hub 오류·봇 없음을 서로 다른 말로 던진다. */
+const botOf = async (api: string, target: { bot: string; room?: string }, deps: ChatDeps): Promise<Bot> => {
   const key = await deps.key();
-  if (!key) return undefined;
+  if (!key) throw new Error("허브 열쇠가 없어요 (키체인 doritalk-hub-key 또는 DORITALK_HUB_KEY)");
   const s = await deps.fetch(`${api}/hub/state?since=${Number.MAX_SAFE_INTEGER}`, {
     headers: { "x-hub": key },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!s.ok) return undefined;
+  if (!s.ok) throw new Error(`도리톡 상태를 못 읽었어요 (${s.status})`);
   const named = (((await s.json()) as { bots?: Bot[] }).bots ?? []).filter((b) => b.name === target.bot);
-  return target.room ? named.find((b) => b.room_id === target.room) : (named.find((b) => b.room_id === DORI_ROOM) ?? named[0]);
+  const b = target.room ? named.find((b) => b.room_id === target.room) : (named.find((b) => b.room_id === DORI_ROOM) ?? named[0]);
+  if (!b) throw new Error(`도리톡에 ${target.bot} 봇이 있는 방이 없어요`);
+  return b;
 };
 
 /** 키키 as 맥손's chat: 글 · 사진(허브 photo) · 버튼(links · btns). undefined when the door is not https. */
@@ -94,7 +96,6 @@ export const kikiChatOf = (config: DoriConfig, c?: KikiChatConfig, deps: ChatDep
   };
   const send = async (text: string, extra: Record<string, unknown> = {}) => {
     const b = await botOf(t.api, t, deps);
-    if (!b) throw new Error(`도리톡에 ${t.bot} 봇이 있는 방이 없어요`);
     return post({ member: b.id, text, ...extra });
   };
   return {

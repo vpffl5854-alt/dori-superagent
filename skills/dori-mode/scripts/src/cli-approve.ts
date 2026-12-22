@@ -16,27 +16,25 @@ const approve: Command = async ({ config, positionals, opt }) => {
   const shot = opt("shot");
   const kind = opt("kind") || k;
   const target = opt("target") || t;
-  // 키키가 기본 창구다(설정 mac.chat). 텔레그램은 mac.chat === "telegram" 일 때만.
-  const kiki = ((config as { mac?: { chat?: string } }).mac?.chat ?? "kiki") === "telegram" ? undefined : kikiChatOf(config);
+  // 키키가 기본 창구다(설정 mac.chat). 텔레그램은 mac.chat === "telegram" 이거나 키키가 거절했을 때만 받친다.
+  const mode = (config as { mac?: { chat?: string } }).mac?.chat ?? "kiki";
+  const kiki = mode === "telegram" ? undefined : kikiChatOf(config);
   // askIphone's own failures come back as a rejected promise (caught below); this is the one call outside it.
-  const bot = kiki
-    ? undefined
-    : (() => {
-        try {
-          return dorichatBot(config);
-        } catch (e) {
-          console.log(`IPHONE_APPROVE_ERROR ${String(e).slice(0, 200)}`);
-          return undefined;
-        }
-      })();
+  const bot = (() => {
+    try {
+      return dorichatBot(config);
+    } catch (e) {
+      console.log(`IPHONE_APPROVE_ERROR ${String(e).slice(0, 200)}`);
+      return undefined;
+    }
+  })();
   const chatId = bot?.cfg.chatId;
+  const tgReady = Boolean(bot && chatId);
   // Either the flags or the two words after `iphone`, never a mix or extra words (a stray flag's value lands here).
   const words = opt("kind") || opt("target") ? 1 : 3;
-  if (what !== "iphone" || !kind || !target || positionals.length > words || (!kiki && (!bot || !chatId))) {
+  if (what !== "iphone" || !kind || !target || positionals.length > words || (!kiki && !tgReady)) {
     if (shot && ownShot(shot)) rmSync(shot, { force: true });
-    return die(
-      kiki || (bot && chatId) ? `IPHONE_REFUSED ${USAGE}` : "IPHONE_REFUSED no 도리방 bot (dorichat.tokenFile / chatId)",
-    );
+    return die(kiki || tgReady ? `IPHONE_REFUSED ${USAGE}` : "IPHONE_REFUSED no 도리방 bot (dorichat.tokenFile / chatId)");
   }
   // A signal is a no at once: the hold is taken back first (a press after it finds nothing), then the process ends.
   let drop: (() => void) | undefined;
@@ -47,33 +45,54 @@ const approve: Command = async ({ config, positionals, opt }) => {
   };
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
+  // 키키로 보내고 거절(reject)이면 텔레그램(있으면)으로 받친다. 한 번 받치면 그 뒤도 텔레그램.
+  let useTg = !kiki;
+  const via = async <T>(k: () => Promise<T>, t: () => Promise<T>): Promise<T> => {
+    if (useTg) return t();
+    try {
+      return await k();
+    } catch (e) {
+      if (!tgReady) throw e;
+      console.log(`IPHONE_APPROVE_KIKI_FALLBACK ${String(e).slice(0, 160)}`);
+      useTg = true;
+      return t();
+    }
+  };
+  const tgSay = async (text: string, markup?: unknown) =>
+    (
+      await bot!.tg.call<{ message_id: number }>("sendMessage", {
+        chat_id: chatId!,
+        text,
+        ...(markup ? { reply_markup: markup } : {}),
+      })
+    ).message_id;
   const ok = await askIphone(
     config,
     { kind, target, ...(shot ? { shot } : {}) },
-    kiki
-      ? {
-          say: async (text, markup) => Number(((await kiki.markup(text, markup)) as { id?: number } | undefined)?.id) || 0,
-          photo: async (bytes, filename, caption) => void (await kiki.photo(bytes, filename, caption)),
-          clear: async () => {},
-          onHold: (f) => {
-            drop = f;
+    {
+      say: (text, markup) =>
+        via(
+          async () => Number(((await kiki!.markup(text, markup)) as { id?: number } | undefined)?.id) || 0,
+          () => tgSay(text, markup),
+        ),
+      photo: (bytes, filename, caption) =>
+        via(
+          async () => {
+            await kiki!.photo(bytes, filename, caption);
           },
-        }
-      : {
-          say: async (text, markup) =>
-            (
-              await bot!.tg.call<{ message_id: number }>("sendMessage", {
-                chat_id: chatId!,
-                text,
-                ...(markup ? { reply_markup: markup } : {}),
-              })
-            ).message_id,
-          photo: async (bytes, filename, caption) => void (await bot!.tg.sendPhoto({ chatId: chatId! }, bytes, filename, caption)),
-          clear: (messageId) => bot!.tg.clearMarkup({ chatId: chatId! }, messageId),
-          onHold: (f) => {
-            drop = f;
+          async () => {
+            await bot!.tg.sendPhoto({ chatId: chatId! }, bytes, filename, caption);
           },
-        },
+        ),
+      clear: (messageId) =>
+        via(
+          async () => {},
+          () => bot!.tg.clearMarkup({ chatId: chatId! }, messageId),
+        ),
+      onHold: (f) => {
+        drop = f;
+      },
+    },
   ).catch((e: unknown) => {
     console.log(`IPHONE_APPROVE_ERROR ${String(e).slice(0, 200)}`);
     return false;

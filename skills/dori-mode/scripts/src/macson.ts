@@ -20,7 +20,13 @@ import { run } from "./run.ts";
 import { smsFetchOf, waitSms } from "./sms.ts";
 
 const tgChatOf = (config: DoriConfig): MacChat | undefined => {
-  const bot = dorichatBot(config);
+  let bot: ReturnType<typeof dorichatBot>;
+  try {
+    bot = dorichatBot(config);
+  } catch (e) {
+    console.log(`MACSON_TG_CHAT_ERROR ${String(e).slice(0, 160)}`);
+    return undefined;
+  }
   const chatId = bot?.cfg.chatId;
   if (!bot || !chatId) return undefined;
   return {
@@ -31,18 +37,25 @@ const tgChatOf = (config: DoriConfig): MacChat | undefined => {
   };
 };
 
-/** 키키(도리톡)가 기본 창구다(설정 mac.chat). 텔레그램은 mac.chat === "telegram" 일 때만. 키키가 안 되면 텔레그램으로 받친다. */
+/** 키키(도리톡)가 기본 창구다(설정 mac.chat). 텔레그램은 mac.chat === "telegram" 일 때만. 키키가 거절하면 그때 텔레그램(있으면)으로 받친다. */
 export const chatOf = (config: DoriConfig): MacChat | undefined => {
-  const tg = tgChatOf(config);
   const mode = (config as { mac?: { chat?: string } }).mac?.chat ?? "kiki";
-  if (mode === "telegram") return tg;
+  if (mode === "telegram") return tgChatOf(config);
   const kiki = kikiChatOf(config);
-  if (!kiki) return tg;
-  if (!tg) return kiki;
+  if (!kiki) return tgChatOf(config);
+  let tg: MacChat | undefined | null = null;
+  const tgOf = () => (tg === null ? (tg = tgChatOf(config)) : tg);
+  const fallback = <T>(p: Promise<T>, k: (t: MacChat) => Promise<T>): Promise<T> =>
+    p.catch((e) => {
+      const t = tgOf();
+      if (!t) throw e;
+      console.log(`MACSON_CHAT_FALLBACK ${String(e).slice(0, 160)}`);
+      return k(t);
+    });
   return {
-    send: (text) => kiki.send(text).catch(() => tg.send(text)),
-    markup: (text, reply_markup) => kiki.markup(text, reply_markup).catch(() => tg.markup(text, reply_markup)),
-    photo: (bytes, filename, caption) => kiki.photo(bytes, filename, caption).catch(() => tg.photo(bytes, filename, caption)),
+    send: (text) => fallback(kiki.send(text), (t) => t.send(text)),
+    markup: (text, reply_markup) => fallback(kiki.markup(text, reply_markup), (t) => t.markup(text, reply_markup)),
+    photo: (bytes, filename, caption) => fallback(kiki.photo(bytes, filename, caption), (t) => t.photo(bytes, filename, caption)),
   };
 };
 

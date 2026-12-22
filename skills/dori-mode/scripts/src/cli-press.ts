@@ -8,6 +8,8 @@ import { openMacson } from "./macson.ts";
 const press: Command = async ({ positionals, config }) => {
   const data = positionals[0] ?? die("usage: dori press <callback data>");
   const opened = await openMacson(config);
+  // 맥손이 없거나 계약이 다르면 그 까닭을 보여 준다(cli-dorichat.ts 와 같은 말).
+  if ("why" in opened && /^(perm|mac):/.test(data)) die(opened.why.slice(0, 190));
   const macson = "api" in opened ? opened : undefined;
   const cp = macson?.api.parseConsentPress(data);
   if (macson && cp) {
