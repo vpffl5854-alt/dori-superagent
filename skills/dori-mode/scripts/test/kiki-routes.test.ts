@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCli } from "../src/cli-context.ts";
 import { sendFixes } from "../src/cli-fixer-decide.ts";
-import { pressCommands } from "../src/cli-press.ts";
+import { oneLine, pressCommands } from "../src/cli-press.ts";
 import type { DoriConfig } from "../src/config.ts";
 import { chatDeps } from "../src/doritalk-chat.ts";
 
@@ -208,6 +208,75 @@ test("approve iphone: 키키가 실패하면 텔레그램으로 받친다(가짜
     expect(await p.exited).toBe(1);
   } finally {
     void bad.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("press 한 줄: 여러 줄 fixer 답(gh 출력이 붙은 실패 등)은 한 줄로 접어 보낸다", () => {
+  expect(oneLine("fix-1: PR 검사가 초록이 아니에요\ngh: FAIL 1\n  FAIL 2  \n")).toBe("fix-1: PR 검사가 초록이 아니에요 gh: FAIL 1 FAIL 2");
+  expect(oneLine("  한 줄  ")).toBe("한 줄");
+});
+
+test("approve iphone: 사진은 키키로 갔는데 질문이 실패하면 텔레그램으로 받치며 사진도 그쪽으로 다시 보낸다", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-iphone-split-"));
+  const got: Record<string, unknown>[] = [];
+  const hub = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (req) => {
+      const u = new URL(req.url);
+      if (u.pathname === "/api/hub/state") return Response.json({ bots: [{ id: "b_m", room_id: "r_dori", name: "맥손" }] });
+      if (u.pathname === "/api/hub/send") {
+        const body = (await req.json()) as Record<string, unknown>;
+        got.push(body);
+        // 사진은 받고 질문(글)은 거절: say 가 실패해 텔레그램으로 받치는 길.
+        return body["photo"] ? Response.json({ id: 7 }) : new Response("nope", { status: 500 });
+      }
+      return new Response("nope", { status: 404 });
+    },
+  });
+  try {
+    const token = join(dir, "tok");
+    writeFileSync(token, "000:FAKE", { mode: 0o600 });
+    chmodSync(token, 0o600);
+    const shotDir = mkdtempSync(join(tmpdir(), "dori-iphone-"));
+    chmodSync(shotDir, 0o700);
+    const shot = join(shotDir, "screen.png");
+    writeFileSync(shot, "PNG", { mode: 0o600 });
+    chmodSync(shot, 0o600);
+    const config = join(dir, "config.json");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        stateDir: join(dir, "state"),
+        mac: { doritalk: { api: `http://127.0.0.1:${hub.port}/api` } },
+        dorichat: { tokenFile: token, ownerId: 1, chatId: 1 },
+      }),
+    );
+    const log = join(dir, "tg.log");
+    const p = Bun.spawn(
+      ["bun", "--preload", TG_PRELOAD, CLI, "approve", "iphone", "--kind", "결제", "--target", "결제 버튼", `--shot=${shot}`],
+      {
+        env: { ...process.env, DORI_CONFIG: config, DORITALK_HUB_KEY: "test-hub", FAKE_TG_LOG: log },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    let out = "";
+    for (let i = 0; i < 150; i++) {
+      out = existsSync(log) ? readFileSync(log, "utf8") : "";
+      if (out.includes("ip:go")) break;
+      await Bun.sleep(100);
+    }
+    expect(got.some((b) => b["photo"])).toBe(true);
+    expect(out).toContain("sendPhoto");
+    expect(out).toContain("sendMessage");
+    expect(out.indexOf("sendPhoto")).toBeLessThan(out.indexOf("sendMessage"));
+    expect(out).toContain("ip:go");
+    p.kill("SIGTERM");
+    expect(await p.exited).toBe(1);
+  } finally {
+    void hub.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
 });

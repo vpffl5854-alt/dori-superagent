@@ -5,6 +5,9 @@ import { parseFixPress } from "./fixer.ts";
 import { decideIphone, parseIphonePress } from "./iphone-approve.ts";
 import { openMacson } from "./macson.ts";
 
+/** 맥 다리는 명령 출력의 마지막 줄만 방에 올린다: 여러 줄 답(gh 출력이 붙은 실패 등)은 한 줄로 접어 보낸다. */
+export const oneLine = (s: string): string => s.replace(/\s*\n\s*/g, " ").trim();
+
 const press: Command = async ({ positionals, config }) => {
   const data = positionals[0] ?? die("usage: dori press <callback data>");
   const opened = await openMacson(config);
@@ -19,7 +22,7 @@ const press: Command = async ({ positionals, config }) => {
   const fp = parseFixPress(data);
   if (fp) {
     const r = await decideFix(config, fp.key, fp.action === "go");
-    console.log(r.line);
+    console.log(oneLine(r.line));
     if (r.deploy) await startDeploy(config, `${fp.key} 합쳐짐`);
     return;
   }

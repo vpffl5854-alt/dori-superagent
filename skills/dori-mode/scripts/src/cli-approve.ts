@@ -45,8 +45,14 @@ const approve: Command = async ({ config, positionals, opt }) => {
   };
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
-  // 키키로 보내고 거절(reject)이면 텔레그램(있으면)으로 받친다. 한 번 받치면 그 뒤도 텔레그램.
+  // 키키로 보내고 거절(reject)이면 텔레그램(있으면)으로 받친다. 한 번 받치면 그 뒤도 텔레그램이고,
+  // 사진이 이미 키키로 나갔으면 텔레그램에도 다시 보낸다(한 승인의 사진·질문이 두 채널로 쪼개지지 않게).
   let useTg = !kiki;
+  let lastPhoto: { bytes: Uint8Array<ArrayBuffer>; filename: string; caption: string } | undefined;
+  let photoOnKiki = false;
+  const tgPhoto = async (p: { bytes: Uint8Array<ArrayBuffer>; filename: string; caption: string }) => {
+    await bot!.tg.sendPhoto({ chatId: chatId! }, p.bytes, p.filename, p.caption);
+  };
   const via = async <T>(k: () => Promise<T>, t: () => Promise<T>): Promise<T> => {
     if (useTg) return t();
     try {
@@ -55,6 +61,7 @@ const approve: Command = async ({ config, positionals, opt }) => {
       if (!tgReady) throw e;
       console.log(`IPHONE_APPROVE_KIKI_FALLBACK ${String(e).slice(0, 160)}`);
       useTg = true;
+      if (photoOnKiki && lastPhoto) await tgPhoto(lastPhoto).catch(() => {});
       return t();
     }
   };
@@ -79,9 +86,11 @@ const approve: Command = async ({ config, positionals, opt }) => {
         via(
           async () => {
             await kiki!.photo(bytes, filename, caption);
+            lastPhoto = { bytes, filename, caption };
+            photoOnKiki = true;
           },
           async () => {
-            await bot!.tg.sendPhoto({ chatId: chatId! }, bytes, filename, caption);
+            await tgPhoto({ bytes, filename, caption });
           },
         ),
       clear: (messageId) =>
