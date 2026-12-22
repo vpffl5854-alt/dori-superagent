@@ -7,6 +7,8 @@ import { cleanHomes, homes } from "./iphone-fakes.ts";
 afterEach(cleanHomes);
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+// 진짜 8x8 PNG(깨진 "PNG" 3바이트를 보내 화면에 ? 가 그려진 사고 뒤, 시험 사진도 유효한 PNG 로).
+const SHOT_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGOQm3YHKxpiEgDjgmQBC4Y8DAAAAABJRU5ErkJggg==";
 const PRELOAD = join(import.meta.dir, "fixtures", "iphone", "fake-telegram.ts");
 
 /** A real `dori approve iphone` process on a temp state dir, its Telegram answered by the preload. */
@@ -17,9 +19,10 @@ const setup = (bot = true) => {
   writeFileSync(token, "000:FAKE", { mode: 0o600 });
   const config = join(home, "config.json");
   const dorichat = bot ? { tokenFile: token, ownerId: 1, chatId: 1 } : {};
-  writeFileSync(config, JSON.stringify({ stateDir: join(home, "state"), dorichat }));
+  // 이 시험은 텔레그램 길(가짜 텔레그램)을 본다: mac.chat 을 정해 키키 기본(실제 hub)으로 새지 않게.
+  writeFileSync(config, JSON.stringify({ stateDir: join(home, "state"), dorichat, mac: { chat: "telegram" } }));
   const shot = join(home, "screen.png");
-  writeFileSync(shot, "PNG", { mode: 0o600 });
+  writeFileSync(shot, Buffer.from(SHOT_PNG, "base64"), { mode: 0o600 });
   const log = join(home, "tg.log");
   const run = (...args: string[]) =>
     Bun.spawn(["bun", "--preload", PRELOAD, CLI, "approve", ...args], {

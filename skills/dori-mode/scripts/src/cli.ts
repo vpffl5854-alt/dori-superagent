@@ -12,6 +12,7 @@ import { incidentsCommands } from "./cli-incidents.ts";
 import { upstreamCommands } from "./cli-upstream.ts";
 import { briefingCommands } from "./cli-briefing.ts";
 import { briefingPressCommands } from "./cli-briefing-press.ts";
+import { pressCommands } from "./cli-press.ts";
 import { dorichatCommands } from "./cli-dorichat.ts";
 import { decisionsCommands } from "./cli-decisions.ts";
 import { vaultCommands } from "./cli-vault.ts";
@@ -134,6 +135,7 @@ const USAGE = `dori <command> [options]
   briefing [--no-send]                 morning briefing (finished/working/lost lanes, faults, shorts, approvals, cost) to Telegram
                                        and, unless briefing.doritalk is false, the same as a card in 도리톡's 도리 room
   briefing-press go|hold|drop <id>     a backlog button pressed on the 도리톡 card, taken like a 도리방 press
+  press <callback data>                a button pressed in 키키(도리톡): perm:·mac:·ip:·fx:, taken like a 도리방 press
   upstream [--report] | apply <branch>  merge the original repo in a throwaway worktree + CI; apply fast-forwards live after a yes
   incidents [--report]                 repeating faults in Dori's own logs; --report files issue + backlog + tells owner
   render-er <log-dir> [--rerun]        diagnose MoviePy/ffmpeg logs; --rerun runs only curable failed jobs via hooks.render
@@ -173,6 +175,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...briefingCommands,
   ...dorichatCommands,
   ...briefingPressCommands,
+  ...pressCommands,
   ...decisionsCommands,
   ...notifyCommands,
   ...macCommands,

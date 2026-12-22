@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { basename, dirname, join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
+import { kikiChatOf } from "./doritalk-chat.ts";
 import { FIX_PREFIX, type FixResult, fixAction, fixButtons, fixLine, parseResult } from "./fixer.ts";
 import { cfgOf, harnessOf, resultPath } from "./fixer-places.ts";
 import { run as realRun, type Runner } from "./run.ts";
@@ -84,16 +85,56 @@ export const decideFix = async (
 
 /** One 도리방 message per waiting result, with its buttons (fixer.ts fixButtons). */
 export const sendFixes = async (config: DoriConfig): Promise<number> => {
-  const bot = dorichatBot(config);
   const pending = pendingFixes(config);
-  if (!bot?.cfg.chatId) return 0;
-  for (const p of pending)
-    await bot.tg.call("sendMessage", {
-      chat_id: bot.cfg.chatId,
-      text: `[어젯밤 고친 것] ${fixLine(p.key, p.result)}`,
+  if (!pending.length) return 0;
+  // 키키가 기본 창구다(설정 mac.chat). 버튼 누름은 dori-skill press fx:go|drop:<key> 로 돌아온다.
+  const mode = (config as { mac?: { chat?: string } }).mac?.chat ?? "kiki";
+  const kiki = mode === "telegram" ? undefined : kikiChatOf(config);
+  let useKiki = Boolean(kiki);
+  // 텔레그램 열쇠는 한 번만 읽는다: dorichatBot 이 던져도 키키 길은 막지 않는다.
+  let tgRead = false;
+  let tgCache: { bot: NonNullable<ReturnType<typeof dorichatBot>>; chatId: number } | undefined;
+  const tgOf = () => {
+    if (!tgRead) {
+      tgRead = true;
+      try {
+        const bot = dorichatBot(config);
+        tgCache = bot?.cfg.chatId ? { bot, chatId: bot.cfg.chatId } : undefined;
+      } catch (e) {
+        console.log(`FIXES_TG_ERROR ${String(e).slice(0, 160)}`);
+      }
+    }
+    return tgCache;
+  };
+  type Fix = (typeof pending)[number];
+  const line = (p: Fix) => `[어젯밤 고친 것] ${fixLine(p.key, p.result)}`;
+  const tgSend = async (p: Fix) => {
+    const t = tgOf();
+    if (!t) return false;
+    await t.bot.tg.call("sendMessage", {
+      chat_id: t.chatId,
+      text: line(p),
       reply_markup: { inline_keyboard: [fixButtons(p.key, p.result)] },
     });
-  return pending.length;
+    return true;
+  };
+  let sent = 0;
+  for (const p of pending) {
+    if (useKiki && kiki) {
+      try {
+        await kiki.markup(line(p), {
+          inline_keyboard: [fixButtons(p.key, p.result).map((b) => ({ text: b.text, callback_data: b.callback_data }))],
+        });
+        sent++;
+        continue;
+      } catch (e) {
+        useKiki = false;
+        console.log(`FIXES_KIKI_ERROR ${String(e).slice(0, 160)}`);
+      }
+    }
+    if (await tgSend(p)) sent++;
+  }
+  return sent;
 };
 
 /**

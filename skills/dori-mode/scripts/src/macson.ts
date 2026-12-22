@@ -13,13 +13,20 @@ import { readSecretValue, writeSecretOnce } from "../../../../src/vault.ts";
 import { sendCmd } from "./browser-bridge.ts";
 import { type DoriConfig, expandHome } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
+import { kikiChatOf } from "./doritalk-chat.ts";
 import type { MacChat, MacConfig, MacHost, Macson } from "./macson-contract.ts";
 import { askOmoProvider, withImage } from "./omo-provider.ts";
 import { run } from "./run.ts";
 import { smsFetchOf, waitSms } from "./sms.ts";
 
-const chatOf = (config: DoriConfig): MacChat | undefined => {
-  const bot = dorichatBot(config);
+const tgChatOf = (config: DoriConfig): MacChat | undefined => {
+  let bot: ReturnType<typeof dorichatBot>;
+  try {
+    bot = dorichatBot(config);
+  } catch (e) {
+    console.log(`MACSON_TG_CHAT_ERROR ${String(e).slice(0, 160)}`);
+    return undefined;
+  }
   const chatId = bot?.cfg.chatId;
   if (!bot || !chatId) return undefined;
   return {
@@ -30,18 +37,67 @@ const chatOf = (config: DoriConfig): MacChat | undefined => {
   };
 };
 
+/** 키키(도리톡)가 기본 창구다(설정 mac.chat). 텔레그램은 mac.chat === "telegram" 일 때만. 키키가 거절하면 그때 텔레그램(있으면)으로 받친다. */
+export const chatOf = (config: DoriConfig): MacChat | undefined => {
+  const mode = (config as { mac?: { chat?: string } }).mac?.chat ?? "kiki";
+  if (mode === "telegram") return tgChatOf(config);
+  const kiki = kikiChatOf(config);
+  if (!kiki) return tgChatOf(config);
+  let tg: MacChat | undefined | null = null;
+  const tgOf = () => (tg === null ? (tg = tgChatOf(config)) : tg);
+  // 키키가 한 번 실패하면 이 인스턴스는 그 뒤로 텔레그램으로 고정한다(한 프롬프트가 두 곳으로 쪼개지거나 매번 timeout 을 다시 내지 않게).
+  let fellBack = false;
+  const call = async <T>(k: () => Promise<T>, t: (c: MacChat) => Promise<T>): Promise<T> => {
+    if (fellBack) {
+      const c = tgOf();
+      if (!c) throw new Error("키키에 못 보내고 텔레그램도 없어요");
+      return t(c);
+    }
+    try {
+      return await k();
+    } catch (e) {
+      const c = tgOf();
+      if (!c) throw e;
+      fellBack = true;
+      console.log(`MACSON_CHAT_FALLBACK ${String(e).slice(0, 160)}`);
+      return t(c);
+    }
+  };
+  return {
+    send: (text) =>
+      call(
+        () => kiki.send(text),
+        (c) => c.send(text),
+      ),
+    markup: (text, reply_markup) =>
+      call(
+        () => kiki.markup(text, reply_markup),
+        (c) => c.markup(text, reply_markup),
+      ),
+    photo: (bytes, filename, caption) =>
+      call(
+        () => kiki.photo(bytes, filename, caption),
+        (c) => c.photo(bytes, filename, caption),
+      ),
+  };
+};
+
 /** 슈퍼도리's MacHost: its config, 도리방 bot, `run`, browser bridge, SMS door, OmO providers and vault. */
-export const superagentHost = (config: DoriConfig): MacHost => ({
-  stateDir: config.stateDir,
-  mac: (config as { mac?: MacConfig }).mac ?? {},
-  chat: () => chatOf(config),
-  run,
-  browser: (cmd) => sendCmd(config, cmd),
-  sms: { fetch: () => smsFetchOf(), wait: waitSms },
-  ask: (provider, model, prompt, timeoutMs) => askOmoProvider(provider, model, prompt, timeoutMs),
-  withImage: (text, bytes) => withImage(text, bytes),
-  secrets: { read: (dir, name) => readSecretValue(dir, name), writeOnce: writeSecretOnce },
-});
+export const superagentHost = (config: DoriConfig): MacHost => {
+  // 말 걸기 창구는 처음 부를 때 한 번만 만든다: 맥손이 host.chat() 를 메시지마다 불러도 키키→텔레그램 고정(sticky)과 봇 캐시가 이어진다.
+  let chat: MacChat | undefined | null = null;
+  return {
+    stateDir: config.stateDir,
+    mac: (config as { mac?: MacConfig }).mac ?? {},
+    chat: () => (chat === null ? (chat = chatOf(config)) : chat),
+    run,
+    browser: (cmd) => sendCmd(config, cmd),
+    sms: { fetch: () => smsFetchOf(), wait: waitSms },
+    ask: (provider, model, prompt, timeoutMs) => askOmoProvider(provider, model, prompt, timeoutMs),
+    withImage: (text, bytes) => withImage(text, bytes),
+    secrets: { read: (dir, name) => readSecretValue(dir, name), writeOnce: writeSecretOnce },
+  };
+};
 
 /** Where 맥손's checkout is: `DORI_MACSON_DIR`, then config `macson.dir`, then `~/macson`. */
 export const macsonDir = (config: DoriConfig, env: NodeJS.ProcessEnv = process.env): string => {
