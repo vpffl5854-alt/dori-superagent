@@ -93,7 +93,7 @@ test("approve iphone: 키키로 [진행]/[버리기](ip:go/drop) 승인 요청�
     void server.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+});
 
 test("approve iphone: 키키가 실패하면 텔레그램으로 받친다(가짜 hub 500 + 가짜 텔레그램)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dori-iphone-fb-"));
@@ -123,7 +123,7 @@ test("approve iphone: 키키가 실패하면 텔레그램으로 받친다(가짜
     void bad.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+});
 
 test("approve iphone: 사진은 키키로 갔는데 질문이 실패하면 텔레그램으로 받치며 사진도 그쪽으로 다시 보낸다", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dori-iphone-split-"));
@@ -191,4 +191,4 @@ test("approve iphone: 사진은 키키로 갔는데 질문이 실패하면 텔�
     void hub.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+});
