@@ -37,19 +37,41 @@ test("no module imports a module that imports it back", () => {
   expect(cycles).toEqual([]);
 });
 
+const LOAD_AT_ONCE = 8;
+const LOAD_TIMEOUT_MS = 15_000;
+
 test("every module loads on its own in a fresh process", async () => {
   const files = modules().filter((file) => !ENTRY_ONLY.has(file));
   expect(files.length).toBeGreaterThan(50);
   const failures: string[] = [];
-  await Promise.all(
-    files.map(async (file) => {
-      const proc = Bun.spawn([process.execPath, "-e", `await import(${JSON.stringify(join(ROOT, file))})`], {
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [code, err] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-      if (code !== 0 || err.trim()) failures.push(`${file}: exit ${code} ${err.trim().split("\n")[0] ?? ""}`);
-    }),
-  );
-  expect(failures).toEqual([]);
+  let next = 0;
+  const load = async (file: string): Promise<string | undefined> => {
+    const proc = Bun.spawn([process.execPath, "-e", `await import(${JSON.stringify(join(ROOT, file))})`], {
+      cwd: ROOT,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill();
+    }, LOAD_TIMEOUT_MS);
+    const [code, err] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+    clearTimeout(timer);
+    if (timedOut) return `${file}: timed out after ${LOAD_TIMEOUT_MS}ms`;
+    if (code !== 0 || err.trim()) return `${file}: exit ${code} ${err.trim().split("\n")[0] ?? ""}`;
+    return undefined;
+  };
+  // A bounded pool with a per-child deadline: one spawn per module at once (241 fresh bun processes) and no deadline
+  // let a single stalled child hold the whole test until its 60s timeout.
+  const worker = async (): Promise<void> => {
+    while (next < files.length) {
+      const file = files[next++]!;
+      const failure = await load(file);
+      if (failure) failures.push(failure);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LOAD_AT_ONCE, files.length) }, worker));
+  expect(failures.sort()).toEqual([]);
 }, 60_000);
