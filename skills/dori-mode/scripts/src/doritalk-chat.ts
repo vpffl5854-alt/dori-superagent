@@ -15,11 +15,16 @@ export type KikiChatConfig = { readonly api?: string; readonly room?: string; re
 /** 운영 도리톡 hub(실제 주소). 시험에서는 여기로 못 보내게 막는다(2026-12-22: 시험이 운영 도리방에 승인 카드를 올린 사고). */
 const REAL_HUB = "doritalk.lsh5854.workers.dev";
 export const kikiChatTarget = (c: KikiChatConfig | undefined): { api: string; room?: string; bot: string } => {
-  const api = c?.api ?? process.env["DORITALK_API"] ?? SMS_API;
-  if (process.env["NODE_ENV"] === "test" && api.includes(REAL_HUB))
-    throw new Error(
-      "시험에서는 실제 도리톡(운영 hub)으로 못 보내요 — 가짜 mac.doritalk.api 를 두거나 mac.chat='telegram' 을 쓰세요",
-    );
+  const given = c?.api ?? process.env["DORITALK_API"];
+  // 시험에서는 설정이 비면(api 없음) 운영 주소(SMS_API)로 떨어지지 않고 여기서 실패한다: 아무것도 보내지 않는다.
+  if (process.env["NODE_ENV"] === "test") {
+    if (!given) throw new Error("시험에서는 mac.doritalk.api(가짜 hub)가 없으면 아무것도 보내지 않아요");
+    if (given.includes(REAL_HUB))
+      throw new Error(
+        "시험에서는 실제 도리톡(운영 hub)으로 못 보내요 — 가짜 mac.doritalk.api 를 두거나 mac.chat='telegram' 을 쓰세요",
+      );
+  }
+  const api = given ?? SMS_API;
   return { api, bot: c?.bot ?? "맥손", ...(c?.room ? { room: c.room } : {}) };
 };
 
