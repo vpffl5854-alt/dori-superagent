@@ -233,13 +233,14 @@ test("kikiChatOf: 바깥에서 온 글·사진 설명·버튼 라벨의 [[버튼
   expect(btns[0]!._l).toBe("[\u200b[버튼:x]]");
 });
 
-test("시험에서는 실제 도리톡(운영 hub)으로 못 보낸다 — 기본 api 가 운영 주소면 거부", () => {
+test("시험에서는 설정이 비면 아무것도 보내지 않고, 운영 주소는 거부한다", () => {
   const saved = process.env["DORITALK_API"];
   delete process.env["DORITALK_API"];
   try {
     const cfg = { mac: {} } as unknown as DoriConfig;
-    expect(() => kikiChatOf(cfg)).toThrow("실제 도리톡");
-    expect(() => chatOf(cfg)).toThrow("실제 도리톡");
+    expect(() => kikiChatOf(cfg)).toThrow("아무것도 보내지 않아요");
+    expect(() => chatOf(cfg)).toThrow("아무것도 보내지 않아요");
+    expect(() => kikiChatTarget(undefined)).toThrow("아무것도 보내지 않아요");
     expect(() => kikiChatTarget({ api: "https://doritalk.lsh5854.workers.dev/api" })).toThrow("시험에서는");
     expect(kikiChatTarget({ api: "http://127.0.0.1:9/api" }).api).toBe("http://127.0.0.1:9/api");
   } finally {
