@@ -5,9 +5,10 @@ import { join, resolve } from "node:path";
 import type { IncidentsConfig } from "./cli-incidents.ts";
 import { type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
+import { postDoritalkAsk } from "./doritalk-notify.ts";
 import { cfgOf } from "./fixer-places.ts";
 import { run } from "./run.ts";
-import { type SyncResult, syncBrief, syncKey, syncMessage } from "./upstream.ts";
+import { type SyncResult, syncAsk, syncBrief, syncKey, syncMessage } from "./upstream.ts";
 
 export type UpstreamConfig = { readonly branch?: string; readonly upstream?: string; readonly push?: string };
 
@@ -122,8 +123,11 @@ const upstream: Command = async ({ positionals, values, config }) => {
       { timeoutMs: 60_000 },
     );
   }
-  for (const argv of [inc.notifyArgv, inc.leadArgv])
-    if (argv?.length) await run(fill(argv, { text }), { timeoutMs: 60_000 });
+  // A question (ready/red) goes to 키키 with [승인]/[거절] buttons; when 키키 is off or refuses, the configured notify route still rings.
+  const ask = syncAsk(r, key);
+  const asked = ask ? await postDoritalkAsk(config, text, ask) : "off";
+  if (asked !== "sent" && inc.notifyArgv?.length) await run(fill(inc.notifyArgv, { text }), { timeoutMs: 60_000 });
+  if (inc.leadArgv?.length) await run(fill(inc.leadArgv, { text }), { timeoutMs: 60_000 });
   writeFileSync(statePath, JSON.stringify({ head: r.head, kind: r.kind, at: new Date().toISOString() }));
   console.log(`UPSTREAM_REPORTED ${key}`);
 };

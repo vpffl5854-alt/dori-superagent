@@ -16,6 +16,31 @@ export const riskyCommits = (commits: readonly string[]): string[] =>
 
 export const syncKey = (upstreamHead: string): string => `upstream-${upstreamHead.slice(0, 8)}`;
 
+/**
+ * The [승인]/[거절] buttons for a sync question in 키키: a press comes back as `dori-skill press up:go|no:<key>` and is
+ * handed to the lead as the words the owner used to type ("지브 승인: upstream-…" / "지브 거절: upstream-…").
+ * A conflict is not a question: it only says a lane will try, so it gets no buttons.
+ */
+export type SyncPress = { readonly key: string; readonly go: boolean };
+
+export const syncAsk = (
+  r: SyncResult,
+  key: string,
+): readonly { readonly label: string; readonly callback: string }[] | undefined =>
+  r.kind === "ready" || r.kind === "red"
+    ? [
+        { label: "승인", callback: `up:go:${key}` },
+        { label: "거절", callback: `up:no:${key}` },
+      ]
+    : undefined;
+
+export const parseSyncPress = (data: string): SyncPress | undefined => {
+  const m = /^up:(go|no):(upstream-[A-Za-z0-9._-]{1,60})$/.exec(data);
+  return m?.[1] && m[2] ? { key: m[2], go: m[1] === "go" } : undefined;
+};
+
+export const syncPressLead = (p: SyncPress): string => `${p.go ? "지브 승인" : "지브 거절"}: ${p.key}`;
+
 export const syncMessage = (r: SyncResult, key: string): string | null => {
   if (r.kind === "level") return null;
   const n = r.commits.length;

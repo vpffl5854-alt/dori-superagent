@@ -19,6 +19,8 @@ export type DoritalkBriefingConfig =
       readonly bot?: string;
     };
 export type BriefingItem = { readonly id: string; readonly label: string };
+/** A press button on the hub message (`btns`): label up to 30 characters, callback the shape `dori press` takes. */
+export type DoritalkPress = { readonly label: string; readonly callback: string };
 type Bot = { readonly id: string; readonly room_id: string; readonly name: string };
 
 /** 도리톡 cuts a message at 4000 characters; the card stays under it with the buttons whole. */
@@ -36,6 +38,16 @@ const DORI_ROOM = "r_dori";
 const TIMEOUT_MS = 10_000;
 
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+/** The hub's press buttons (`btns`): what the app looks up by label when the owner taps one (`/api/press`). */
+const pressBody = (
+  presses: readonly DoritalkPress[] | undefined,
+): { btns: { _l: string; _c: string }[] } | undefined => {
+  const btns = (presses ?? [])
+    .map((p) => ({ _l: cut(p.label.trim(), LABEL_MAX), _c: p.callback }))
+    .filter((p) => p._l && /^[\w:.-]{1,80}$/.test(p._c))
+    .slice(0, 8);
+  return btns.length ? { btns } : undefined;
+};
 /** The card leaves out the weather line (`[날씨] …`), the briefing text's last line; every other line stays. */
 const withoutWeather = (text: string): string =>
   text
@@ -85,12 +97,16 @@ export const doritalkDeps: DoritalkDeps = {
   },
 };
 
-/** Posts the card. Returns "off", "sent", or why it was not posted (never the door's own words); it never throws. */
+/**
+ * Posts the card. Returns "off", "sent", or why it was not posted (never the door's own words); it never throws.
+ * With `presses` the message carries the hub's press buttons ([승인]/[거절]): a tap comes back as `dori-skill press`.
+ */
 export const postDoritalk = async (
   c: DoritalkBriefingConfig | undefined,
   text: string,
   items: readonly BriefingItem[],
   deps: DoritalkDeps = doritalkDeps,
+  presses?: readonly DoritalkPress[],
 ): Promise<string> => {
   const t = doritalkTarget(c);
   if (!t) return "off";
@@ -113,7 +129,7 @@ export const postDoritalk = async (
     const r = await deps.fetch(`${t.api}/hub/send`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ member: bot.id, text: doritalkCard(text, items) }),
+      body: JSON.stringify({ member: bot.id, text: doritalkCard(text, items), ...pressBody(presses) }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     return r.ok ? "sent" : `도리톡에 못 올렸어요 (${r.status})`;

@@ -5,6 +5,7 @@ import {
   amountOf,
   type Bounty,
   type BountyIssue,
+  bountyAsk,
   bountyBrief,
   bountyKey,
   bountyLine,
@@ -16,6 +17,7 @@ import {
 import type { IncidentsConfig } from "./cli-incidents.ts";
 import { type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
+import { postDoritalkAsk } from "./doritalk-notify.ts";
 import { type GhIssue, huntBrief, huntKey, huntLine, ISSUE_FIELDS, pickIssues } from "./hunt.ts";
 import { run } from "./run.ts";
 
@@ -164,8 +166,10 @@ const bounty: Command = async ({ values, config }) => {
         { timeoutMs: 60_000 },
       );
     const text = `💰 [현상금] ${b.amount ? `$${b.amount}` : "금액 미상"} · ${b.issue.repository.nameWithOwner} (⭐${b.stars})\n${b.issue.title}\n${b.issue.url}\n도전할까? 지브가 "ㅇㅇ"하면 리드가 레인을 연다 (${key}). 경쟁이 있어 못 받을 수도 있다.`;
-    for (const argv of [cfg.notifyArgv, cfg.leadArgv])
-      if (argv?.length) await run(fill(argv, { text }), { timeoutMs: 60_000 });
+    // 키키 gets the question with [승인]/[거절] buttons; when 키키 is off or refuses, the configured notify route still rings.
+    if ((await postDoritalkAsk(config, text, bountyAsk(key))) !== "sent" && cfg.notifyArgv?.length)
+      await run(fill(cfg.notifyArgv, { text }), { timeoutMs: 60_000 });
+    if (cfg.leadArgv?.length) await run(fill(cfg.leadArgv, { text }), { timeoutMs: 60_000 });
     seen.add(b.issue.url);
     console.log(`BOUNTY_REPORTED ${key}`);
   }
