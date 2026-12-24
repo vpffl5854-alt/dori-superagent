@@ -81,6 +81,25 @@ export const bountyKey = (b: Bounty): string =>
     ?.toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")}-${b.issue.number}`.slice(0, 60);
 
+/**
+ * The [승인]/[거절] buttons for a bounty question in 키키: `bn:go|no:<key>` comes back as a `dori-skill press` and is
+ * handed to the lead as "지브 승인: bounty-… 고쳐라" (lead.md) or "지브 거절: bounty-…".
+ */
+export type BountyPress = { readonly key: string; readonly go: boolean };
+
+export const bountyAsk = (key: string): readonly { readonly label: string; readonly callback: string }[] => [
+  { label: "승인", callback: `bn:go:${key}` },
+  { label: "거절", callback: `bn:no:${key}` },
+];
+
+export const parseBountyPress = (data: string): BountyPress | undefined => {
+  const m = /^bn:(go|no):(bounty-[A-Za-z0-9._-]{1,60})$/.exec(data);
+  return m?.[1] && m[2] ? { key: m[2], go: m[1] === "go" } : undefined;
+};
+
+export const bountyPressLead = (p: BountyPress): string =>
+  p.go ? `지브 승인: ${p.key} 고쳐라` : `지브 거절: ${p.key}`;
+
 export const bountyBrief = (b: Bounty): string =>
   [
     `# ${bountyKey(b)}: ${b.issue.repository.nameWithOwner}#${b.issue.number}${b.amount ? ` ($${b.amount})` : ""}`,
