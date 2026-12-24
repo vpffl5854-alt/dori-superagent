@@ -134,6 +134,7 @@ test("press up:go 는 리드에게 '지브 승인: upstream-…' 한 줄, 두 �
   try {
     const one = await quietly(() => pressData(config, `up:go:${KEY}`));
     expect(one.value).toBe(true);
+    expect(one.out).toEqual([`${KEY}: 승인됨`]);
     expect(calls()).toHaveLength(1);
     expect(calls()[0]).toMatch(/send lead --text 지브 승인: upstream-d97d3e69$/);
     expect(JSON.parse(readFileSync(join(stateDir, "approve-pressed.json"), "utf8"))).toEqual({ [KEY]: "go" });
@@ -153,9 +154,12 @@ test("press up:go 는 리드에게 '지브 승인: upstream-…' 한 줄, 두 �
 test("press up:no·bn:go·bn:no 는 거절과 현상금 승인 문구를 리드에게 보낸다", async () => {
   const { home, config, calls } = world();
   try {
-    await quietly(() => pressData(config, `up:no:upstream-11112222`));
-    await quietly(() => pressData(config, `bn:go:${BKEY}`));
-    await quietly(() => pressData(config, `bn:no:bounty-other-456`));
+    const no = await quietly(() => pressData(config, `up:no:upstream-11112222`));
+    const bountyGo = await quietly(() => pressData(config, `bn:go:${BKEY}`));
+    const bountyNo = await quietly(() => pressData(config, `bn:no:bounty-other-456`));
+    expect(no.out).toEqual(["upstream-11112222: 거절됨"]);
+    expect(bountyGo.out).toEqual([`${BKEY}: 승인됨`]);
+    expect(bountyNo.out).toEqual(["bounty-other-456: 거절됨"]);
     expect(calls()).toEqual([
       `send lead --text 지브 거절: upstream-11112222`,
       `send lead --text 지브 승인: ${BKEY} 고쳐라`,
