@@ -56,7 +56,7 @@ const decideAsk = async (
   }
   mkdirSync(config.stateDir, { recursive: true });
   writeFileSync(path, JSON.stringify({ ...read(), [p.key]: p.go ? "go" : "no" }));
-  say(`${p.key}: ${p.go ? "승인" : "거절"} — 리드에게 알렸어요`);
+  say(`${p.key}: ${p.go ? "승인됨" : "거절됨"}`);
   return true;
 };
 
