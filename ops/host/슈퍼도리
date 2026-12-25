@@ -26,6 +26,7 @@ OMO_BIN="$(ls -d "$HOME"/.omo/binary-runtime/*/omo 2>/dev/null | sort -V | tail 
 # 규칙 정본: prompts/lead.md 의 "모델 규칙".
 MODEL="${SUPERDORI_MODEL:-oc-hyeon/deepseek-v4.1-flash-free}"
 LEAD_MODEL="${SUPERDORI_LEAD_MODEL:-hive/deepseek-ai/deepseek-v4.1-flash-1214}"
+DUTY_MODEL="${SUPERDORI_DUTY_MODEL:-anthropic-subscription/claude-sonnet-5-6}"
 
 say() { printf '%s\n' "$*"; }
 
@@ -148,7 +149,7 @@ hourly=$(ensure_tab "hourly-loop")
 [ -n "$lead" ] || { say "리드 탭의 터미널을 못 찾았어." >&2; exit 1; }
 
 start_omo "$lead" "lead.md" "" "$LEAD_MODEL"
-start_omo "$duty" "duty.md" ""
+start_omo "$duty" "duty.md" "" "$DUTY_MODEL"
 start_cmd "$duty_loop" "cd $REPO && DORI_HOME=\$HOME/.dori-superagent DORI_RUNTIME=hc $HOME/.bun/bin/bun src/cli.ts duty --interval 60" "duty --interval"
 start_cmd "$hourly" "cd $REPO && DORI_HOME=\$HOME/.dori-superagent DORI_RUNTIME=hc $HOME/.bun/bin/bun src/cli.ts loop --max-lanes 3 --max-starts 1" "cli.ts loop"
 
