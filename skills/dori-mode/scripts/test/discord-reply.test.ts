@@ -58,6 +58,27 @@ test("answerText never posts the routing line, and needs an answer after it", ()
   expect(answerText({ content: [{ type: "tool_use", id: "t" }] })).toBeUndefined();
 });
 
+test("answerText rejects bridge bookkeeping and keeps a normal answer", () => {
+  const content = (text: string) => ({ content: [{ type: "text", text }] });
+  expect(answerText(content("state/discord-reply-pending.json을 직접 덮어쓰는 판단을 반복합니다."))).toBeUndefined();
+  expect(answerText(content("내부 메모: 답장 배관을 확인하는 중입니다."))).toBeUndefined();
+  expect(answerText(content("짧은 정상 답입니다."))).toBe("짧은 정상 답입니다.");
+});
+
+test("lastAnswer skips internal candidates and selects the final reply", () => {
+  const dir = mkdtempSync(join(tmpdir(), "discord-answer-candidates-"));
+  try {
+    const path = join(dir, "session.jsonl");
+    const line = (text: string) =>
+      `${JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text }] } })}\n`;
+    writeFileSync(path, line("state/discord-reply-pending.json을 조작하겠습니다."));
+    writeFileSync(path, line("이 질문에 대한 최종 답입니다."), { flag: "a" });
+    expect(lastAnswer(path, 0)).toBe("이 질문에 대한 최종 답입니다.");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("lastAnswer reads only what was written after the offset", () => {
   const dir = mkdtempSync(join(tmpdir(), "discord-reply-"));
   try {

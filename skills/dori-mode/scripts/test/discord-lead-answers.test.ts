@@ -129,6 +129,43 @@ test("the line the pane writes first is not the answer: the room gets the last o
     expect(sent(posts(seen)[0])["content"]).toBe("sume은 이름이 같은 게 둘이라 어느 쪽인지에 따라 답이 갈려.");
   }));
 
+test("internal bridge notes are skipped, the final reply posts once, and pending state is cleared", () =>
+  withState(async (stateDir) => {
+    const sessionLog = join(stateDir, "lead.jsonl");
+    writeFileSync(sessionLog, "");
+    const { http, seen } = fakeHttp(() => ok({ id: "99" }));
+    let status = "idle";
+    const rts = {
+      for: () => ({
+        list: async () => [{ ref: { runtime: "hc", id: "t88" }, status }],
+        deliver: async () => ({ kind: "delivered" }),
+        read: async () => "",
+      }),
+    } as unknown as ChosenRuntimes;
+    const replies = repliesFor(http, stateDir, "hc:t88", rts, { pollMs: 10 });
+    try {
+      expect(await replies.enqueue({ channel: "c1", messageId: "13", sessionPath: sessionLog })).toBe(true);
+      status = "working";
+      appendFileSync(sessionLog, assistant("state/discord-reply-pending.json을 직접 덮어쓰는 판단을 반복합니다."));
+      appendFileSync(sessionLog, assistant("지금 확인한 내용은 이 답 하나입니다."));
+      status = "idle";
+      const deadline = Date.now() + 3_000;
+      while (posts(seen).length === 0 && Date.now() < deadline) await Bun.sleep(5);
+      const pendingPath = join(stateDir, "discord-reply-pending.json");
+      while (Date.now() < deadline) {
+        try {
+          if (readFileSync(pendingPath, "utf8").trim() === "[]") break;
+        } catch {}
+        await Bun.sleep(5);
+      }
+    } finally {
+      replies.stop();
+    }
+    expect(posts(seen)).toHaveLength(1);
+    expect(sent(posts(seen)[0])["content"]).toBe("지금 확인한 내용은 이 답 하나입니다.");
+    expect(JSON.parse(readFileSync(join(stateDir, "discord-reply-pending.json"), "utf8"))).toEqual([]);
+  }));
+
 test("the room's pane is found by its name when a restart gave it a new address", () =>
   withState(async (stateDir) => {
     const sessionsDir = join(stateDir, "sessions");

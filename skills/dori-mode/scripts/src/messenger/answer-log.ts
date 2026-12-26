@@ -16,6 +16,18 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
  */
 const META_LINE = /^\s*(I read this as\b|Ask:|wanted:|For you:|Now:|Next:|HANDOFF\b)/i;
 
+/** Text about the bridge's own state is never a room answer, even when the pane writes it as assistant text. */
+const INTERNAL_CONTENT = [
+  /(?:state\/\s*)?discord-reply-pending\.json\b/i,
+  /(?:discord-)?reply-pending\.json\b/i,
+  /\b(?:pending|reply)[ -_]?(?:file|pipeline|plumbing)\b/i,
+  /\b(?:pending|reply)\b[^\n]*(?:write|overwrite|manipulat|directly|덮어쓰|조작)/i,
+  /(?:내부\s*(?:메모|판단)|반복\s*판단|답장\s*(?:배관|파이프라인)|대기\s*(?:파일|배관))/i,
+  /\b(?:internal (?:note|reasoning)|reply pipeline|pending file|repeated judgment)\b/i,
+] as const;
+
+const isInternalContent = (text: string): boolean => INTERNAL_CONTENT.some((pattern) => pattern.test(text));
+
 /**
  * The answer text of one assistant message, or undefined for a message that carries none (a tool call only).
  * Leading lines the pane writes for itself are dropped; a message that is nothing but those lines is no answer, and
@@ -32,7 +44,7 @@ export const answerText = (message: unknown): string | undefined => {
     .map((p) => p.text)
     .join("\n")
     .trim();
-  if (!text) return undefined;
+  if (!text || isInternalContent(text)) return undefined;
   const lines = text.split("\n");
   let first = 0;
   while (first < lines.length && META_LINE.test(lines[first] ?? "")) first += 1;
