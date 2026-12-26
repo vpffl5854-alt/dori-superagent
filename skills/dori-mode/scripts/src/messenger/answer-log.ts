@@ -16,6 +16,21 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
  */
 const META_LINE = /^\s*(I read this as\b|Ask:|wanted:|For you:|Now:|Next:|HANDOFF\b)/i;
 
+/** The bridge's concrete bookkeeping marker, not general words such as `pending`, `reply`, or `pipeline`. */
+const INTERNAL_CONTENT = [/\b[\w.-]+-reply-pending\.json\b/i] as const;
+const INTERNAL_LABEL = /^\s*(?:내부\s*(?:메모|판단)|답장\s*배관|internal\s+(?:note|reasoning)|reply\s+pipeline)\s*:/i;
+
+/** Only a message explicitly labelled as internal, or made entirely of bookkeeping lines, is excluded. */
+const isInternalContent = (text: string): boolean => {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return false;
+  if (INTERNAL_LABEL.test(lines[0] ?? "")) return true;
+  return lines.every((line) => INTERNAL_CONTENT.some((pattern) => pattern.test(line)));
+};
+
 /**
  * The answer text of one assistant message, or undefined for a message that carries none (a tool call only).
  * Leading lines the pane writes for itself are dropped; a message that is nothing but those lines is no answer, and
@@ -36,7 +51,8 @@ export const answerText = (message: unknown): string | undefined => {
   const lines = text.split("\n");
   let first = 0;
   while (first < lines.length && META_LINE.test(lines[first] ?? "")) first += 1;
-  return lines.slice(first).join("\n").trim() || undefined;
+  const answer = lines.slice(first).join("\n").trim();
+  return !answer || isInternalContent(answer) ? undefined : answer;
 };
 
 /** The last assistant answer in a session log written after `fromOffset`, or undefined when there is none yet. */
