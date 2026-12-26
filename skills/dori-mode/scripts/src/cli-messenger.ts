@@ -7,7 +7,7 @@ import { deliver } from "./cli-memory.ts";
 import { formatInbound } from "./messenger/discord-message.ts";
 import { DiscordInbound } from "./messenger/discord-inbound.ts";
 import { startDiscordReplies } from "./messenger/discord-answers.ts";
-import { addressedElsewhere, renewBotBudget } from "./messenger/discord-bot-replies.ts";
+import { keptFromLane, renewBotBudget } from "./messenger/discord-bot-replies.ts";
 import { noteStopWord } from "./messenger/discord-bot-guard.ts";
 import { missedTalk } from "./messenger/discord-missed.ts";
 import { sessionPathForPane } from "./messenger/pane.ts";
@@ -172,8 +172,8 @@ const discordInbound = async (config: DoriConfig): Promise<void> => {
       }
       renewBotBudget(stateDir, i.channel);
       noteStopWord(stateDir, i.channel, i.text);
-      // 지브가 다른 봇을 지정한 글에는 끼어들지 않는다(장부 2026-11-29): 로그에만 남는다.
-      if (addressedElsewhere(i)) return;
+      // 남이 답장한 글은 도리도 낀다(2026-12-26). 지브가 다른 봇을 지정한 글에는 끼어들지 않는다(장부 2026-11-29): 로그에만 남는다.
+      if (keptFromLane(i, config.discordOwner)) return;
       void replies.enqueueResolved(i);
     },
     (line) => console.error(`[${new Date().toISOString().replace(/\.\d+Z$/, "Z")}] discord gateway: ${line}`),

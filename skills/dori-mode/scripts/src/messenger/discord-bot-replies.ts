@@ -46,6 +46,16 @@ export const addressedElsewhere = (i: Pick<Inbound, "author" | "text" | "mention
   return mentionsOthers || repliesToOther;
 };
 
+/**
+ * Whether a person's post stays out of the lane. The owner's mention of or reply to someone else is an order to them.
+ * Anyone else's reply is still room talk Dori may join (지브 2026-12-26); their mention of someone else is not.
+ * Without a configured owner every addressed post stays out, as before.
+ */
+export const keptFromLane = (
+  i: Pick<Inbound, "author" | "text" | "mentions" | "replyToAuthor">,
+  owner: string | undefined,
+): boolean => addressedElsewhere(i) && (owner === undefined || i.author === owner || i.replyToAuthor === undefined);
+
 /** How many bot posts in one channel are answered, all bots together, between two posts by a person. */
 export const BOT_REPLY_BUDGET = 8;
 
