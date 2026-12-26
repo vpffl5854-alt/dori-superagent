@@ -90,12 +90,8 @@ export const startDiscordReplies = (
     stateDir,
     selfId: config.discordSelfId ?? "",
     note: (line) => note(stateDir, line, "discord"),
-    answer: async (inbound) => {
-      const answered = await askLead(inbound);
-      if (answered) return answered;
-      const sessionLog = await sessionPath();
-      return sessionLog ? lastAnswer(sessionLog, 0) : undefined;
-    },
+    // No new answer means nothing to add: an earlier answer in the log belongs to another post.
+    answer: askLead,
   });
 
   return {

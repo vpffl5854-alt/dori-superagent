@@ -7,7 +7,8 @@ import { deliver } from "./cli-memory.ts";
 import { formatInbound } from "./messenger/discord-message.ts";
 import { DiscordInbound } from "./messenger/discord-inbound.ts";
 import { startDiscordReplies } from "./messenger/discord-answers.ts";
-import { addressedElsewhere } from "./messenger/discord-bot-replies.ts";
+import { addressedElsewhere, renewBotBudget } from "./messenger/discord-bot-replies.ts";
+import { noteStopWord } from "./messenger/discord-bot-guard.ts";
 import { missedTalk } from "./messenger/discord-missed.ts";
 import { sessionPathForPane } from "./messenger/pane.ts";
 import {
@@ -169,6 +170,8 @@ const discordInbound = async (config: DoriConfig): Promise<void> => {
         void replies.enqueueBot(i);
         return;
       }
+      renewBotBudget(stateDir, i.channel);
+      noteStopWord(stateDir, i.channel, i.text);
       // 지브가 다른 봇을 지정한 글에는 끼어들지 않는다(장부 2026-11-29): 로그에만 남는다.
       if (addressedElsewhere(i)) return;
       void replies.enqueueResolved(i);
