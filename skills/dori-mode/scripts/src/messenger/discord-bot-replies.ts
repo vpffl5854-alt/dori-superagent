@@ -2,10 +2,10 @@
  * A bot's post that called Dori, answered in the room: the lead pane is for the human, and a bot that mentions Dori
  * or replies to Dori's own post gets its answer where it asked, without spending a lead turn.
  *
- * Only that bot is answered. Anything else a bot says is bot-to-bot chatter: it is logged and left alone, because a
- * bot that answers every post gets answered by every other bot that does the same, and the room loops (2026-11-17,
- * 상디). The budget is per channel and per bot and survives a restart, so a bot that calls Dori every second is
- * answered a few times and then left to the lead.
+ * Room talk that is not addressed to someone else is offered too, and the answerer says nothing when it has nothing
+ * to add. A bot that answers every post gets answered by every other bot that does the same, and the room loops
+ * (2026-11-17, 상디), so each bot has a budget per channel. A person's post renews it: without that the count only
+ * grew, and from 2026-11-17 on Dori never answered a bot again.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,8 +43,8 @@ export const addressedElsewhere = (i: Pick<Inbound, "author" | "text" | "mention
   return mentionsOthers || repliesToOther;
 };
 
-/** How many of one bot's calls in one channel are answered in the room before it is left to the lead. */
-export const BOT_REPLY_BUDGET = 6;
+/** How many of one bot's posts in one channel are answered between two posts by a person. */
+export const BOT_REPLY_BUDGET = 3;
 
 /** The answer that has no content, which the room must never receive. */
 export const EMPTY_BOT_REPLY = /^\s*>\s[^\n]*\n+\s*\S+\s*말에 답한다\.?\s*$/;
@@ -80,6 +80,8 @@ export const botCall = (
     selfId !== "" && (inbound.replyToAuthor === selfId || inbound.replyToAuthor?.toLowerCase() === DORI_NAME);
   if (replied) return `replied to ${DORI_NAME}`;
   if (called) return `called ${DORI_NAME}`;
+  // A post that mentions or replies to someone else is theirs to answer.
+  if (addressedElsewhere(inbound)) return null;
   // Any other bot post is still offered to the answerer: a person reads the room and speaks when there is something to
   // add or push back on, and says nothing when there is not. `hasContent` below drops an empty answer.
   return "room talk";
@@ -111,6 +113,14 @@ const writeBudget = (path: string, budget: BotBudget): void => {
   try {
     writeFileSync(path, JSON.stringify(budget, null, 1));
   } catch {}
+};
+
+/** A person spoke in the channel: every bot's budget there starts over. */
+export const renewBotBudget = (stateDir: string, channel: string): void => {
+  const path = join(stateDir, "discord-bot-replies.json");
+  const counts = readBudget(path);
+  if (!counts[channel]) return;
+  writeBudget(path, Object.fromEntries(Object.entries(counts).filter(([id]) => id !== channel)));
 };
 
 /**

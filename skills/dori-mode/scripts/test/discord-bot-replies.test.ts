@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import { startDiscordReplies } from "../src/messenger/discord-answers.ts";
-import { BOT_REPLY_BUDGET, botAnswerer, botCall, DORI_NAME, hasContent } from "../src/messenger/discord-bot-replies.ts";
+import { BOT_REPLY_BUDGET, botAnswerer, botCall, DORI_NAME, hasContent, renewBotBudget } from "../src/messenger/discord-bot-replies.ts";
 import type { Inbound } from "../src/messenger/discord-gateway.ts";
 import { toInbound } from "../src/messenger/discord-message.ts";
 import { Discord } from "../src/messenger/discord.ts";
@@ -198,3 +198,27 @@ test("hasContent refuses blank text and the quote-only line, and keeps a real an
   expect(hasContent("(봇 리액션이라 답·메모 없이 대기)")).toBe(false);
   expect(hasContent(ANSWER)).toBe(true);
 });
+
+test("a bot post addressed to someone else is left alone unless it also calls Dori", () => {
+  const toPerson = botPost({ replyTo: { id: "7", author: { id: "u1", username: "room-owner" } } });
+  const mentionsOther = botPost({ mentions: [{ id: "u1", username: "room-owner" }] });
+  const both = botPost({ text: "@dori 이것도 봐", mentions: [{ id: "u1", username: "room-owner" }] });
+  expect(botCall(toPerson, SELF_ID)).toBeNull();
+  expect(botCall(mentionsOther, SELF_ID)).toBeNull();
+  expect(botCall(both, SELF_ID)).toBe(`called ${DORI_NAME}`);
+});
+
+test("a person's post renews the budget of that channel only", () =>
+  withState(async (stateDir) => {
+    const { http } = fakeHttp((_, n) => ok({ id: String(n) }));
+    const answer = answererFor(http, stateDir, async () => ANSWER);
+    for (let i = 0; i < BOT_REPLY_BUDGET; i++) await answer(callsDori(String(10 + i)));
+    await answer(botPost({ id: "20", channel_id: "c2" }));
+    expect(await answer(callsDori("30"))).toBe(false);
+    renewBotBudget(stateDir, "c1");
+    expect(await answer(callsDori("31"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(stateDir, "discord-bot-replies.json"), "utf8"))).toEqual({
+      c2: { 상디: 1 },
+      c1: { 상디: 1 },
+    });
+  }));
