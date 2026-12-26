@@ -67,6 +67,7 @@ const withState = async (run: (stateDir: string) => Promise<void> | void): Promi
 };
 
 const notes: string[] = [];
+let tick = 0;
 
 const answererFor = (http: Http, stateDir: string, answer: (i: Inbound) => Promise<string | undefined>) =>
   botAnswerer({
@@ -75,6 +76,9 @@ const answererFor = (http: Http, stateDir: string, answer: (i: Inbound) => Promi
     selfId: SELF_ID,
     note: (line) => notes.push(line),
     answer,
+    // Each look at the clock is a minute later, so the minimum gap never waits in a test.
+    now: () => (tick += 60_000),
+    sleep: async () => {},
   });
 
 const log = (stateDir: string): string => readFileSync(join(stateDir, "discord-replies.log"), "utf8");
@@ -121,30 +125,15 @@ test("a quote-only '말에 답한다' answer is never posted, and spends no budg
     expect(notes.at(-1)).toContain("no answer with content");
   }));
 
-test("the budget is per bot and per channel, survives a restart, and running out leaves the bot unanswered", () =>
+test("the budget is per channel for all bots together and survives a restart", () =>
   withState(async (stateDir) => {
     const { http, seen } = fakeHttp((_, n) => ok({ id: String(n) }));
-    const answer = answererFor(http, stateDir, async () => ANSWER);
+    const answer = answererFor(http, stateDir, async (i) => `${i.messageId} 번 글에 대한 답`);
     for (let i = 0; i < BOT_REPLY_BUDGET; i++) expect(await answer(callsDori(String(10 + i)))).toBe(true);
-    expect(await answer(callsDori("30"))).toBe(false);
-    expect(
-      await answer(
-        botPost({
-          id: "31",
-          author: { id: "b2", username: "kuma", bot: true },
-          mentions: [{ id: SELF_ID, username: DORI_NAME }],
-        }),
-      ),
-    ).toBe(true);
-    expect(
-      await answer(botPost({ id: "32", channel_id: "c2", mentions: [{ id: SELF_ID, username: DORI_NAME }] })),
-    ).toBe(true);
-    expect(posts(seen)).toHaveLength(BOT_REPLY_BUDGET + 2);
-    const counts = JSON.parse(readFileSync(join(stateDir, "discord-bot-replies.json"), "utf8")) as Record<
-      string,
-      Record<string, number>
-    >;
-    expect(counts).toEqual({ c1: { 상디: BOT_REPLY_BUDGET, kuma: 1 }, c2: { 상디: 1 } });
+    const other = { author: { id: "b2", username: "kuma", bot: true } };
+    expect(await answer(botPost({ id: "31", ...other }))).toBe(false);
+    expect(await answer(botPost({ id: "32", channel_id: "c2" }))).toBe(true);
+    expect(posts(seen)).toHaveLength(BOT_REPLY_BUDGET + 1);
     const restarted = answererFor(fakeHttp(() => ok({ id: "r" })).http, stateDir, async () => ANSWER);
     expect(await restarted(callsDori("33"))).toBe(false);
   }));
@@ -211,7 +200,7 @@ test("a bot mentioning someone else is left alone, a reply to someone else is st
 test("a person's post renews the budget of that channel only", () =>
   withState(async (stateDir) => {
     const { http } = fakeHttp((_, n) => ok({ id: String(n) }));
-    const answer = answererFor(http, stateDir, async () => ANSWER);
+    const answer = answererFor(http, stateDir, async (i) => `${i.messageId} 번 글에 대한 답`);
     for (let i = 0; i < BOT_REPLY_BUDGET; i++) await answer(callsDori(String(10 + i)));
     await answer(botPost({ id: "20", channel_id: "c2" }));
     expect(await answer(callsDori("30"))).toBe(false);
