@@ -220,3 +220,17 @@ test("a home a plist cannot carry is refused instead of written", () => {
     after(roots);
   }
 });
+
+test("the briefing template keeps its 07:00 schedule so a host install cannot overwrite it with 08:00", () => {
+  const b = box();
+  try {
+    expect(run(b.home, "--dir", b.out).exitCode).toBe(0);
+    const text = readFileSync(join(b.out, "com.dori.briefing.plist"), "utf8");
+    const h = parseInt(text.match(/<key>Hour<\/key>\s*<integer>(\d+)</)[1], 10);
+    const m = parseInt(text.match(/<key>Minute<\/key>\s*<integer>(\d+)</)[1], 10);
+    expect(h).toBe(7);
+    expect(m).toBe(0);
+  } finally {
+    after(roots);
+  }
+});
