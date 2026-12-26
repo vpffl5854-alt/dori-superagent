@@ -7,6 +7,7 @@
  */
 import {
   type DoritalkBriefingConfig,
+  doritalkCardBody,
   doritalkDeps,
   type DoritalkDeps,
   type DoritalkPress,
@@ -22,7 +23,7 @@ export const postDoritalkAlert = (
   config: DoriConfig,
   text: string,
   deps: DoritalkDeps = doritalkDeps,
-): Promise<string> => postDoritalk(alertTarget(config), text, [], deps);
+): Promise<string> => postDoritalk(alertTarget(config), text, [], deps, undefined, doritalkCardBody);
 
 /** An alert that asks the owner a yes/no question: the same alert path with [승인]/[거절] press buttons. */
 export const postDoritalkAsk = (
@@ -30,4 +31,4 @@ export const postDoritalkAsk = (
   text: string,
   presses: readonly DoritalkPress[],
   deps: DoritalkDeps = doritalkDeps,
-): Promise<string> => postDoritalk(alertTarget(config), text, [], deps, presses);
+): Promise<string> => postDoritalk(alertTarget(config), text, [], deps, presses, doritalkCardBody);

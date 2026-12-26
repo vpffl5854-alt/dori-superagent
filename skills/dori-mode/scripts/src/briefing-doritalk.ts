@@ -71,6 +71,26 @@ export const doritalkCard = (text: string, items: readonly BriefingItem[]): stri
   return `${HEAD}${cut(inert(withoutWeather(text)), CARD_MAX - HEAD.length - buttons.length)}${buttons}`;
 };
 
+/**
+ * The card body without the morning-briefing heading.
+ * Used for immediate alerts (now) so they do not look like the morning briefing.
+ * Keeps buttons, the `withoutWeather` trimming and the `[[버튼:` escaping the same way the card does;
+ * only the `## ☀️ 아침 브리핑` head is left out.
+ */
+export const doritalkCardBody = (text: string, items: readonly BriefingItem[]): string => {
+  const rows: string[] = [];
+  let room = CARD_MAX - BLOCK.length - 200; // the body keeps at least 200 characters, no HEAD reserved
+  for (const i of items) {
+    if (!ACTIONS.every((a) => `${a} ${i.id}`.length <= LABEL_MAX)) continue;
+    const row = `- ${cut(inert(i.label), ITEM_MAX)}\n${ACTIONS.map((a) => `[[버튼:${a} ${i.id}]]`).join(" ")}`;
+    if (row.length + 1 > room) break;
+    rows.push(row);
+    room -= row.length + 1;
+  }
+  const buttons = rows.length ? `${BLOCK}${rows.join("\n")}` : "";
+  return `${cut(inert(withoutWeather(text)), CARD_MAX - buttons.length)}${buttons}`;
+};
+
 /** Where the card goes and with what; undefined when the owner turned it off. */
 export const doritalkTarget = (
   c: DoritalkBriefingConfig | undefined,
@@ -107,6 +127,7 @@ export const postDoritalk = async (
   items: readonly BriefingItem[],
   deps: DoritalkDeps = doritalkDeps,
   presses?: readonly DoritalkPress[],
+  card: typeof doritalkCard = doritalkCard,
 ): Promise<string> => {
   const t = doritalkTarget(c);
   if (!t) return "off";
@@ -129,7 +150,7 @@ export const postDoritalk = async (
     const r = await deps.fetch(`${t.api}/hub/send`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ member: bot.id, text: doritalkCard(text, items), ...pressBody(presses) }),
+      body: JSON.stringify({ member: bot.id, text: card(text, items), ...pressBody(presses) }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     return r.ok ? "sent" : `도리톡에 못 올렸어요 (${r.status})`;
