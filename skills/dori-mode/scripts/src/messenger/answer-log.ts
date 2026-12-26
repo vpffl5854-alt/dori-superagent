@@ -16,17 +16,17 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
  */
 const META_LINE = /^\s*(I read this as\b|Ask:|wanted:|For you:|Now:|Next:|HANDOFF\b)/i;
 
-/** Text about the bridge's own state is never a room answer, even when the pane writes it as assistant text. */
-const INTERNAL_CONTENT = [
-  /(?:state\/\s*)?discord-reply-pending\.json\b/i,
-  /(?:discord-)?reply-pending\.json\b/i,
-  /\b(?:pending|reply)[ -_]?(?:file|pipeline|plumbing)\b/i,
-  /\b(?:pending|reply)\b[^\n]*(?:write|overwrite|manipulat|directly|덮어쓰|조작)/i,
-  /(?:내부\s*(?:메모|판단)|반복\s*판단|답장\s*(?:배관|파이프라인)|대기\s*(?:파일|배관))/i,
-  /\b(?:internal (?:note|reasoning)|reply pipeline|pending file|repeated judgment)\b/i,
-] as const;
+/** The pending file name is the bridge's bookkeeping identifier, not a general-purpose internal-note vocabulary. */
+const INTERNAL_CONTENT = [/\b(?:state\/\s*)?discord-reply-pending\.json\b/i] as const;
 
-const isInternalContent = (text: string): boolean => INTERNAL_CONTENT.some((pattern) => pattern.test(text));
+/** Only a message made entirely of bookkeeping lines is excluded; ordinary answers may mention similar words. */
+const isInternalContent = (text: string): boolean => {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.length > 0 && lines.every((line) => INTERNAL_CONTENT.some((pattern) => pattern.test(line)));
+};
 
 /**
  * The answer text of one assistant message, or undefined for a message that carries none (a tool call only).
