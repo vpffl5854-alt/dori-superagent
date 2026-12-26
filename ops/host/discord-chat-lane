@@ -9,14 +9,10 @@ HOME_DIR="${HOME}/.dori-superagent"
 export DORI_HOME="${HOME_DIR}"
 export PATH="${HOME}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:${HOME}/.local/bin"
 
-# Lane model schedule: zcode GLM until 2026-11-23 (Mon) 08:00 KST, then the config default (hive2 deepseek).
-# The switch is decided at launch time, so a lane opened inside the window runs zcode and one opened after runs the
-# default; a lane that stays open across the boundary keeps its opening model until the next rotation or restart.
-CUTOFF_EPOCH=1795388400   # 2026-11-23 08:00:00 KST
-ZCODE_MODEL="zcode-plan/GLM-5.3-Flash"
-if [ "$(date +%s)" -lt "$CUTOFF_EPOCH" ]; then
-  export DORI_LANE_MODEL="$ZCODE_MODEL"
-fi
+# The chat lane posts its answer text straight to the room, so its model is pinned here instead of following the
+# config default for work lanes: on upstage/solar-pro4 it posted its plan ("I read this as ...") in place of a reply
+# (2026-12-26). `DORI_CHAT_MODEL` overrides.
+export DORI_LANE_MODEL="${DORI_CHAT_MODEL:-hive/deepseek-ai/deepseek-v4.1-flash-1214}"
 
 # The runtime points SSL_CERT_FILE at its own trust bundle, and on this machine that file is empty:
 # `/private/var/folders/.../omo-engine-trust-*/defaults/empty.pem` is 0 bytes, so every openssl-based tool in the lane
