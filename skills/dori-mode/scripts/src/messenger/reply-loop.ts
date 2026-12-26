@@ -12,7 +12,7 @@ import type { SessionRef } from "../../../../../src/runtime/types.ts";
 import type { DoriConfig } from "../config.ts";
 import type { ChosenRuntimes } from "../run.ts";
 import { statusLookup } from "../sessions.ts";
-import { lastAnswer, sessionSize } from "./answer-log.ts";
+import { isStandbyNote, lastAnswer, sessionSize } from "./answer-log.ts";
 import type { Channel, RoomMessage, RoomTarget } from "./channel.ts";
 import { postAnswer } from "./channel.ts";
 import { handOff } from "./handoff.ts";
@@ -105,6 +105,7 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
     (await resolveLeadRef(config, rts).catch(() => undefined))?.ref;
   let stopped = false;
   const posted = new Set<string>();
+  const said = new Set<string>();
 
   const enqueue = async (message: RoomMessage, sessionPath: string): Promise<boolean> => {
     const ref = await pane();
@@ -163,7 +164,15 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
         continue;
       }
       if (ref !== undefined && status !== undefined && ++idleReads < IDLE_READS) continue;
-      const text = lastAnswer(b.sessionPath, b.from);
+      // Several messages steered into one turn end it on a standby note (2026-12-26: the room got "(대기 중)" instead of
+      // the answer to a link). The answer written before the note is the one to post; an already posted one is not.
+      const real = lastAnswer(b.sessionPath, b.from, isStandbyNote);
+      const raw = lastAnswer(b.sessionPath, b.from);
+      const text = real ?? raw;
+      if (text && (real === undefined || (said.has(real) && real !== raw))) {
+        note(stateDir, `standby note only for ${b.replyTo}: nothing posted`, opts.stateName);
+        return true;
+      }
       if (!text) {
         if (working) {
           // Dropped without a word before: the pane finished its turn but no answer was found where it was looked for.
@@ -179,6 +188,7 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
       try {
         const ids = await postAnswer(channel, targetOf(channel, b.items[b.items.length - 1] as Pending), text);
         for (const i of b.items) posted.add(keyOf(i));
+        said.add(text);
         note(
           stateDir,
           `posted ${ids.length} message(s) for ${b.replyTo}${others.length ? ` (with ${others.join(", ")})` : ""}`,

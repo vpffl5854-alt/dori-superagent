@@ -55,8 +55,16 @@ export const answerText = (message: unknown): string | undefined => {
   return !answer || isInternalContent(answer) ? undefined : answer;
 };
 
+/** A turn's "nothing to say" note, such as `(대기 중)`: parenthesised or bare, so a real sentence about waiting is kept. */
+export const isStandbyNote = (text: string): boolean =>
+  /^\s*`?(\([^()\n]{0,40}(대기 중|조용히 기다|메모 없이|봇 리액션)[^()\n]{0,40}\)|대기 ?중)`?\s*[.。]?\s*$/.test(text);
+
 /** The last assistant answer in a session log written after `fromOffset`, or undefined when there is none yet. */
-export const lastAnswer = (sessionPath: string, fromOffset: number): string | undefined => {
+export const lastAnswer = (
+  sessionPath: string,
+  fromOffset: number,
+  skip: (text: string) => boolean = () => false,
+): string | undefined => {
   let size = 0;
   try {
     size = statSync(sessionPath).size;
@@ -82,7 +90,7 @@ export const lastAnswer = (sessionPath: string, fromOffset: number): string | un
     }
     if (entry.message?.role !== "assistant") continue;
     const text = answerText(entry.message);
-    if (text) last = text;
+    if (text && !skip(text)) last = text;
   }
   return last;
 };
