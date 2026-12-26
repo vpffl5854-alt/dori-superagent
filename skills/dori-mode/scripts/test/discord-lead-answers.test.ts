@@ -147,7 +147,10 @@ test("internal bridge notes are skipped, the final reply posts once, and pending
       expect(await replies.enqueue({ channel: "c1", messageId: "13", sessionPath: sessionLog })).toBe(true);
       status = "working";
       appendFileSync(sessionLog, assistant("지금 확인한 내용은 이 답 하나입니다."));
-      appendFileSync(sessionLog, assistant("state/discord-reply-pending.json을 직접 덮어쓰는 판단을 반복합니다."));
+      appendFileSync(
+        sessionLog,
+        assistant("Now: 내부 판단을 기록합니다.\n내부 메모: 답장 배관을 확인하는 중입니다.\n내부 판단: state/discord-reply-pending.json을 직접 덮어쓰지 않습니다."),
+      );
       status = "idle";
       const deadline = Date.now() + 3_000;
       while (posts(seen).length === 0 && Date.now() < deadline) await Bun.sleep(5);

@@ -16,16 +16,19 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
  */
 const META_LINE = /^\s*(I read this as\b|Ask:|wanted:|For you:|Now:|Next:|HANDOFF\b)/i;
 
-/** The pending file name is the bridge's bookkeeping identifier, not a general-purpose internal-note vocabulary. */
-const INTERNAL_CONTENT = [/\b(?:state\/\s*)?discord-reply-pending\.json\b/i] as const;
+/** The bridge's concrete bookkeeping marker, not general words such as `pending`, `reply`, or `pipeline`. */
+const INTERNAL_CONTENT = [/\b[\w.-]+-reply-pending\.json\b/i] as const;
+const INTERNAL_LABEL = /^\s*(?:내부\s*(?:메모|판단)|답장\s*배관|internal\s+(?:note|reasoning)|reply\s+pipeline)\s*:/i;
 
-/** Only a message made entirely of bookkeeping lines is excluded; ordinary answers may mention similar words. */
+/** Only a message explicitly labelled as internal, or made entirely of bookkeeping lines, is excluded. */
 const isInternalContent = (text: string): boolean => {
   const lines = text
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  return lines.length > 0 && lines.every((line) => INTERNAL_CONTENT.some((pattern) => pattern.test(line)));
+  if (lines.length === 0) return false;
+  if (INTERNAL_LABEL.test(lines[0] ?? "")) return true;
+  return lines.every((line) => INTERNAL_CONTENT.some((pattern) => pattern.test(line)));
 };
 
 /**
@@ -44,11 +47,12 @@ export const answerText = (message: unknown): string | undefined => {
     .map((p) => p.text)
     .join("\n")
     .trim();
-  if (!text || isInternalContent(text)) return undefined;
+  if (!text) return undefined;
   const lines = text.split("\n");
   let first = 0;
   while (first < lines.length && META_LINE.test(lines[first] ?? "")) first += 1;
-  return lines.slice(first).join("\n").trim() || undefined;
+  const answer = lines.slice(first).join("\n").trim();
+  return !answer || isInternalContent(answer) ? undefined : answer;
 };
 
 /** The last assistant answer in a session log written after `fromOffset`, or undefined when there is none yet. */
