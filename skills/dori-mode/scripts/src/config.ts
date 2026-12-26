@@ -55,6 +55,8 @@ export type DoriConfig = {
   readonly leadPane: string;
   /** Dori's own Discord user id, so a bot's reply to Dori's post is told apart from a reply to another bot. */
   readonly discordSelfId?: string;
+  /** The owner's Discord username. Only the owner's reply to someone else is an order Dori stays out of. */
+  readonly discordOwner?: string;
   readonly defaultCwd: string;
   readonly agentCommand: ArgvTemplate;
   readonly defaultModel: string;
@@ -179,6 +181,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     sessionsDir: expandHome(merged.sessionsDir, home),
     leadPane: process.env["DORI_LEAD_PANE"] ?? merged.leadPane,
     ...(merged.discordSelfId ? { discordSelfId: merged.discordSelfId } : {}),
+    ...(merged.discordOwner ? { discordOwner: merged.discordOwner } : {}),
   };
 };
 
