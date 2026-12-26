@@ -2,7 +2,8 @@
  * A bot's post that called Dori, answered in the room: the lead pane is for the human, and a bot that mentions Dori
  * or replies to Dori's own post gets its answer where it asked, without spending a lead turn.
  *
- * Room talk that is not addressed to someone else is offered too, and the answerer says nothing when it has nothing
+ * Room talk, including a reply to someone else, is offered too (owner 2026-12-26); only a post that mentions
+ * someone else without being a reply is left to them. It is offered, and the answerer says nothing when it has nothing
  * to add. A bot that answers every post gets answered by every other bot that does the same, and the room loops
  * (2026-11-17, 상디), so each bot has a budget per channel. A person's post renews it: without that the count only
  * grew, and from 2026-11-17 on Dori never answered a bot again.
@@ -80,8 +81,9 @@ export const botCall = (
     selfId !== "" && (inbound.replyToAuthor === selfId || inbound.replyToAuthor?.toLowerCase() === DORI_NAME);
   if (replied) return `replied to ${DORI_NAME}`;
   if (called) return `called ${DORI_NAME}`;
-  // A post that mentions or replies to someone else is theirs to answer.
-  if (addressedElsewhere(inbound)) return null;
+  // A mention of someone else is theirs to answer. A reply may be joined when there is something to say; Discord lists
+  // the replied-to author among the mentions, so a reply is told apart by its reply target.
+  if (inbound.replyToAuthor === undefined && addressedElsewhere(inbound)) return null;
   // Any other bot post is still offered to the answerer: a person reads the room and speaks when there is something to
   // add or push back on, and says nothing when there is not. `hasContent` below drops an empty answer.
   return "room talk";

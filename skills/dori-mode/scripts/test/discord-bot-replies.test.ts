@@ -199,11 +199,11 @@ test("hasContent refuses blank text and the quote-only line, and keeps a real an
   expect(hasContent(ANSWER)).toBe(true);
 });
 
-test("a bot post addressed to someone else is left alone unless it also calls Dori", () => {
+test("a bot mentioning someone else is left alone, a reply to someone else is still offered", () => {
   const toPerson = botPost({ replyTo: { id: "7", author: { id: "u1", username: "room-owner" } } });
   const mentionsOther = botPost({ mentions: [{ id: "u1", username: "room-owner" }] });
   const both = botPost({ text: "@dori 이것도 봐", mentions: [{ id: "u1", username: "room-owner" }] });
-  expect(botCall(toPerson, SELF_ID)).toBeNull();
+  expect(botCall(toPerson, SELF_ID)).toBe("room talk");
   expect(botCall(mentionsOther, SELF_ID)).toBeNull();
   expect(botCall(both, SELF_ID)).toBe(`called ${DORI_NAME}`);
 });
