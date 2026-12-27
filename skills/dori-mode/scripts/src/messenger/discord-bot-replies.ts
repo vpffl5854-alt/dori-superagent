@@ -75,6 +75,9 @@ export const hasContent = (text: string): boolean =>
   !EMPTY_BOT_REPLY.test(text) &&
   !text.split("\n").every((l) => l.trim() === "" || INTERNAL_NOTE.test(l));
 
+/** A bot's notice that it put an emoji on a post ("👆 Instinct reacted: ..."): not talk, so there is nothing to answer. */
+export const isReactionNotice = (text: string): boolean => /^\s*👆\s*[^\n:]{1,40}\breacted:/i.test(text);
+
 /**
  * Why this bot post deserves an answer, or null when it is bot-to-bot chatter that only gets logged.
  * `selfId` is Dori's own Discord user id, so a reply to Dori's post is recognised by id, not by name.
@@ -83,6 +86,7 @@ export const botCall = (
   inbound: Pick<Inbound, "author" | "text" | "mentions" | "replyToAuthor">,
   selfId: string,
 ): string | null => {
+  if (isReactionNotice(inbound.text)) return null;
   const named = inbound.mentions?.some(isDoriMention) ?? false;
   const called =
     named ||

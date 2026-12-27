@@ -19,11 +19,14 @@ import type { Discord } from "./discord.ts";
 import type { Inbound } from "./discord-gateway.ts";
 import { handOff } from "./handoff.ts";
 import { resolveLeadRef, sessionPathForPaneWhenReady } from "./pane.ts";
+import { statusLookup } from "../sessions.ts";
 import { type ReplyLoop, startReplyLoop } from "./reply-loop.ts";
-import { note, type Pending } from "./room-state.ts";
+import { note, type Pending, pendingPath, readPending } from "./room-state.ts";
 
 const POLL_MS = 1_500;
 const MAX_WAIT_MS = 20 * 60 * 1000;
+/** Idle reads in a row (one poll apart) before a turn counts as finished, as in the reply loop. */
+const IDLE_READS = 2;
 
 const clock = { now: () => Date.now(), sleep: (ms: number) => Bun.sleep(ms) };
 
@@ -68,19 +71,44 @@ export const startDiscordReplies = (
   const loop = startReplyLoop({ channel, stateName: "discord", stateDir, config, rts, pollMs });
   let stopped = false;
 
-  /** The lead's answer to a bot that called Dori: handed over like a human's message, then read from its log. */
+  /** True while a person's message is still waiting for its answer from this pane: that turn's answer is theirs. */
+  const personWaiting = (sessionLog: string): boolean =>
+    readPending(pendingPath(stateDir, "discord")).some((p) => p.sessionPath === sessionLog);
+
+  /**
+   * The lead's answer to a bot that called Dori: handed over like a human's message, then read from its log. It is
+   * handed over only when no person is waiting and the pane is free, and read only once that turn has ended. Read any
+   * earlier, it took the answer the pane was writing for the owner and posted it a second time (2026-12-27).
+   */
   const askLead = async (inbound: Inbound): Promise<string | undefined> => {
     const ref = (await resolveLeadRef(config, rts).catch(() => undefined))?.ref;
     if (!ref) return undefined;
     const sessionLog = await sessionPath();
     if (!sessionLog) return undefined;
+    const started = Date.now();
+    const waiting = (): boolean => !stopped && Date.now() - started < MAX_WAIT_MS;
+    while (personWaiting(sessionLog) || (await statusLookup(rts, ref)).status === "working") {
+      if (!waiting()) return undefined;
+      await Bun.sleep(pollMs);
+    }
     const size = sessionSize(sessionLog);
     if (!(await handOff(rts, ref, channel.prompt(roomOf(inbound), sessionLog)))) return undefined;
-    const started = Date.now();
-    while (!stopped && Date.now() - started < MAX_WAIT_MS) {
+    let working = false;
+    let idleReads = 0;
+    while (waiting()) {
       await Bun.sleep(pollMs);
+      // A person wrote while this turn ran: the pane answers them inside it, and their loop posts that answer.
+      if (personWaiting(sessionLog)) return undefined;
+      const { status } = await statusLookup(rts, ref);
+      if (status === "working") {
+        working = true;
+        idleReads = 0;
+        continue;
+      }
+      if (status !== undefined && ++idleReads < IDLE_READS) continue;
       const text = lastAnswer(sessionLog, size);
       if (text) return text;
+      if (working) return undefined;
     }
     return undefined;
   };
