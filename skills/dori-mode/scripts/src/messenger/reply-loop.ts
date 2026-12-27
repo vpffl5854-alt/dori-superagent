@@ -106,6 +106,8 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
   let stopped = false;
   const posted = new Set<string>();
   const said = new Set<string>();
+  // The last answer posted in each room and thread, with how long the log was when it was read.
+  const lastPost = new Map<string, { readonly text: string; readonly sessionPath: string; readonly size: number }>();
 
   const enqueue = async (message: RoomMessage, sessionPath: string): Promise<boolean> => {
     const ref = await pane();
@@ -166,6 +168,7 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
       if (ref !== undefined && status !== undefined && ++idleReads < IDLE_READS) continue;
       // Several messages steered into one turn end it on a standby note (2026-12-26: the room got "(대기 중)" instead of
       // the answer to a link). The answer written before the note is the one to post; an already posted one is not.
+      const size = sessionSize(b.sessionPath);
       const real = lastAnswer(b.sessionPath, b.from, isStandbyNote);
       const raw = lastAnswer(b.sessionPath, b.from);
       const text = real ?? raw;
@@ -184,11 +187,20 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
       // The same answer is never posted twice for one message: a retry after a failed post, or a second pass over the
       // same entry, would put the same words in the room again.
       if (posted.has(keyOf({ channel: b.room, messageId: b.replyTo }))) return true;
+      // A post handed over before the last answer was read finds that same answer: the pane answered both at once, and
+      // posting it again put it in the room twice (2026-12-28). The same words from a later turn are still posted.
+      const thread = `${b.room}\u0000${b.items[0]?.thread ?? ""}`;
+      const prior = lastPost.get(thread);
+      if (prior && prior.text === text && prior.sessionPath === b.sessionPath && b.from < prior.size) {
+        note(stateDir, `same answer already posted, nothing posted for ${b.replyTo}`, opts.stateName);
+        return true;
+      }
       const others = b.items.map((i) => i.messageId).filter((id) => id !== b.replyTo);
       try {
         const ids = await postAnswer(channel, targetOf(channel, b.items[b.items.length - 1] as Pending), text);
         for (const i of b.items) posted.add(keyOf(i));
         said.add(text);
+        lastPost.set(thread, { text, sessionPath: b.sessionPath, size });
         note(
           stateDir,
           `posted ${ids.length} message(s) for ${b.replyTo}${others.length ? ` (with ${others.join(", ")})` : ""}`,
