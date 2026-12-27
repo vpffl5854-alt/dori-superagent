@@ -173,3 +173,20 @@ test("no config yields an owner: the report is dropped loudly", () => {
   expect(r.out).toContain("no telegram recipient");
   expect(r.code).toBe(1);
 });
+
+test("when dori notify delivers to 키키, nothing is uploaded to Telegram", () => {
+  const home = mkdtempSync(join(tmpdir(), "cost-monthly-kiki-"));
+  roots.push(home);
+  const bin = join(home, ".local", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "dori-skill"),
+    '#!/bin/bash\nif [ "$1" = notify ]; then echo NOTIFY_DORITALK_SENT; else echo "COST_REPORT /tmp/cost-2026-11.md"; fi\n',
+  );
+  writeFileSync(join(bin, "agent-telegrambot"), '#!/bin/bash\necho "$@"\n');
+  for (const f of ["dori-skill", "agent-telegrambot"]) chmodSync(join(bin, f), 0o755);
+  const r = Bun.spawnSync(["/bin/bash", script], { env: { HOME: home, PATH: process.env["PATH"] ?? "", LC_ALL: "C" } });
+  expect(`${r.stdout}`).toContain("NOTIFY_DORITALK_SENT");
+  expect(`${r.stdout}`).not.toContain("upload");
+  expect(r.exitCode).toBe(0);
+});

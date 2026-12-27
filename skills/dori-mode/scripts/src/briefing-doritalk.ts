@@ -21,6 +21,8 @@ export type DoritalkBriefingConfig =
 export type BriefingItem = { readonly id: string; readonly label: string };
 /** A press button on the hub message (`btns`): label up to 30 characters, callback the shape `dori press` takes. */
 export type DoritalkPress = { readonly label: string; readonly callback: string };
+/** A file sent with a hub message: `file` is a data: URL, `name` what the room shows. */
+export type DoritalkFile = { readonly file: string; readonly name: string };
 type Bot = { readonly id: string; readonly room_id: string; readonly name: string };
 
 /** 도리톡 cuts a message at 4000 characters; the card stays under it with the buttons whole. */
@@ -128,6 +130,7 @@ export const postDoritalk = async (
   deps: DoritalkDeps = doritalkDeps,
   presses?: readonly DoritalkPress[],
   card: typeof doritalkCard = doritalkCard,
+  file?: DoritalkFile,
 ): Promise<string> => {
   const t = doritalkTarget(c);
   if (!t) return "off";
@@ -150,7 +153,7 @@ export const postDoritalk = async (
     const r = await deps.fetch(`${t.api}/hub/send`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ member: bot.id, text: card(text, items), ...pressBody(presses) }),
+      body: JSON.stringify({ member: bot.id, text: card(text, items), ...pressBody(presses), ...file }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     return r.ok ? "sent" : `도리톡에 못 올렸어요 (${r.status})`;

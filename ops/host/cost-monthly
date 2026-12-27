@@ -1,10 +1,13 @@
 #!/bin/bash
-# 매달 1일: 지난달 모델 비용 보고서를 만들어 지브 텔레그램(Dori 방)으로 보낸다. launchd com.dori.cost-monthly
+# 매달 1일: 지난달 모델 비용 보고서를 만들어 지브 키키(안 되면 텔레그램 Dori 방)로 보낸다. launchd com.dori.cost-monthly
 set -u
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin"
 out=$(dori-skill cost --month prev --write) || { echo "cost failed: $out"; exit 1; }
 file=${out#COST_REPORT }
 month=$(basename "$file" .md); month=${month#cost-}
+# 키키 first (dori notify falls back to 도리방 itself); the direct Telegram upload below is for a failed notify only.
+sent=$(dori-skill notify --level now --source 비용 --file "$file" --text "월간 모델 비용 보고서 $month (모델별 호출·실패·성공률·추천)")
+case "$sent" in *NOTIFY_DORITALK_SENT* | *NOTIFY_SENT*) echo "$sent"; exit 0 ;; esac
 # The recipient is personal data, so it is never written here: DORI_TELEGRAM_CHAT_ID wins, else dorichat.ownerId. The
 # config is the skill's (config.ts configPath: DORI_CONFIG, else ~/.dori/config.json), so a run without DORI_* reads the
 # same file the skill does. A host that keeps no id there falls back to its own homes (DORI_HOME/config.json when set,
