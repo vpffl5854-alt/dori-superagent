@@ -12,6 +12,7 @@ import {
 } from "./briefing.ts";
 import { approvedItems, pendingBacklog } from "./briefing-backlog.ts";
 import { type DoritalkBriefingConfig, postDoritalk } from "./briefing-doritalk.ts";
+import { retried } from "./doritalk-notify.ts";
 import type { Command } from "./cli-context.ts";
 import { sendApprovals } from "./cli-dorichat.ts";
 import { pendingFixes, sendFixes } from "./cli-fixer-decide.ts";
@@ -196,13 +197,15 @@ const briefing: Command = async ({ values, config }) => {
   // 도리톡 only: the Telegram send (briefing.notifyArgv) is skipped, and its failure is what kept the card from going
   // out at all (no SENT line, no cleanup, no buttons). The card is the check now: when 도리톡 does not take it, nothing
   // is marked as sent, so the next run says the same night again.
-  const dt = await postDoritalk(
-    cfg.doritalk,
-    text,
-    pending.map((p) => ({
-      id: p.id,
-      label: p.question ? `${p.label}: ${p.question}` : `${p.label} (질문 없음, 시작 승인)`,
-    })),
+  const dt = await retried(() =>
+    postDoritalk(
+      cfg.doritalk,
+      text,
+      pending.map((p) => ({
+        id: p.id,
+        label: p.question ? `${p.label}: ${p.question}` : `${p.label} (질문 없음, 시작 승인)`,
+      })),
+    ),
   );
   if (dt !== "sent") {
     console.log(dt === "off" ? "BRIEFING_DORITALK_OFF" : `BRIEFING_DORITALK_FAILED ${dt}`);

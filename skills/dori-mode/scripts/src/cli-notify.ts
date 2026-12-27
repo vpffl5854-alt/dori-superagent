@@ -2,15 +2,15 @@
  * dori notify --level now|later --text T [--source S]: every 슈퍼도리 alert in one place. `now` is something the owner
  * must see at once (a new repeating fault, a bounty to race for) and goes to 키키 straight away; `later` is worth
  * knowing but can wait (an SNS selector that broke and healed) and waits in a queue for the next morning briefing.
- * `--file F` (now only) sends F to 도리방 on Telegram as a document with the text as its caption, e.g. a PDF Devin made;
- * document delivery to 키키 is not part of this path, so a file alert stays where it can arrive whole.
+ * `--file F` (now only) sends F to 키키 with the text as its caption, e.g. a PDF Devin made; a file 키키 does not take
+ * (over about 6 MB) goes to 도리방 on Telegram as a document instead.
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type Command, die } from "./cli-context.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import type { DoriConfig } from "./config.ts";
-import { postDoritalkAlert } from "./doritalk-notify.ts";
+import { postDoritalkAlert, postDoritalkFile } from "./doritalk-notify.ts";
 
 export type Queued = { readonly at: string; readonly source: string; readonly text: string };
 
@@ -48,6 +48,10 @@ const notify: Command = async ({ opt, config }) => {
     return console.log("NOTIFY_QUEUED");
   }
   if (file) {
+    const sent = await postDoritalkFile(config, `[${source}] ${text}`, file);
+    if (sent === "sent") return console.log("NOTIFY_DORITALK_SENT");
+    console.log(`NOTIFY_DORITALK_FAILED ${sent}`);
+    // Too big for 키키 or refused: 도리방 on Telegram still takes it whole.
     const bot = dorichatBot(config);
     const chatId = bot?.cfg.chatId ?? die("no 도리방 bot (dorichat.tokenFile / chatId)");
     await bot?.tg.sendDocument({ chatId }, new Uint8Array(readFileSync(file)), basename(file), `[${source}] ${text}`);

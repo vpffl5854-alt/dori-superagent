@@ -7,6 +7,7 @@
  */
 import { type Command, die } from "./cli-context.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
+import { postDoritalkAlert } from "./doritalk-notify.ts";
 import {
   type Take,
   connectionSummary,
@@ -62,7 +63,6 @@ const required = <T>(value: T | undefined, message: string): T => (value === und
 const waitForAuthorization = async (
   session: RpcSession,
   entry: CatalogEntry,
-  room: number | undefined,
   send: (text: string, markup?: unknown) => Promise<unknown>,
 ): Promise<string> => {
   const started = await session.prompt(`/mcp auth-start ${entry.id}`, 120_000);
@@ -71,16 +71,10 @@ const waitForAuthorization = async (
     `auth-start failed: ${started.text || session.stderrTail() || "no authorize URL"}`,
   );
   console.log(`AUTHORIZE ${authorizeUrl.split("?")[0]}`);
-  if (room === undefined) console.log(`URL ${authorizeUrl}`);
-  if (room !== undefined) {
-    await send(
-      `${entry.name} 연결 — 아래 버튼을 누르고 ${entry.name} 로그인·허용만 해 주세요. 폰에서도 맥에서도 됩니다.`,
-      {
-        inline_keyboard: [[{ text: `${entry.name} 연결`, url: authorizeUrl }]],
-      },
-    );
-    console.log("BUTTON_SENT");
-  }
+  await send(`${entry.name} 연결 — 아래 버튼을 누르고 ${entry.name} 로그인·허용만 해 주세요. 폰에서도 맥에서도 됩니다.`, {
+    inline_keyboard: [[{ text: `${entry.name} 연결`, url: authorizeUrl }]],
+  });
+  console.log("BUTTON_SENT");
   return authorizeUrl;
 };
 
@@ -98,16 +92,21 @@ const connect: Command = async ({ positionals, opt, values, config }) => {
 
   const bot = dorichatBot(config);
   const room = values["no-room"] === true || bot?.cfg.chatId === undefined ? undefined : bot.cfg.chatId;
-  if (room === undefined) console.log("NO_ROOM no 도리방; the authorization URL is printed instead");
-  const send = (text: string, markup?: unknown): Promise<unknown> =>
-    bot === undefined || room === undefined
-      ? Promise.resolve()
-      : bot.tg.call("sendMessage", { chat_id: room, text, ...(markup === undefined ? {} : { reply_markup: markup }) });
+  // 키키 first: a link button travels as its address. 도리방 on Telegram only when 키키 does not take it.
+  const send = async (text: string, markup?: unknown): Promise<unknown> => {
+    const link = (markup as { inline_keyboard?: { url?: string }[][] } | undefined)?.inline_keyboard?.[0]?.[0]?.url;
+    if ((await postDoritalkAlert(config, link ? `${text}\n${link}` : text)) === "sent") return;
+    if (bot === undefined || room === undefined) {
+      if (link) console.log(`URL ${link}`);
+      return;
+    }
+    await bot.tg.call("sendMessage", { chat_id: room, text, ...(markup === undefined ? {} : { reply_markup: markup }) });
+  };
   const say = (text: string): Promise<unknown> => send(text);
 
   const session = openRpcSession({ spawn: spawnOmoRpc, env: omoEnvironment(AGENT_DIR) });
   try {
-    const authorizeUrl = await waitForAuthorization(session, entry, room, send);
+    const authorizeUrl = await waitForAuthorization(session, entry, send);
     const state = required(stateOf(authorizeUrl), "authorize URL has no state");
     // The hub key is needed only here, one step before the door is asked for the callback: a run that never reaches
     // this point (no room, no authorization) must not fail on a missing key (2026-12-08 review).
