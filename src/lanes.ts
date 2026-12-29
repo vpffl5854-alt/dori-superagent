@@ -96,10 +96,11 @@ export async function startLane(
     (rt.kind === "herdr" ? await rt.createGroup("dori", cwd) : groupId(d.store.root));
   const kickoff = `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`;
   const agent = d.laneModel === undefined ? d.agentCmd : `${d.agentCmd} --model ${d.laneModel}`;
+  const excludeList = "thread_list,thread_send,thread_read,thread_close,thread_rename";
   const ref = await openSession(
     rt,
     { name: key, role: "lane", container: "tab", cwd, env: { DORI_LANE: key, DORI_HOME: d.store.root }, group },
-    `${agent} ${shq(kickoff)}`,
+    `${agent} --exclude-tools ${excludeList} ${shq(kickoff)}`,
   );
   await rt.keepAsTab?.(ref, self);
 

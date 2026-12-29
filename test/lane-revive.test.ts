@@ -135,7 +135,7 @@ test("idle is a prompt with no arguments or a lone dash; every other argument is
 
 test("a live omo pane (a bun argv) is skipped, and a busybox shell is read by its applet", () => {
   const s = box([
-    { key: "live", fg: { name: "bun", argv: ["bun", "/h/omo", "--model", "m", "--session", "a.jsonl"] } },
+    { key: "live", fg: { name: "bun", argv: ["bun", "/h/omo", "--model", "m", "--exclude-tools", "thread_list,thread_send,thread_read,thread_close,thread_rename", "--session", "a.jsonl"] } },
     { key: "bb", fg: { name: "busybox", argv: ["busybox", "sh"] } },
   ]);
   const out = s.run().stdout.toString();

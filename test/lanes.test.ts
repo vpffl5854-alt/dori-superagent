@@ -14,7 +14,16 @@ describe("lanes", () => {
     const { w, d, lead, brief } = setup();
     const lane = await startLane(d, "fix-login", brief, { group: "w1" });
     const pane = w.panes.get(lane.paneId)!;
-    expect(pane.ran[0]).toStartWith("omo 'Read your brief at ");
+    const cmd = pane.ran[0];
+    expect(cmd.split(" ").slice(0, 6)).toEqual([
+      "omo",
+      "--exclude-tools",
+      "thread_list,thread_send,thread_read,thread_close,thread_rename",
+      "'Read",
+      "your",
+      "brief",
+    ]);
+    expect(cmd).toContain(`'Read your brief at ${brief.replace(/\/brief\.md$/, '/briefs/fix-login.md')} and execute it. Your lane key is fix-login.'`);
     expect(await Bun.file(lane.brief).text()).toContain("dori ready fix-login --text");
     expect(lead.received).toEqual([`[START fix-login] lane opened in ${lane.paneId}`]);
     await expect(startLane(d, "fix-login", brief, { group: "w1" })).rejects.toThrow(Refusal);
@@ -23,7 +32,9 @@ describe("lanes", () => {
   test("a lane opens on the model this home's config names", async () => {
     const { w, d, brief } = setup();
     const lane = await startLane({ ...d, laneModel: "anthropic/claude-opus-5-5" }, "modelled", brief, { group: "w1" });
-    expect(w.panes.get(lane.paneId)!.ran[0]).toStartWith("omo --model anthropic/claude-opus-5-5 'Read your brief at ");
+    expect(w.panes.get(lane.paneId)!.ran[0]).toEqual(
+      `omo --model anthropic/claude-opus-5-5 --exclude-tools thread_list,thread_send,thread_read,thread_close,thread_rename 'Read your brief at ${brief.replace(/\/brief\.md$/, '/briefs/modelled.md')} and execute it. Your lane key is modelled.'`,
+    );
   });
 
   test("start refuses the role names lead and duty as lane keys before it writes or opens anything", async () => {
