@@ -71,9 +71,12 @@ const waitForAuthorization = async (
     `auth-start failed: ${started.text || session.stderrTail() || "no authorize URL"}`,
   );
   console.log(`AUTHORIZE ${authorizeUrl.split("?")[0]}`);
-  await send(`${entry.name} 연결 — 아래 버튼을 누르고 ${entry.name} 로그인·허용만 해 주세요. 폰에서도 맥에서도 됩니다.`, {
-    inline_keyboard: [[{ text: `${entry.name} 연결`, url: authorizeUrl }]],
-  });
+  await send(
+    `${entry.name} 연결 — 아래 버튼을 누르고 ${entry.name} 로그인·허용만 해 주세요. 폰에서도 맥에서도 됩니다.`,
+    {
+      inline_keyboard: [[{ text: `${entry.name} 연결`, url: authorizeUrl }]],
+    },
+  );
   console.log("BUTTON_SENT");
   return authorizeUrl;
 };
@@ -100,7 +103,11 @@ const connect: Command = async ({ positionals, opt, values, config }) => {
       if (link) console.log(`URL ${link}`);
       return;
     }
-    await bot.tg.call("sendMessage", { chat_id: room, text, ...(markup === undefined ? {} : { reply_markup: markup }) });
+    await bot.tg.call("sendMessage", {
+      chat_id: room,
+      text,
+      ...(markup === undefined ? {} : { reply_markup: markup }),
+    });
   };
   const say = (text: string): Promise<unknown> => send(text);
 

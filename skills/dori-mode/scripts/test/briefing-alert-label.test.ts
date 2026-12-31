@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -40,9 +40,10 @@ test("즉시 알림은 아침 브리핑 머리를 쓰지 않는다", async () =>
     const cfg = configIn(home, { briefing: { doritalk: { api: "https://dt.example/api" } } });
     await postDoritalkAlert(cfg, "[백업] 사진 745 백업 실패");
     expect(bodies).toHaveLength(1);
-    expect(bodies[0].text).not.toStartWith("## ☀️ 아침 브리핑");
-    expect(bodies[0].text).toContain("[백업] 사진 745 백업 실패");
-    expect(bodies[0]).not.toHaveProperty("btns");
+    const body = bodies[0]!;
+    expect(body.text).not.toStartWith("## ☀️ 아침 브리핑");
+    expect(body.text).toContain("[백업] 사진 745 백업 실패");
+    expect(body).not.toHaveProperty("btns");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -60,9 +61,10 @@ test("승인 질문이 있는 즉시 알림도 아침 브리핑 머리는 붙지
     ];
     await postDoritalkAsk(cfg, "배포해도 될까? 지브가 ㅇㅇ하면 간다.", ask, deps);
     expect(bodies).toHaveLength(1);
-    expect(bodies[0].text).not.toStartWith("## ☀️ 아침 브리핑");
-    expect(bodies[0].text).toContain("배포해도 될까? 지브가 ㅇㅇ하면 간다.");
-    expect(bodies[0].btns).toEqual([
+    const body = bodies[0]!;
+    expect(body.text).not.toStartWith("## ☀️ 아침 브리핑");
+    expect(body.text).toContain("배포해도 될까? 지브가 ㅇㅇ하면 간다.");
+    expect(body.btns).toEqual([
       { _l: "승인", _c: "up:go:k" },
       { _l: "거절", _c: "up:no:k" },
     ]);
@@ -72,9 +74,7 @@ test("승인 질문이 있는 즉시 알림도 아침 브리핑 머리는 붙지
 });
 
 test("알림용 카드 본체(doritalkCardBody)는 아침 브리핑 머리 없이 버튼과 본문만 남긴다", async () => {
-  const body = doritalkCardBody("오늘\n[날씨] 맑음\n레인 2개", [
-    { id: "h1", label: "#1 고치기" },
-  ]);
+  const body = doritalkCardBody("오늘\n[날씨] 맑음\n레인 2개", [{ id: "h1", label: "#1 고치기" }]);
   expect(body).not.toStartWith("## ☀️ 아침 브리핑");
   expect(body).toContain("[[버튼:진행 h1]]");
   expect(body).toContain("[[버튼:보류 h1]]");
@@ -86,5 +86,6 @@ test("알림용 카드 본체(doritalkCardBody)는 아침 브리핑 머리 없�
 test("아침 브리핑 카드는 머리를 그대로 단다", async () => {
   const { bodies, deps } = fakeHub();
   await postDoritalk({ api: "https://dt.example/api" }, "레인 2개", [], deps);
-  expect(bodies[0]?.text).toStartWith("## ☀️ 아침 브리핑");
+  const body = bodies[0]!;
+  expect(body.text).toStartWith("## ☀️ 아침 브리핑");
 });

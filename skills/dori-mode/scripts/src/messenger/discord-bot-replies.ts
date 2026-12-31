@@ -185,7 +185,9 @@ export const botAnswerer = (deps: {
     }
     const gap = gapLeft(deps.stateDir, now());
     if (gap > 0) await sleep(gap);
-    const late = repeats(deps.stateDir, text) ? "the answer repeats a recent one" : blocked(deps.stateDir, inbound.channel, now());
+    const late = repeats(deps.stateDir, text)
+      ? "the answer repeats a recent one"
+      : blocked(deps.stateDir, inbound.channel, now());
     if (late) {
       deps.note(`bot ${inbound.author} in ${inbound.channel} ${why}, but ${late}: nothing posted`);
       return false;

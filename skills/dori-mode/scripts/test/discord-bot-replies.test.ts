@@ -5,7 +5,14 @@ import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import { startDiscordReplies } from "../src/messenger/discord-answers.ts";
-import { BOT_REPLY_BUDGET, botAnswerer, botCall, DORI_NAME, hasContent, renewBotBudget } from "../src/messenger/discord-bot-replies.ts";
+import {
+  BOT_REPLY_BUDGET,
+  botAnswerer,
+  botCall,
+  DORI_NAME,
+  hasContent,
+  renewBotBudget,
+} from "../src/messenger/discord-bot-replies.ts";
 import type { Inbound } from "../src/messenger/discord-gateway.ts";
 import { toInbound } from "../src/messenger/discord-message.ts";
 import { Discord } from "../src/messenger/discord.ts";

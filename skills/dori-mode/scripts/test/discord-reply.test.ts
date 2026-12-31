@@ -63,8 +63,14 @@ test("answerText rejects bridge bookkeeping after metadata, and keeps normal exp
   expect(answerText(content("state/discord-reply-pending.json을 직접 덮어쓰는 판단을 반복합니다."))).toBeUndefined();
   expect(answerText(content("telegram-reply-pending.json을 직접 조작하는 판단을 반복합니다."))).toBeUndefined();
   expect(answerText(content("slack-reply-pending.json을 직접 조작하는 판단을 반복합니다."))).toBeUndefined();
-  expect(answerText(content("Now: 내부 판단을 기록합니다.\n내부 메모: 답장 배관을 확인하는 중입니다.\n내부 판단: 반복하지 않습니다."))).toBeUndefined();
-  expect(answerText(content("내부 메모: 답장 배관을 확인하는 중입니다.\n내부 판단: pending 파일을 조작하지 않습니다."))).toBeUndefined();
+  expect(
+    answerText(
+      content("Now: 내부 판단을 기록합니다.\n내부 메모: 답장 배관을 확인하는 중입니다.\n내부 판단: 반복하지 않습니다."),
+    ),
+  ).toBeUndefined();
+  expect(
+    answerText(content("내부 메모: 답장 배관을 확인하는 중입니다.\n내부 판단: pending 파일을 조작하지 않습니다.")),
+  ).toBeUndefined();
   expect(answerText(content("pending file이라는 표현을 설명하는 답변입니다."))).toBe(
     "pending file이라는 표현을 설명하는 답변입니다.",
   );

@@ -14,7 +14,11 @@ import { ShortsError, type ShortsConfig } from "./shorts.ts";
 export type Sender = { text(text: string): Promise<string>; video(file: string, caption: string): Promise<string> };
 
 /** Bot API when DORI_TELEGRAM_TOKEN is set, else the argv (agent-telegrambot), whose posts are not in the sent log. */
-export const shortsSender = (cfg: ShortsConfig, config: DoriConfig, deps: DoritalkDeps = doritalkDeps): Sender | null => {
+export const shortsSender = (
+  cfg: ShortsConfig,
+  config: DoriConfig,
+  deps: DoritalkDeps = doritalkDeps,
+): Sender | null => {
   const telegram = telegramSender(cfg, config);
   if (!telegram) return null;
   return {
