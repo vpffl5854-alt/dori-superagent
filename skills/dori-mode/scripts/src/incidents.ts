@@ -23,6 +23,9 @@ export const DEFAULT_NOISE = [
   // belong here too, but only for a remote host: a local service of Dori's that refuses (127.0.0.1) is its fault.
   "ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|network is unreachable",
   "^(?!.*(?:127\\.0\\.0\\.1|localhost|\\[::1\\])).*(?:ECONNREFUSED|EHOSTUNREACH)",
+  // 도리톡 맥 다리 등 도리 소유 원격 허브 호출이 호스트 DNS·타이머로 timed out 한 것은
+  // 호스트 네트워크 상태라 다음 폴링에서 스스로 회복하므로, 로컬 서비스(127.0.0.1 등) timeout 만 Fault 로 남긴다.
+  "^(?!.*(?:127\\.0\\.0\\.1|localhost|\\[::1\\])).*TimeoutError: The operation timed out\\.",
   "^SNS_OK|^SNS_HEAL_NOTHING|^SNS_HEAL_TRANSIENT|^SHORTS_(?:JOB|OK|SENT|UPLOADED)|^ER_READY|^HUNT ",
   // A button cleanup Telegram refused after the owner was already answered: decoration, not a fault of its own.
   "^MARKUP_ERROR ",

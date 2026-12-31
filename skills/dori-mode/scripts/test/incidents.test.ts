@@ -89,3 +89,13 @@ test("the backlog brief for a reported fault names the issue and passes the brie
   expect(brief).toContain("본문");
   expect(placementProblem(brief)).toBeUndefined();
 });
+// 도리톡 맥 다리가 허브 호출에서 TimeoutError: The operation timed out. 을 내고
+// DORITALK_MAC_NOTI_ERROR 로 남긴 줄(2026-12-29)은 호스트 DNS·타이머가 내려면 다리 줄 전체가
+// 그 자리에서 멈추고 다음 폴링에서 스스로 회복하므로 도리 코드·설정을 고쳐야 하는 고장이 아니다.
+test("a 도리톡 맥 다리 timeout is a remote network blip, not a fault of Dori's own", () => {
+  const log = [
+    "DORITALK_MAC_NOTI_ERROR TimeoutError: The operation timed out.",
+    "DORITALK_MAC_NOTI_ERROR TypeError: getaddrinfo ENOTFOUND doritalk.lsh5854.workers.dev",
+  ].join("\n");
+  expect(scanText(empty, "doritalk-mac.log", log, "t1").seen).toEqual({});
+});
